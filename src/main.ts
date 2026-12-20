@@ -1,0 +1,223 @@
+import './ui/styles.css';
+import { PhysicsEngine } from './physics/engine.ts';
+import type { MassiveBody } from './physics/types.ts';
+import { loadScenePreset, type ScenePresetId } from './scenes/presets.ts';
+import { RelativisticRenderer } from './render/pipeline.ts';
+import { ZERO_AUDIO_MODULATION, type AudioModulation } from './render/types.ts';
+import { CameraController } from './controls/cameraController.ts';
+import { InteractionController } from './controls/interactionController.ts';
+import {
+  DEFAULT_AUDIO_CONFIG,
+  FileAudioSource,
+  MicrophoneAudioSource,
+  type AudioSignalSource,
+} from './audio/audioSource.ts';
+import { HudController } from './ui/hud.ts';
+
+class EinHoleApp {
+  private readonly engine = new PhysicsEngine();
+  private readonly renderer: RelativisticRenderer;
+  private readonly cameraCtrl: CameraController;
+  private readonly interactCtrl: InteractionController;
+  private readonly hud: HudController;
+
+  private readonly audioConfig = { ...DEFAULT_AUDIO_CONFIG };
+  private readonly fileAudio = new FileAudioSource();
+  private readonly micAudio = new MicrophoneAudioSource();
+  private activeAudio: AudioSignalSource | null = null;
+  private readonly audioMod: AudioModulation = { ...ZERO_AUDIO_MODULATION };
+
+  private currentSceneId: ScenePresetId = 'gargantua';
+  private particleCount = 25_000;
+  private focusedBody: MassiveBody | null = null;
+  private paused = false;
+
+  private rafId = 0;
+  private lastTimestamp = 0;
+  private elapsedSec = 0;
+  private fpsEma = 60;
+  private telemetryTimer = 0;
+
+  private readonly onResizeBound: () => void;
+  private readonly onVisibilityBound: () => void;
+  private readonly onBeforeUnloadBound: () => void;
+
+  constructor() {
+    const canvas = document.getElementById('viewport') as HTMLCanvasElement | null;
+    const hudRoot = document.getElementById('hud-root') as HTMLElement | null;
+    if (!canvas || !hudRoot) {
+      throw new Error('EinHole DOM mount points (#viewport, #hud-root) not found.');
+    }
+
+    this.renderer = new RelativisticRenderer(canvas);
+    this.cameraCtrl = new CameraController(this.renderer.camera, canvas);
+
+    this.interactCtrl = new InteractionController(
+      canvas,
+      this.engine,
+      this.renderer,
+      this.cameraCtrl,
+      (body) => {
+        this.focusedBody = body;
+        this.hud.setSelectedBody(body);
+      },
+      (spawned) => {
+        this.focusedBody = spawned;
+        this.hud.setSelectedBody(spawned);
+      }
+    );
+
+    this.hud = new HudController(
+      hudRoot,
+      this.engine,
+      this.renderer,
+      this.cameraCtrl,
+      this.interactCtrl,
+      this.audioConfig,
+      this.fileAudio,
+      this.micAudio,
+      {
+        onSelectScene: (id) => this.loadScene(id),
+        onResetScene: () => this.loadScene(this.currentSceneId),
+        onTogglePause: () => {
+          this.paused = !this.paused;
+          return this.paused;
+        },
+        onStepForward: () => {
+          this.paused = true;
+          this.hud.setPaused(true);
+          this.engine.step(this.engine.config.fixedDt);
+        },
+        onParticleCountChange: (count) => {
+          this.particleCount = count;
+          this.loadScene(this.currentSceneId);
+        },
+        onFocusBarycenter: () => {
+          this.focusedBody = null;
+        },
+        onAudioSourceChange: async (source) => {
+          this.fileAudio.stop();
+          this.micAudio.stop();
+          this.activeAudio = null;
+          if (source === 'file') {
+            await this.fileAudio.start();
+            this.activeAudio = this.fileAudio;
+          } else if (source === 'mic') {
+            await this.micAudio.start();
+            if (!this.micAudio.lastError) {
+              this.activeAudio = this.micAudio;
+            }
+          }
+        },
+      }
+    );
+
+    this.loadScene('gargantua');
+
+    this.onResizeBound = () => {
+      this.renderer.resize(window.innerWidth, window.innerHeight);
+    };
+    this.onVisibilityBound = () => {
+      if (!document.hidden) {
+        this.lastTimestamp = performance.now();
+      }
+    };
+    this.onBeforeUnloadBound = () => this.dispose();
+
+    window.addEventListener('resize', this.onResizeBound);
+    document.addEventListener('visibilitychange', this.onVisibilityBound);
+    window.addEventListener('beforeunload', this.onBeforeUnloadBound);
+
+    this.lastTimestamp = performance.now();
+    this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  private loadScene(id: ScenePresetId): void {
+    this.currentSceneId = id;
+    this.focusedBody = null;
+    this.hud.setSelectedBody(null);
+    const info = loadScenePreset(this.engine, id, this.particleCount);
+    this.cameraCtrl.setView(info.defaultCameraPos, info.defaultCameraTarget);
+  }
+
+  private readonly loop = (now: number): void => {
+    this.rafId = requestAnimationFrame(this.loop);
+
+    // Pause simulation and rendering completely when tab is hidden
+    if (document.hidden || this.renderer.contextLost) {
+      this.lastTimestamp = now;
+      return;
+    }
+
+    const frameMs = Math.max(0.1, now - this.lastTimestamp);
+    this.lastTimestamp = now;
+    const frameDt = Math.min(frameMs * 0.001, this.engine.config.maxFrameDt);
+
+    this.fpsEma = this.fpsEma * 0.9 + (1000 / frameMs) * 0.1;
+    this.renderer.updateDrs(frameMs);
+
+    // Sample isolated audio contract (0 modulation when reactivity == 0 or inactive)
+    const react = this.audioConfig.reactivity;
+    if (this.activeAudio && react > 0.001) {
+      const sig = this.activeAudio.sample(frameDt);
+      if (sig.active) {
+        this.audioMod.coronaBoost = (sig.bass * 0.7 + sig.beatPulse * 0.6) * react * this.audioConfig.coronaWeight;
+        this.audioMod.diskTurbulence = (sig.mid * 0.8 + sig.high * 0.4) * react * this.audioConfig.turbulenceWeight;
+        this.audioMod.bloomBoost = (sig.energy * 0.35 + sig.beatPulse * 0.25) * react * this.audioConfig.bloomWeight;
+        this.audioMod.fieldPulse = sig.beatPulse * react * this.audioConfig.fieldPulseWeight;
+      } else {
+        this.audioMod.coronaBoost = 0;
+        this.audioMod.diskTurbulence = 0;
+        this.audioMod.bloomBoost = 0;
+        this.audioMod.fieldPulse = 0;
+      }
+    } else {
+      this.audioMod.coronaBoost = 0;
+      this.audioMod.diskTurbulence = 0;
+      this.audioMod.bloomBoost = 0;
+      this.audioMod.fieldPulse = 0;
+    }
+
+    // Step physics engine (independent fixedDt accumulator)
+    if (!this.paused) {
+      this.engine.update(frameDt);
+      this.elapsedSec += frameDt * this.engine.config.timeScale;
+    }
+
+    // Track focused body or system barycenter smoothly
+    if (this.focusedBody && this.focusedBody.active) {
+      this.cameraCtrl.setTarget(
+        this.focusedBody.posX,
+        this.focusedBody.posY,
+        this.focusedBody.posZ
+      );
+    } else {
+      const [bx, by, bz] = this.engine.getBarycenter();
+      this.cameraCtrl.setTarget(bx, by, bz);
+    }
+
+    this.cameraCtrl.update(frameDt);
+    this.renderer.render(this.engine, this.elapsedSec, this.audioMod);
+
+    this.telemetryTimer += frameMs;
+    if (this.telemetryTimer >= 200) {
+      this.telemetryTimer = 0;
+      this.hud.updateTelemetry(this.fpsEma);
+    }
+  };
+
+  dispose(): void {
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.onResizeBound);
+    document.removeEventListener('visibilitychange', this.onVisibilityBound);
+    window.removeEventListener('beforeunload', this.onBeforeUnloadBound);
+    this.fileAudio.dispose();
+    this.micAudio.dispose();
+    this.interactCtrl.dispose();
+    this.cameraCtrl.dispose();
+    this.hud.dispose();
+    this.renderer.dispose();
+  }
+}
+
+new EinHoleApp();

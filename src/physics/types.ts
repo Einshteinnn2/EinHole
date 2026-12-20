@@ -1,0 +1,136 @@
+export type BodyKind = 'black_hole' | 'star' | 'planet';
+
+export interface MassiveBody {
+  id: number;
+  name: string;
+  kind: BodyKind;
+  mass: number;
+  /** Schwarzschild radius R_s for black_hole, physical radius for star/planet */
+  radius: number;
+  posX: number;
+  posY: number;
+  posZ: number;
+  velX: number;
+  velY: number;
+  velZ: number;
+  accX: number;
+  accY: number;
+  accZ: number;
+  /** Effective blackbody temperature in Kelvin (star surface or disk base temp) */
+  colorTemp: number;
+  /** Unit normal vector of the accretion disk plane (for black_hole) */
+  diskNormalX: number;
+  diskNormalY: number;
+  diskNormalZ: number;
+  /** Inner and outer accretion disk radii in multiples of R_s */
+  diskInnerMul: number;
+  diskOuterMul: number;
+  /** Visual spin parameter (-1..1) for disk differential shear direction/speed */
+  spin: number;
+  /** Transient flare energy boosted by particle absorption */
+  flareEnergy: number;
+  /** Count of absorbed test particles */
+  absorbedCount: number;
+  active: boolean;
+}
+
+export interface PhysicsConfig {
+  /** Gravitational constant G in simulation units */
+  G: number;
+  /** Speed of light c in simulation units (determines R_s = 2GM/c^2) */
+  c: number;
+  /** Small gravitational softening epsilon for massive-body pairs */
+  softening: number;
+  /** Enable Paczynski-Wiita pseudo-Newtonian potential near black holes (r_ISCO = 3 R_s) */
+  usePaczynskiWiita: boolean;
+  /** Absorption threshold in multiples of R_s (default 1.05) */
+  absorptionRadiusMul: number;
+  /** Recycle absorbed particles into outer accretion streams */
+  enableAccretionFeed: boolean;
+  /** Enable tidal stripping of stars passing inside the Roche limit of a black hole */
+  enableTidalDisruption: boolean;
+  /** Fixed integration timestep for symplectic KDK Leapfrog */
+  fixedDt: number;
+  /** Maximum frame delta time to prevent spiral of death on tab switch */
+  maxFrameDt: number;
+  /** Simulation time scale multiplier (0.05 .. 10.0) */
+  timeScale: number;
+}
+
+export type ImpulseMode = 'attract' | 'repel' | 'swirl' | 'directional';
+
+export interface ImpulseParams {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  strength: number;
+  mode: ImpulseMode;
+  dirX?: number;
+  dirY?: number;
+  dirZ?: number;
+  axisX?: number;
+  axisY?: number;
+  axisZ?: number;
+}
+
+export interface SystemMetrics {
+  /** Total mechanical energy of massive bodies (K + U) */
+  totalEnergy: number;
+  kineticEnergy: number;
+  potentialEnergy: number;
+  initialEnergy: number;
+  /** |E - E0| / max(|E0|, 1e-12) */
+  relativeEnergyDrift: number;
+  /** Total linear momentum of massive bodies + active test particles */
+  momentumX: number;
+  momentumY: number;
+  momentumZ: number;
+  momentumMag: number;
+  absorbedTotal: number;
+  activeParticles: number;
+  simTime: number;
+  stepCount: number;
+}
+
+export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
+  G: 1.0,
+  c: 5.0,
+  softening: 0.05,
+  usePaczynskiWiita: true,
+  absorptionRadiusMul: 1.05,
+  enableAccretionFeed: true,
+  enableTidalDisruption: true,
+  fixedDt: 1 / 120,
+  maxFrameDt: 0.05,
+  timeScale: 1.0,
+};
+
+export const MAX_MASSIVE_BODIES = 16;
+export const MAX_PARTICLES = 50_000;
+export const DEFAULT_PARTICLE_COUNT = 25_000;
+
+export function schwarzschildRadius(mass: number, G: number, c: number): number {
+  return (2 * G * mass) / (c * c);
+}
+
+/**
+ * Analytical circular orbital speed around mass M at radius r.
+ * Under Paczynski-Wiita: a = GM / (r - Rs)^2 = v^2 / r => v = sqrt(GM * r) / (r - Rs)
+ * Under Newtonian: v = sqrt(GM / r)
+ */
+export function circularOrbitalSpeed(
+  centralMass: number,
+  r: number,
+  G: number,
+  c: number,
+  usePaczynskiWiita: boolean,
+  isBlackHole: boolean
+): number {
+  if (usePaczynskiWiita && isBlackHole) {
+    const rs = schwarzschildRadius(centralMass, G, c);
+    const denom = Math.max(r - rs, 0.25 * rs);
+    return Math.sqrt(G * centralMass * r) / denom;
+  }
+  return Math.sqrt((G * centralMass) / Math.max(r, 1e-4));
+}

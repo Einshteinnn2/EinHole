@@ -1,0 +1,246 @@
+import * as THREE from 'three';
+
+export type CameraMode = 'orbit' | 'free' | 'static' | 'cinematic';
+
+export class CameraController {
+  readonly camera: THREE.PerspectiveCamera;
+  mode: CameraMode = 'orbit';
+  moveSpeed = 18.0;
+
+  readonly target = new THREE.Vector3(0, 0, 0);
+  private readonly desiredTarget = new THREE.Vector3(0, 0, 0);
+
+  // Spherical orbit coordinates
+  private radius = 35;
+  private desiredRadius = 35;
+  private theta = 0.0;
+  private desiredTheta = 0.0;
+  private phi = 1.32;
+  private desiredPhi = 1.32;
+
+  // Free-flight state
+  private yaw = 0;
+  private pitch = -0.22;
+  private readonly velocity = new THREE.Vector3();
+  private readonly keys = new Set<string>();
+
+  // Cinematic autopilot state
+  private cinematicTime = 0;
+  private cinematicBaseRadius = 34;
+
+  // Pointer drag state
+  private isDragging = false;
+  private dragButton = 0;
+  private lastX = 0;
+  private lastY = 0;
+  private readonly domElement: HTMLElement;
+
+  // External lock (e.g. when spawning a body or applying impulse)
+  pointerLockedByTool = false;
+
+  private readonly onPointerDownBound: (e: PointerEvent) => void;
+  private readonly onPointerMoveBound: (e: PointerEvent) => void;
+  private readonly onPointerUpBound: () => void;
+  private readonly onWheelBound: (e: WheelEvent) => void;
+  private readonly onKeyDownBound: (e: KeyboardEvent) => void;
+  private readonly onKeyUpBound: (e: KeyboardEvent) => void;
+  private readonly onContextMenuBound: (e: MouseEvent) => void;
+
+  constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
+    this.camera = camera;
+    this.domElement = domElement;
+
+    this.onPointerDownBound = this.onPointerDown.bind(this);
+    this.onPointerMoveBound = this.onPointerMove.bind(this);
+    this.onPointerUpBound = this.onPointerUp.bind(this);
+    this.onWheelBound = this.onWheel.bind(this);
+    this.onKeyDownBound = this.onKeyDown.bind(this);
+    this.onKeyUpBound = this.onKeyUp.bind(this);
+    this.onContextMenuBound = (e: MouseEvent) => e.preventDefault();
+
+    domElement.addEventListener('pointerdown', this.onPointerDownBound);
+    window.addEventListener('pointermove', this.onPointerMoveBound);
+    window.addEventListener('pointerup', this.onPointerUpBound);
+    domElement.addEventListener('wheel', this.onWheelBound, { passive: false });
+    window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
+    domElement.addEventListener('contextmenu', this.onContextMenuBound);
+  }
+
+  setView(pos: [number, number, number], target: [number, number, number]): void {
+    this.target.set(target[0], target[1], target[2]);
+    this.desiredTarget.copy(this.target);
+    this.camera.position.set(pos[0], pos[1], pos[2]);
+
+    const offset = this.camera.position.clone().sub(this.target);
+    this.radius = Math.max(4, offset.length());
+    this.desiredRadius = this.radius;
+    this.cinematicBaseRadius = this.radius;
+    this.theta = Math.atan2(offset.x, offset.z);
+    this.desiredTheta = this.theta;
+    this.phi = Math.acos(THREE.MathUtils.clamp(offset.y / this.radius, -0.99, 0.99));
+    this.desiredPhi = this.phi;
+
+    this.camera.lookAt(this.target);
+    this.syncYawPitchFromCamera();
+    this.velocity.set(0, 0, 0);
+  }
+
+  setTarget(x: number, y: number, z: number): void {
+    this.desiredTarget.set(x, y, z);
+  }
+
+  setMode(mode: CameraMode): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    this.velocity.set(0, 0, 0);
+    if (mode === 'free') {
+      this.syncYawPitchFromCamera();
+    } else if (mode === 'orbit') {
+      const offset = this.camera.position.clone().sub(this.target);
+      this.radius = Math.max(4, offset.length());
+      this.desiredRadius = this.radius;
+      this.theta = Math.atan2(offset.x, offset.z);
+      this.desiredTheta = this.theta;
+      this.phi = Math.acos(THREE.MathUtils.clamp(offset.y / this.radius, -0.99, 0.99));
+      this.desiredPhi = this.phi;
+    } else if (mode === 'cinematic') {
+      this.cinematicBaseRadius = Math.max(18, this.camera.position.distanceTo(this.target));
+    }
+  }
+
+  private syncYawPitchFromCamera(): void {
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    this.yaw = Math.atan2(-dir.x, -dir.z);
+    this.pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -0.98, 0.98));
+  }
+
+  private onPointerDown(e: PointerEvent): void {
+    if (this.pointerLockedByTool && e.button === 0) return;
+    this.isDragging = true;
+    this.dragButton = e.button;
+    this.lastX = e.clientX;
+    this.lastY = e.clientY;
+  }
+
+  private onPointerMove(e: PointerEvent): void {
+    if (!this.isDragging) return;
+    const dx = e.clientX - this.lastX;
+    const dy = e.clientY - this.lastY;
+    this.lastX = e.clientX;
+    this.lastY = e.clientY;
+
+    if (this.mode === 'orbit') {
+      if (this.dragButton === 0) {
+        this.desiredTheta -= dx * 0.0055;
+        this.desiredPhi = THREE.MathUtils.clamp(this.desiredPhi - dy * 0.0055, 0.08, Math.PI - 0.08);
+      } else if (this.dragButton === 2) {
+        // Right-drag pan
+        const panScale = this.radius * 0.0014;
+        const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+        const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+        this.desiredTarget.addScaledVector(right, -dx * panScale);
+        this.desiredTarget.addScaledVector(up, dy * panScale);
+      }
+    } else if (this.mode === 'free') {
+      this.yaw -= dx * 0.0038;
+      this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0038, -1.5, 1.5);
+    }
+  }
+
+  private onPointerUp(): void {
+    this.isDragging = false;
+  }
+
+  private onWheel(e: WheelEvent): void {
+    e.preventDefault();
+    if (this.mode === 'orbit' || this.mode === 'cinematic') {
+      const factor = Math.exp(e.deltaY * 0.0011);
+      this.desiredRadius = THREE.MathUtils.clamp(this.desiredRadius * factor, 4.5, 220);
+      this.cinematicBaseRadius = this.desiredRadius;
+    } else if (this.mode === 'free') {
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+      this.camera.position.addScaledVector(forward, -e.deltaY * 0.02);
+    }
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+      return;
+    }
+    this.keys.add(e.code);
+  }
+
+  private onKeyUp(e: KeyboardEvent): void {
+    this.keys.delete(e.code);
+  }
+
+  update(dt: number): void {
+    const safeDt = Math.min(dt, 0.05);
+    const damp = 1 - Math.exp(-8.5 * safeDt);
+    this.target.lerp(this.desiredTarget, damp);
+
+    if (this.mode === 'orbit') {
+      this.radius += (this.desiredRadius - this.radius) * damp;
+      this.theta += (this.desiredTheta - this.theta) * damp;
+      this.phi += (this.desiredPhi - this.phi) * damp;
+
+      const sinPhi = Math.sin(this.phi);
+      this.camera.position.set(
+        this.target.x + this.radius * sinPhi * Math.sin(this.theta),
+        this.target.y + this.radius * Math.cos(this.phi),
+        this.target.z + this.radius * sinPhi * Math.cos(this.theta)
+      );
+      this.camera.lookAt(this.target);
+    } else if (this.mode === 'free') {
+      const euler = new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ');
+      this.camera.quaternion.setFromEuler(euler);
+
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+      const up = new THREE.Vector3(0, 1, 0);
+
+      const accel = new THREE.Vector3();
+      if (this.keys.has('KeyW')) accel.add(forward);
+      if (this.keys.has('KeyS')) accel.sub(forward);
+      if (this.keys.has('KeyD')) accel.add(right);
+      if (this.keys.has('KeyA')) accel.sub(right);
+      if (this.keys.has('KeyE')) accel.add(up);
+      if (this.keys.has('KeyQ')) accel.sub(up);
+
+      const speedMul = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 2.4 : 1.0;
+      if (accel.lengthSq() > 0) {
+        accel.normalize().multiplyScalar(this.moveSpeed * speedMul);
+      }
+
+      this.velocity.lerp(accel, 1 - Math.exp(-6.0 * safeDt));
+      this.camera.position.addScaledVector(this.velocity, safeDt);
+    } else if (this.mode === 'static') {
+      this.camera.lookAt(this.target);
+    } else if (this.mode === 'cinematic') {
+      this.cinematicTime += safeDt;
+      const angle = this.cinematicTime * 0.16;
+      // Sweep gracefully across the equatorial plane (+22 deg to -18 deg) to showcase Einstein lensing
+      const elev = 0.08 + 0.32 * Math.sin(this.cinematicTime * 0.24);
+      const r = this.cinematicBaseRadius * (0.9 + 0.14 * Math.cos(this.cinematicTime * 0.19));
+
+      const cosE = Math.cos(elev);
+      this.camera.position.set(
+        this.target.x + r * cosE * Math.sin(angle),
+        this.target.y + r * Math.sin(elev),
+        this.target.z + r * cosE * Math.cos(angle)
+      );
+      this.camera.lookAt(this.target);
+    }
+  }
+
+  dispose(): void {
+    this.domElement.removeEventListener('pointerdown', this.onPointerDownBound);
+    window.removeEventListener('pointermove', this.onPointerMoveBound);
+    window.removeEventListener('pointerup', this.onPointerUpBound);
+    this.domElement.removeEventListener('wheel', this.onWheelBound);
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
+    this.domElement.removeEventListener('contextmenu', this.onContextMenuBound);
+  }
+}
