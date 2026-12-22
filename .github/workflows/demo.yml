@@ -92,6 +92,26 @@ jobs:
             git ls-remote --exit-code origin refs/heads/main | cut -f1
           }
 
+          wait_for_release() {
+            local url=$1 body="$RUNNER_TEMP/firebase-index.html" status attempt attempts=12
+            for ((attempt=1; attempt<=attempts; attempt++)); do
+              if status=$(curl --silent --show-error --max-time 5 --output "$body" \
+                --write-out '%{http_code}' "$url") && [[ "$status" == 200 ]]; then
+                if cmp -s dist/index.html "$body"; then
+                  return 0
+                fi
+                echo "Attempt $attempt/$attempts: $url returned different HTML"
+              else
+                echo "Attempt $attempt/$attempts: $url returned HTTP ${status:-000}"
+              fi
+              if ((attempt < attempts)); then
+                sleep 3
+              fi
+            done
+            echo "::error::$url did not serve the verified dist/index.html after $attempts attempts"
+            return 1
+          }
+
           current=$(main_sha)
           if [[ "$current" != "$GITHUB_SHA" ]]; then
             echo "::notice::Skipping deployment because main advanced to $current"
@@ -103,6 +123,7 @@ jobs:
             --expires 12h --no-authorized-domains --non-interactive --json | tee "$response"
           preview_url=$(jq -er --arg site "$FIREBASE_PROJECT_ID" '.result[$site].url | select(startswith("https://"))' "$response")
           version_id=$(jq -er --arg site "$FIREBASE_PROJECT_ID" '.result[$site].version | select(length > 0)' "$response")
+          wait_for_release "$preview_url"
           node scripts/smoke-demo.mjs "$preview_url"
 
           current=$(main_sha)
@@ -113,4 +134,6 @@ jobs:
 
           firebase hosting:clone "${FIREBASE_PROJECT_ID}@${version_id}" "${FIREBASE_PROJECT_ID}:live" \
             --project "$FIREBASE_PROJECT_ID" --non-interactive
-          node scripts/smoke-demo.mjs "https://${FIREBASE_PROJECT_ID}.web.app"
+          live_url="https://${FIREBASE_PROJECT_ID}.web.app"
+          wait_for_release "$live_url"
+          node scripts/smoke-demo.mjs "$live_url"
