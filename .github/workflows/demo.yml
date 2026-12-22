@@ -1,0 +1,116 @@
+name: Demo
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'push' && 'demo-production' || format('demo-pr-{0}', github.event.pull_request.number) }}
+  queue: max
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NODE_VERSION: 24.18.0
+
+jobs:
+  verify:
+    name: Verify demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npx --no-install playwright install --with-deps --only-shell chromium
+      - name: Smoke built demo
+        run: |
+          ./node_modules/.bin/vite preview --host 127.0.0.1 --port 4173 --strictPort &
+          trap 'kill "$!" 2>/dev/null || true' EXIT
+          url=http://127.0.0.1:4173/
+          curl --silent --show-error --fail --retry 10 --retry-connrefused "$url" > /dev/null
+          node scripts/smoke-demo.mjs "$url"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'push'
+        with:
+          name: demo-dist
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+
+  deploy:
+    name: Deploy demo
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: demo-production
+      url: https://${{ vars.FIREBASE_PROJECT_ID }}.web.app
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: demo-dist
+          path: dist
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps --only-shell chromium
+      - run: npm install --global firebase-tools@16.0.1
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          project_id: ${{ vars.FIREBASE_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.FIREBASE_WIF_PROVIDER }}
+          service_account: ${{ vars.FIREBASE_DEPLOY_SERVICE_ACCOUNT }}
+      - name: Verify release preview and promote to live
+        env:
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+        run: |
+          main_sha() {
+            git ls-remote --exit-code origin refs/heads/main | cut -f1
+          }
+
+          current=$(main_sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "::notice::Skipping deployment because main advanced to $current"
+            exit 0
+          fi
+
+          response="$RUNNER_TEMP/firebase-preview.json"
+          firebase hosting:channel:deploy release --project "$FIREBASE_PROJECT_ID" \
+            --expires 12h --no-authorized-domains --non-interactive --json | tee "$response"
+          preview_url=$(jq -er --arg site "$FIREBASE_PROJECT_ID" '.result[$site].url | select(startswith("https://"))' "$response")
+          version_id=$(jq -er --arg site "$FIREBASE_PROJECT_ID" '.result[$site].version | select(length > 0)' "$response")
+          node scripts/smoke-demo.mjs "$preview_url"
+
+          current=$(main_sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "::notice::Skipping promotion because main advanced to $current"
+            exit 0
+          fi
+
+          firebase hosting:clone "${FIREBASE_PROJECT_ID}@${version_id}" "${FIREBASE_PROJECT_ID}:live" \
+            --project "$FIREBASE_PROJECT_ID" --non-interactive
+          node scripts/smoke-demo.mjs "https://${FIREBASE_PROJECT_ID}.web.app"
