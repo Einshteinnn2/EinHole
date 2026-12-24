@@ -9,6 +9,7 @@ import {
   FileAudioSource,
   MicrophoneAudioSource,
 } from '../audio/audioSource.ts';
+import { DEFAULT_MUFFLE, DEFAULT_VOLUME, TRACKS } from '../audio/tracks.ts';
 
 const DEFAULT_CAMERA_SPEED = 18;
 const STORAGE_KEY = 'einhole_user_presets_v1';
@@ -322,7 +323,22 @@ export class HudController {
           </div>
 
           <div class="control-group" data-audio hidden>
-            <div class="section-title">Аудіореакція</div>
+            <div class="section-title">Музика</div>
+            <div class="control-row">
+              <div class="control-row-head"><span>Трек</span></div>
+              <select class="ui-input" id="ctl-track" aria-label="Трек">
+                ${TRACKS.map((t, i) => `<option value="${i}">${t.title}</option>`).join('')}
+                <option value="-1" disabled>Власний файл</option>
+              </select>
+            </div>
+            <div class="control-row">
+              <div class="control-row-head"><span>Гучність</span><span class="control-val" id="val-volume">${Math.round(DEFAULT_VOLUME * 100)}%</span></div>
+              <input type="range" id="ctl-volume" min="0" max="1" step="0.02" value="${DEFAULT_VOLUME}" />
+            </div>
+            <div class="control-row">
+              <div class="control-row-head"><span>Приглушення</span><span class="control-val" id="val-muffle">${Math.round(DEFAULT_MUFFLE * 100)}%</span></div>
+              <input type="range" id="ctl-muffle" min="0" max="1" step="0.02" value="${DEFAULT_MUFFLE}" />
+            </div>
             <div class="control-row" title="Звук змінює світіння та турбулентність диска">
               <div class="control-row-head"><span>Чутливість до звуку</span><span class="control-val" id="val-audio-react">0%</span></div>
               <input type="range" id="ctl-audio-react" min="0" max="1" step="0.02" value="0" />
@@ -511,6 +527,11 @@ export class HudController {
       for (const [body, mass] of this.editedMasses) if (body.active) body.mass = mass;
       this.editedMasses.clear();
       this.cb.onResetSettings();
+      for (const [id, value] of [['#ctl-volume', DEFAULT_VOLUME], ['#ctl-muffle', DEFAULT_MUFFLE]] as const) {
+        const input = this.q(id) as HTMLInputElement;
+        input.value = String(value);
+        input.dispatchEvent(new Event('input'));
+      }
       this.cameraCtrl.moveSpeed = DEFAULT_CAMERA_SPEED;
       (this.q('#ctl-camspeed') as HTMLInputElement).value = String(DEFAULT_CAMERA_SPEED);
       this.q('#val-camspeed').textContent = String(DEFAULT_CAMERA_SPEED);
@@ -663,6 +684,15 @@ export class HudController {
     });
     this.q('#btn-cancel-placement').addEventListener('click', () => this.setTool('inspect'));
 
+    const track = this.q('#ctl-track') as HTMLSelectElement;
+    track.addEventListener('change', async () => {
+      this.fileAudio.loadTrack(Number(track.value));
+      await this.setAudioSource('file');
+    });
+    this.fileAudio.onTrackChange = () => { track.value = String(this.fileAudio.track); };
+    bindRange('#ctl-volume', '#val-volume', (v) => `${Math.round(v * 100)}%`, (v) => this.fileAudio.setVolume(v));
+    bindRange('#ctl-muffle', '#val-muffle', (v) => `${Math.round(v * 100)}%`, (v) => this.fileAudio.setMuffle(v));
+
     (this.q('#ctl-audio-file') as HTMLInputElement).addEventListener('change', async (event) => {
       const file = (event.target as HTMLInputElement).files?.[0];
       if (!file) return;
@@ -698,6 +728,11 @@ export class HudController {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (file) void this.importJson(file);
     });
+  }
+
+  /** Background music: the default track, without touching the picture. */
+  async startMusic(): Promise<void> {
+    if (!this.fileAudio.isPlaying()) await this.setAudioSource('file');
   }
 
   private prepareAudioReactivity(): void {

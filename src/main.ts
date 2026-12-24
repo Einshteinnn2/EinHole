@@ -140,6 +140,16 @@ class EinHoleApp {
       }
     );
     const touchListenerOptions = { signal: this.touchEventAbort.signal };
+    // Browsers allow sound only after a gesture: the first one starts the music.
+    // A gesture on the sound controls themselves is left to those controls.
+    const startMusic = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest('[data-audio]')) return;
+      window.removeEventListener('pointerup', startMusic, true);
+      window.removeEventListener('keydown', startMusic, true);
+      void this.hud.startMusic();
+    };
+    window.addEventListener('pointerup', startMusic, { capture: true, signal: this.touchEventAbort.signal });
+    window.addEventListener('keydown', startMusic, { capture: true, signal: this.touchEventAbort.signal });
     canvas.addEventListener('pointerdown', (event) => {
       if (event.pointerType !== 'touch') return;
       this.activeTouchIds.add(event.pointerId);
