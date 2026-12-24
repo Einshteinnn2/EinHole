@@ -808,8 +808,9 @@ describe('black holes act on each other and on the gas', () => {
       diskInnerMul: 2.6, diskOuterMul: 9.5, spin: 0.8 })!;
     const before = engine.particles.aliveCount;
     addDiskAround(engine, other, createSeededRng(3));
-    expect(engine.particles.aliveCount).toBeGreaterThan(before + 3000);
+    expect(engine.particles.aliveCount).toBeGreaterThan(before + 1000);
     const gap = () => Math.hypot(main.posX - other.posX, main.posY - other.posY, main.posZ - other.posZ);
+    engine.config.enableDynamicalFriction = true;
     for (let s = 0; s < 60 * 120 && other.active; s++) engine.step(engine.config.fixedDt);
     expect(other.active ? gap() : 0).toBeLessThan(26);
   }, 120_000);

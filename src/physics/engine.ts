@@ -14,6 +14,7 @@ import { GasCollisions } from './collisions.ts';
 import type {
   ImpulseParams,
   MassiveBody,
+  BodyKind,
   PhysicsConfig,
   SystemMetrics,
   TidalField,
@@ -55,6 +56,31 @@ const COLLISION_TIME = 0.8;
 /** Braking time of a slow hole, and the speed spread of the background stars. */
 const FRICTION_TIME = 40;
 const BACKGROUND_DISPERSION = 0.8;
+
+/**
+ * Chandrasekhar dynamical friction: holes moving through the surrounding stars
+ * and dark matter lose speed, which is what brings supermassive pairs together
+ * (Begelman, Blandford & Rees 1980). It fades for fast, tight pairs. One common
+ * factor keeps the total momentum.
+ */
+function brake(holes: { mass: number; velX: number; velY: number; velZ: number }[], dt: number): void {
+  if (holes.length < 2) return;
+  let mass = 0, vx = 0, vy = 0, vz = 0;
+  for (const b of holes) {
+    mass += b.mass; vx += b.mass * b.velX; vy += b.mass * b.velY; vz += b.mass * b.velZ;
+  }
+  vx /= mass; vy /= mass; vz /= mass;
+  let speed2 = 0;
+  for (const b of holes) speed2 += b.mass / mass * ((b.velX - vx) ** 2 + (b.velY - vy) ** 2 + (b.velZ - vz) ** 2);
+  // 1 for slow motion, falling as 1/v³ above the background dispersion.
+  const x = Math.sqrt(speed2 / 2) / BACKGROUND_DISPERSION;
+  const k = dt / (FRICTION_TIME * (1 + 0.75 * Math.sqrt(Math.PI) * x ** 3));
+  for (const b of holes) {
+    b.velX -= k * (b.velX - vx);
+    b.velY -= k * (b.velY - vy);
+    b.velZ -= k * (b.velZ - vz);
+  }
+}
 
 export class PhysicsEngine {
   readonly config: PhysicsConfig;
@@ -331,35 +357,9 @@ export class PhysicsEngine {
     this.stepCount++;
   }
 
-  /**
-   * Chandrasekhar dynamical friction: holes moving through the surrounding stars
-   * and dark matter lose speed, which is what brings supermassive pairs together
-   * (Begelman, Blandford & Rees 1980). It fades for fast, tight pairs. One
-   * common factor keeps the total momentum.
-   */
   private dynamicalFriction(dt: number): void {
-    let mass = 0, vx = 0, vy = 0, vz = 0, n = 0;
-    for (const b of this.bodies) {
-      if (!b.active || b.kind !== 'black_hole') continue;
-      mass += b.mass; vx += b.mass * b.velX; vy += b.mass * b.velY; vz += b.mass * b.velZ; n++;
-    }
-    if (n < 2 || !this.config.enableDynamicalFriction) return;
-    vx /= mass; vy /= mass; vz /= mass;
-    let speed2 = 0;
-    for (const b of this.bodies) {
-      if (!b.active || b.kind !== 'black_hole') continue;
-      speed2 += b.mass / mass * ((b.velX - vx) ** 2 + (b.velY - vy) ** 2 + (b.velZ - vz) ** 2);
-    }
-    // 1 for slow motion, falling as 1/v³ above the background dispersion.
-    const x = Math.sqrt(speed2 / 2) / BACKGROUND_DISPERSION;
-    const factor = 1 / (1 + 0.75 * Math.sqrt(Math.PI) * x ** 3);
-    const k = factor * dt / FRICTION_TIME;
-    for (const b of this.bodies) {
-      if (!b.active || b.kind !== 'black_hole') continue;
-      b.velX -= k * (b.velX - vx);
-      b.velY -= k * (b.velY - vy);
-      b.velZ -= k * (b.velZ - vz);
-    }
+    if (!this.config.enableDynamicalFriction) return;
+    brake(this.bodies.filter((b) => b.active && b.kind === 'black_hole'), dt);
   }
 
   /**
@@ -628,7 +628,7 @@ export class PhysicsEngine {
   }
 
   /** Finish pending inertial motion before an input changes the state. */
-  private flushBulkDrift(): void {
+  flushBulkDrift(): void {
     const dt = this.bulkElapsed;
     if (!dt) return;
     const { count, flags, posX, posY, posZ, velX, velY, velZ, age } = this.particles;
@@ -1117,7 +1117,7 @@ export class PhysicsEngine {
    * to generate a live 3D trajectory preview without mutating engine state.
    */
   predictTrajectory(
-    candidate: { posX: number; posY: number; posZ: number; velX: number; velY: number; velZ: number; mass: number },
+    candidate: { posX: number; posY: number; posZ: number; velX: number; velY: number; velZ: number; mass: number; kind?: BodyKind },
     steps: number = 220,
     dt: number = 0.04
   ): Float32Array {
@@ -1187,6 +1187,13 @@ export class PhysicsEngine {
     out[1] = py[ci];
     out[2] = pz[ci];
 
+    // A thrown hole switches friction on, so its preview must brake too.
+    const brakes = this.config.enableDynamicalFriction || candidate.kind === 'black_hole';
+    const holeAt: number[] = [];
+    this.bodies.forEach((b, i) => { if (b.active && b.kind === 'black_hole') holeAt.push(i); });
+    if (candidate.kind === 'black_hole') holeAt.push(ci);
+    const holes = holeAt.map((i) => ({ mass: m[i], velX: 0, velY: 0, velZ: 0 }));
+
     for (let s = 1; s <= steps; s++) {
       for (let i = 0; i < n; i++) {
         vx[i] += ax[i] * halfDt;
@@ -1201,6 +1208,11 @@ export class PhysicsEngine {
         vx[i] += ax[i] * halfDt;
         vy[i] += ay[i] * halfDt;
         vz[i] += az[i] * halfDt;
+      }
+      if (brakes) {
+        holeAt.forEach((i, k) => { holes[k].velX = vx[i]; holes[k].velY = vy[i]; holes[k].velZ = vz[i]; });
+        brake(holes, dt);
+        holeAt.forEach((i, k) => { vx[i] = holes[k].velX; vy[i] = holes[k].velY; vz[i] = holes[k].velZ; });
       }
       out[s * 3] = px[ci];
       out[s * 3 + 1] = py[ci];

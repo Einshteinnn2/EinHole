@@ -91,7 +91,8 @@ function populateDiskParticles(
   spinDir: number,
   rng: () => number,
   baseTemp: number,
-  massFraction = 1
+  massFraction = 1,
+  slots?: number[]
 ): void {
   const { t1x, t1y, t1z, t2x, t2y, t2z } = buildBasis(normal[0], normal[1], normal[2]);
   const nLen = Math.hypot(normal[0], normal[1], normal[2]) || 1;
@@ -116,7 +117,7 @@ function populateDiskParticles(
   }
 
   for (let k = 0; k < count; k++) {
-    const idx = startIdx + k;
+    const idx = slots ? slots[k] : startIdx + k;
     if (idx >= engine.particles.capacity) break;
 
     // Power-law radial density profile (denser toward inner disk)
@@ -172,7 +173,7 @@ export function loadScenePreset(
   const clampedCount = Math.min(engine.particles.capacity, Math.max(2000, Math.floor(particleCount)));
   engine.targetParticleCount = clampedCount;
   engine.config.enableGravitationalWaves = true;
-  engine.config.enableDynamicalFriction = true;
+  engine.config.enableDynamicalFriction = false;
 
   if (presetId === 'cloud') {
     engine.reset(404);
@@ -481,17 +482,13 @@ export function loadScenePreset(
 }
 
 /**
- * Send one more star inbound on an eccentric ellipse whose pericentre lies
- * inside the Roche limit, so gravity alone tears it apart. Orbit plane is random.
- */
-/**
  * A hole that enters the scene brings its own gas, so two holes can pull each
  * other's matter into tails and bridges.
  */
-export function addDiskAround(engine: PhysicsEngine, hole: MassiveBody, random: () => number): void {
+export function addDiskAround(engine: PhysicsEngine, hole: MassiveBody, random: () => number, massScale = 1): number {
   const p = engine.particles;
-  const count = Math.min(6000, p.capacity - p.count);
-  if (count < 500) return;
+  // A quarter of the main disk, at the chosen resolution, in any free slot.
+  const wanted = Math.round(0.24 * engine.targetParticleCount);
   const rs = hole.radius;
   let rMax = rs * 14;
   for (const other of engine.bodies) {
@@ -499,17 +496,27 @@ export function addDiskAround(engine: PhysicsEngine, hole: MassiveBody, random: 
     const d = Math.hypot(other.posX - hole.posX, other.posY - hole.posY, other.posZ - hole.posZ);
     rMax = Math.min(rMax, 0.45 * d);
   }
-  if (rMax <= rs * 4) return;
-  const start = p.count;
-  for (let k = 0; k < count; k++) p.acquireSlot(p.capacity);
-  // The same surface density of parcels as the main disk: 1e-4 each.
-  populateDiskParticles(engine, start, count,
+  if (rMax <= rs * 4) return 0;
+  // Older gas must reach the present before new gas joins it.
+  engine.flushBulkDrift();
+  const slots: number[] = [];
+  for (let i = 0; i < p.count && slots.length < wanted; i++) {
+    if (!(p.flags[i] & PARTICLE_FLAG_ALIVE)) slots.push(i);
+  }
+  while (slots.length < wanted && p.count < p.capacity) slots.push(p.acquireSlot(p.capacity));
+  if (!slots.length) return 0;
+  populateDiskParticles(engine, 0, slots.length,
     { x: hole.posX, y: hole.posY, z: hole.posZ, vx: hole.velX, vy: hole.velY, vz: hole.velZ, mass: hole.mass, isBH: true },
     [hole.diskNormalX, hole.diskNormalY, hole.diskNormalZ], rs * 3.15, rMax, 0.3, hole.spin >= 0 ? 1 : -1,
-    random, hole.colorTemp, count * 1e-4 / 2.5);
+    random, hole.colorTemp, 0.24 * massScale, slots);
   engine.initializeState();
+  return slots.length;
 }
 
+/**
+ * Send one more star inbound on an eccentric ellipse whose pericentre lies
+ * inside the Roche limit, so gravity alone tears it apart. Orbit plane is random.
+ */
 export function spawnInfallingStar(
   engine: PhysicsEngine,
   random: () => number = Math.random,

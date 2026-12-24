@@ -280,6 +280,7 @@ export class InteractionController {
         velY: vy,
         velZ: vz,
         mass: this.spawnConfig.mass,
+        kind: this.spawnConfig.kind,
       },
       600,
       0.1

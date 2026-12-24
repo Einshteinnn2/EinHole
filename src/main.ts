@@ -24,6 +24,9 @@ const NEXT_STAR_DELAY = 14;
 const DEBRIS_HEADROOM = 3000;
 
 class EinHoleApp {
+  /** Parcels that thrown holes brought on top of the chosen count. */
+  private thrownGas = 0;
+  private timeBeforeThrow: number | null = null;
   private readonly engine = new PhysicsEngine();
   private readonly renderer: RelativisticRenderer;
   private readonly cameraCtrl: CameraController;
@@ -85,10 +88,15 @@ class EinHoleApp {
         this.hud.setSelectedBody(body);
       },
       (spawned) => {
-        if (spawned.kind === 'black_hole') addDiskAround(this.engine, spawned, Math.random);
+        if (spawned.kind === 'black_hole') {
+          this.thrownGas += addDiskAround(this.engine, spawned, Math.random, this.renderer.settings.diskDensity);
+          this.engine.config.enableDynamicalFriction = true;
+          this.renderer.invalidateDiskGas();
+        }
         // Across these distances gravity takes minutes at 0.35x. Speed time up,
         // on the visible slider, so that the fall can be watched.
         if (this.engine.config.timeScale < SPAWN_TIME_SCALE) {
+          this.timeBeforeThrow = this.engine.config.timeScale;
           this.engine.config.timeScale = SPAWN_TIME_SCALE;
           this.hud.syncPhysicsControls();
         }
@@ -120,6 +128,7 @@ class EinHoleApp {
         },
         onParticleCountChange: (count) => {
           this.particleCount = count;
+          this.thrownGas = 0;
           this.engine.resizeGas(count);
           this.renderer.invalidateDiskGas();
         },
@@ -219,6 +228,10 @@ class EinHoleApp {
     const { config } = this.engine;
     const sameScene = this.regimeScene === id;
     const gravitationalWaves = config.enableGravitationalWaves;
+    // The speed-up belongs to the throw, unless the user moved the slider since.
+    if (this.timeBeforeThrow !== null && config.timeScale === SPAWN_TIME_SCALE) config.timeScale = this.timeBeforeThrow;
+    this.timeBeforeThrow = null;
+    this.thrownGas = 0;
     const info = loadScenePreset(this.engine, id, this.particleCount);
     if (sameScene) {
       config.enableGravitationalWaves = gravitationalWaves;
@@ -241,7 +254,10 @@ class EinHoleApp {
     this.engine.scaleGasMass(1 / this.renderer.settings.diskDensity);
     Object.assign(this.renderer.settings, DEFAULT_RENDER_SETTINGS);
     this.renderer.setDetail(DEFAULT_RENDER_SETTINGS.detail);
-    Object.assign(config, DEFAULT_PHYSICS_CONFIG, { timeScale: DEFAULT_TIME_SCALE, enableGravitationalWaves: true, enableDynamicalFriction: true });
+    Object.assign(config, DEFAULT_PHYSICS_CONFIG, { timeScale: DEFAULT_TIME_SCALE, enableGravitationalWaves: true,
+      enableDynamicalFriction: config.enableDynamicalFriction });
+    this.timeBeforeThrow = null;
+    this.thrownGas = 0;
     this.applyRegime(this.currentSceneId);
     this.particleCount = DEFAULT_PARTICLE_COUNT;
     this.engine.syncBlackHoleRadii();
@@ -265,7 +281,7 @@ class EinHoleApp {
     if (this.currentSceneId !== 'gargantua') return;
     const { bodies, particles, simTime } = this.engine;
     if (bodies.some((b) => b.active && b.kind !== 'black_hole')) this.starSeenAt = simTime;
-    else if (simTime - this.starSeenAt > NEXT_STAR_DELAY && particles.aliveCount < this.particleCount + DEBRIS_HEADROOM) {
+    else if (simTime - this.starSeenAt > NEXT_STAR_DELAY && particles.aliveCount < this.particleCount + this.thrownGas + DEBRIS_HEADROOM) {
       // Stars and rocky planets take turns.
       spawnInfallingStar(this.engine, Math.random, this.nextIsPlanet ? 'planet' : 'star');
       this.nextIsPlanet = !this.nextIsPlanet;
