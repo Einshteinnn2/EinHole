@@ -305,7 +305,7 @@ export class CameraController {
         this.spinTheta *= decay;
         this.spinPhi *= decay;
         this.idleTime += safeDt;
-        if (this.idleTime > 6) this.desiredTheta += 0.022 * safeDt;
+        if (this.idleTime > 6) this.desiredTheta += 0.004 * safeDt;
       }
       this.radius += (this.desiredRadius - this.radius) * damp;
       this.theta += (this.desiredTheta - this.theta) * damp;

@@ -57,7 +57,8 @@ uniform vec4 uFlash[3];    // xyz = direction on the wall, w = intensity
 uniform float uJet[4];     // jet power of each hole, follows its accretion
 
 const float ESCAPE_DIST = 50000.0;
-const float WALL_RADIUS = 170.0;
+// Light years away: the nebulae show no parallax while the camera moves.
+const float WALL_RADIUS = 20000.0;
 
 // --- Fast deterministic hashes & 3D value noise / fBM ---
 float hash13(vec3 p3) {
@@ -140,7 +141,7 @@ vec3 sampleSky(vec3 pos, vec3 dir, float bend) {
   vec3 wall = normalize(pos + dir * (sqrt(max(disc, 0.0)) - along));
   vec4 sky = texture(uSky, wall);
   // Regions brighten and fade out of phase, so the wall feels alive.
-  float breathe = 1.0 + 0.2 * sin(uTime * 0.55 + sky.a * 31.0) * sin(uTime * 0.21 + sky.a * 13.0);
+  float breathe = 1.0 + 0.08 * sin(uTime * 0.03 + sky.a * 31.0) * sin(uTime * 0.012 + sky.a * 13.0);
   // With no black hole the gas is the subject: the wall steps back.
   float wallGain = uBhCount == 0 ? 0.3 : 1.0;
   // Strongly lensed images of the wall stay dim so the shadow keeps contrast.
@@ -171,9 +172,8 @@ vec3 sampleSky(vec3 pos, vec3 dir, float bend) {
         float core = exp(-(d * d) / (size * size));
         float halo = layer == 0 ? 0.10 * exp(-d * 11.0) : 0.0;
         float mag = pow((rnd.x - thresh) / (1.0 - thresh), 2.0);
-        float twinkle = 0.75 + 0.25 * sin(uTime * (1.0 + 3.0 * rnd.z) + rnd.y * 40.0);
         float starTemp = mix(2900.0, 19000.0, pow(rnd.y, 1.6));
-        col += blackbodyRGB(starTemp) * (core + halo) * twinkle
+        col += blackbodyRGB(starTemp) * (core + halo)
              * (0.35 + (layer == 0 ? 7.0 : 2.6) * mag) * uStarBrightness;
       }
     }
@@ -391,7 +391,7 @@ vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
     float width = 0.34 * rs * grow;
     float lateral = dot(w0 + s * rayDir - z * n, normalize(cross(n, rayDir) + 1e-6));
     // The twisted field makes the column wander.
-    float q = (lateral - 0.5 * width * sin(az * 0.55 - uTime * 2.4 + side * 1.7)) / width;
+    float q = (lateral - 0.5 * width * sin(az * 0.55 - uTime * 0.7 + side * 1.7)) / width;
     if (abs(q) > 3.0) continue;
     float knot = textureLod(uNoise, vec2(az * 0.035 - uTime * 0.2, 0.31 * float(i) + 0.19 * side), 0.0).r;
     float delta = 0.436 / (1.0 - 0.9 * dot(n * side, -rayDir));

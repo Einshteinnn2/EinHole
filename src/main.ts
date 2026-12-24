@@ -14,6 +14,7 @@ import {
 } from './audio/audioSource.ts';
 import { HudController } from './ui/hud.ts';
 
+const DEFAULT_TIME_SCALE = 0.35;
 /** Seconds of quiet in the lab scene before gravity gets the next star. */
 const NEXT_STAR_DELAY = 14;
 /** Parcels of debris allowed above the chosen count before feeding pauses. */
@@ -46,6 +47,7 @@ class EinHoleApp {
   private paused = false;
   private starSeenAt = 0;
   private nextIsPlanet = true;
+  private regimeScene: ScenePresetId | null = null;
 
   private rafId = 0;
   private lastTimestamp = 0;
@@ -63,6 +65,8 @@ class EinHoleApp {
       throw new Error('EinHole DOM mount points (#viewport, #hud-root) not found.');
     }
 
+    // Billions of kilometres apart: by default time runs slowly enough to feel it.
+    this.engine.config.timeScale = DEFAULT_TIME_SCALE;
     this.renderer = new RelativisticRenderer(canvas);
     this.cameraCtrl = new CameraController(this.renderer.camera, canvas);
 
@@ -179,12 +183,20 @@ class EinHoleApp {
   private loadScene(id: ScenePresetId): void {
     this.currentSceneId = id;
     this.focusedBody = null;
+    const { config } = this.engine;
+    const sameScene = this.regimeScene === id;
+    const gravitationalWaves = config.enableGravitationalWaves;
     const info = loadScenePreset(this.engine, id, this.particleCount);
-    // Accretion: the lab disk drains through viscosity and is replenished from
-    // outside, so gas really piles up toward the horizon.
-    this.engine.config.viscosityAlpha = id === 'gargantua' ? 0.25 : id === 'cloud' ? 0 : 0.08;
-    this.engine.config.enableAccretionFeed = id === 'gargantua';
-    this.engine.scaleGasMass(this.renderer.settings.diskDensity);
+    if (sameScene) {
+      config.enableGravitationalWaves = gravitationalWaves;
+    } else {
+      // Accretion: the lab disk drains through viscosity and is replenished from
+      // outside, so gas really piles up toward the horizon.
+      config.viscosityAlpha = id === 'gargantua' ? 0.25 : id === 'cloud' ? 0 : 0.08;
+      config.enableAccretionFeed = id === 'gargantua';
+      this.regimeScene = id;
+    }
+    if (id !== 'cloud') this.engine.scaleGasMass(this.renderer.settings.diskDensity);
     this.engine.initializeState();
     this.renderer.invalidateDiskGas();
     this.starSeenAt = 0;

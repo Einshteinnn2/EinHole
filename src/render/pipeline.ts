@@ -406,7 +406,7 @@ export class RelativisticRenderer {
   /** Resolution budget: ray grid, sharpness and how early far gas is summed. */
   setDetail(detail: number): void {
     this.settings.detail = detail;
-    this.settings.drsMaxScale = Math.min(1, detail);
+    this.settings.drsMaxScale = detail;
     this.settings.drsMinScale = Math.min(0.5, detail);
     this.drsScale = this.settings.drsMaxScale;
     this.allocateRenderTargets(this.width, this.height);
@@ -467,12 +467,12 @@ export class RelativisticRenderer {
         const ring = Math.sqrt(1 - z * z);
         flash.uniform.set(ring * Math.cos(angle), z, ring * Math.sin(angle), 0);
         flash.born = seconds;
-        flash.life = 5 + Math.random() * 7;
+        flash.life = 60 + Math.random() * 90;
         continue;
       }
       // Fast ignition, long afterglow.
       const t = age / flash.life;
-      flash.uniform.w = Math.min(1, t * 6) * (1 - t) ** 2;
+      flash.uniform.w = Math.min(1, t * 3) * (1 - t) ** 2 * 0.6;
     }
   }
 
@@ -703,7 +703,7 @@ export class RelativisticRenderer {
     }
     // Local contrast is normalized to the mean, but optical depth must fall
     // with the absolute mass remaining in the emitting annulus.
-    this.diskMassFactor = THREE.MathUtils.smoothstep(total, 0, FULL_DISK_MASS);
+    this.diskMassFactor = THREE.MathUtils.smoothstep(total / this.settings.diskDensity, 0, FULL_DISK_MASS);
     const mean = total / (Math.PI * offset * offset);
     // A compact binomial kernel suppresses noise from individual parcels.
     this.gasPixels.fill(0);

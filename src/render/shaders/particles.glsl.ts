@@ -213,9 +213,9 @@ void main() {
     float v = dot(q, vec2(-along.y, along.x)) * stretch;
     float e2 = u * u + v * v;
     float fade = 1.0 - smoothstep(0.12, 0.25, max(e2, r2));
-    // Fresh plasma is blue-white, it cools through violet to ember orange.
+    // Fresh plasma is blue-white, it cools through yellow to ember orange.
     float cool = clamp(vAge / 7.0, 0.0, 1.0);
-    vec3 glow = mix(vec3(0.20, 0.55, 1.0), vec3(1.0, 0.16, 0.55), smoothstep(0.0, 0.5, cool));
+    vec3 glow = mix(vec3(0.48, 0.66, 1.0), vec3(1.0, 0.74, 0.46), smoothstep(0.0, 0.5, cool));
     glow = mix(glow, vec3(1.0, 0.36, 0.05), smoothstep(0.45, 1.0, cool));
     vec3 plasma = vec3(1.0, 0.95, 0.9) * exp(-60.0 * e2) * (1.0 - 0.6 * cool) + glow * exp(-13.0 * e2);
     outColor = vec4(plasma * vEmission * fade * uOpacity, 0.0);
@@ -226,20 +226,20 @@ void main() {
     float hot = smoothstep(2800.0, 11000.0, vTemp);
     vec3 gasColor = mix(vec3(0.25, 0.51, 1.0), vec3(1.0, 0.64, 0.32), hot);
     float weight = exp(-r2 * 18.0) * uOpacity;
-    outColor = vec4(gasColor * vEmission * weight, 0.0);
+    outColor = vec4(gasColor * vEmission * weight * vWeight, 0.0);
     return;
   }
 
   // Every parcel here is simulated: what you see is what gravity moved.
   if (vKind == 1) {
     // Cold dust: it blocks the light behind it and forms dark lanes.
-    float a = exp(-r2 * 11.0) * 0.38 * uOpacity;
+    float a = 1.0 - pow(1.0 - exp(-r2 * 11.0) * 0.38 * uOpacity, vWeight);
     outColor = vec4(vec3(0.030, 0.016, 0.011) * a, a);
     return;
   }
   if (vKind == 4) {
     // Asteroid and planet fragments: solid grains lit by the disk.
-    float a = exp(-r2 * 40.0) * 0.8 * uOpacity;
+    float a = 1.0 - pow(1.0 - exp(-r2 * 40.0) * 0.8 * uOpacity, vWeight);
     outColor = vec4(vec3(0.22, 0.17, 0.13) * a, a);
     return;
   }
@@ -249,7 +249,7 @@ void main() {
     return;
   }
   if (vKind == 3) {
-    outColor = vec4(vec3(0.55, 0.70, 1.0) * exp(-r2 * 70.0) * 2.2 * uOpacity, 0.0);
+    outColor = vec4(vec3(0.55, 0.70, 1.0) * exp(-r2 * 70.0) * 2.2 * vWeight * uOpacity, 0.0);
     return;
   }
   float stretch = length(vStreak);
@@ -264,7 +264,7 @@ void main() {
   // Hot gas near a hole glows, cold outskirts stay faint but readable.
   float hdrGain = 0.22 + 0.6 * clamp((vTemp - 3000.0) / 14000.0, 0.0, 1.0);
   // The single-hole lab already has a glowing disk underneath.
-  hdrGain *= uBhCount == 1 ? 0.7 : 1.1;
+  hdrGain *= uBhCount == 1 ? 0.7 : 0.75;
   outColor = vec4(col * hdrGain * intensity * vWeight, 0.0);
 }
 `;
@@ -357,7 +357,7 @@ void main() {
     float diff = max(dot(normalize(vNormalWorld), lightDir), 0.06);
     float rim = pow(1.0 - ndotv, 3.0);
     vec3 baseCol = mix(vec3(0.14, 0.24, 0.36), vec3(0.45, 0.34, 0.22), clamp((uTempK - 2500.0) / 3000.0, 0.0, 1.0));
-    vec3 col = baseCol * diff * 1.4 + vec3(0.28, 0.52, 0.92) * rim * 0.55;
+    vec3 col = baseCol * diff * 1.4 + vec3(0.20, 0.30, 0.45) * rim * 0.3;
     outColor = vec4(col, 1.0);
   }
 }

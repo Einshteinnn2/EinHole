@@ -160,7 +160,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   display: flex;
   flex-direction: column;
   width: min(370px, calc(100% - var(--edge-left) - var(--edge-right)));
-  max-height: calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-height) - 78px);
+  max-height: calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-stack) - 78px);
   background: var(--surface);
   overflow: hidden;
 }

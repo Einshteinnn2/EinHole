@@ -527,8 +527,9 @@ export class HudController {
     bindRange('#ctl-visc', '#val-visc', (v) => v.toFixed(2), (v) => {
       this.engine.config.viscosityAlpha = v;
     });
-    bindRange('#ctl-pcount', '#val-pcount', (v) => Math.round(v).toLocaleString('uk-UA'), (v) => {
-      this.cb.onParticleCountChange(Math.round(v));
+    bindRange('#ctl-pcount', '#val-pcount', (v) => Math.round(v).toLocaleString('uk-UA'), () => {});
+    this.q('#ctl-pcount').addEventListener('change', (e) => {
+      this.cb.onParticleCountChange(Math.round(Number((e.target as HTMLInputElement).value)));
     });
     bindRange('#ctl-temp', '#val-temp', (v) => `${Math.round(v * 100)}%`, (v) => {
       this.renderer.settings.diskTemperature = v;
@@ -897,6 +898,21 @@ export class HudController {
       (this.q('#ctl-' + id) as HTMLInputElement).value = String(value);
       this.q('#val-' + id).textContent = text;
     };
+    const r = this.renderer.settings;
+    const percent = (v: number) => `${Math.round(v * 100)}%`;
+    set('g', c.G, c.G.toFixed(2));
+    set('pcount', this.engine.targetParticleCount, this.engine.targetParticleCount.toLocaleString('uk-UA'));
+    set('detail', r.detail, percent(r.detail));
+    set('density', r.diskDensity, `${r.diskDensity.toFixed(2)}×`);
+    set('temp', r.diskTemperature, percent(r.diskTemperature));
+    set('doppler', r.dopplerStrength, percent(r.dopplerStrength));
+    set('bloom', r.bloomIntensity, r.bloomIntensity.toFixed(2));
+    set('nebula', r.nebulaBrightness, r.nebulaBrightness.toFixed(2));
+    set('stars', r.starBrightness, r.starBrightness.toFixed(2));
+    set('fov', r.fov, `${Math.round(r.fov)}°`);
+    (this.q('#ctl-pw') as HTMLInputElement).checked = c.usePaczynskiWiita;
+    (this.q('#ctl-tidal') as HTMLInputElement).checked = c.enableTidalDisruption;
+    (this.q('#ctl-drs') as HTMLInputElement).checked = r.drsEnabled;
     set('visc', c.viscosityAlpha, c.viscosityAlpha.toFixed(2));
     set('timescale', c.timeScale, `${c.timeScale.toFixed(2)}×`);
     (this.q('#ctl-feed') as HTMLInputElement).checked = c.enableAccretionFeed;
@@ -982,7 +998,9 @@ export class HudController {
   }
 
   private applyPresetPayload(payload: UserPresetPayload): void {
-    Object.assign(this.renderer.settings, payload.render);
+    // Orbit speeds depend on G and the force law, so they go in before the load.
+    Object.assign(this.engine.config, payload.physics);
+    Object.assign(this.renderer.settings, payload.render, { horizonScale: 1, diskThickness: 1 });
     this.renderer.setDetail(this.renderer.settings.detail);
     this.setActiveScene(payload.sceneId);
     this.cb.onSelectScene(payload.sceneId);
