@@ -285,7 +285,7 @@ class EinHoleApp {
     }
 
     this.cameraCtrl.update(frameDt);
-    this.renderer.render(this.engine, this.engine.simTime, this.audioMod);
+    this.renderer.render(this.engine, this.engine.simTime + this.engine.frameLag, this.audioMod);
 
     this.telemetryTimer += frameMs;
     if (this.telemetryTimer >= 200) {

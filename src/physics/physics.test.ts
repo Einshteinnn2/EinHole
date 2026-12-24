@@ -718,4 +718,20 @@ describe('black holes act on each other and on the gas', () => {
       for (let s = 0; s < 60; s++) engine.step(engine.config.fixedDt);
     }
   }, 60_000);
+
+  it('gas advances every frame at slow time speed, not only at physics samples', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', 20_000);
+    engine.config.timeScale = 0.35;
+    const p = engine.particles;
+    const shown = () => p.posX[7] + engine.gasLag * p.velX[7];
+    const steps: number[] = [];
+    let last = shown();
+    for (let frame = 0; frame < 60; frame++) {
+      engine.update(1 / 60);
+      steps.push(Math.abs(shown() - last));
+      last = shown();
+    }
+    expect(Math.min(...steps)).toBeGreaterThan(0.5 * Math.max(...steps));
+  }, 60_000);
 });

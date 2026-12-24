@@ -190,6 +190,20 @@ export class PhysicsEngine {
     }
   }
 
+  /** Simulated seconds that bodies and debris are behind the current frame. */
+  get frameLag(): number {
+    return Math.min(this.accumulator, this.config.fixedDt);
+  }
+
+  /**
+   * The same for disk gas, whose drift is applied only every few steps. Its
+   * velocity is constant meanwhile, so position + velocity * lag is exact and
+   * the picture moves every frame at any time speed.
+   */
+  get gasLag(): number {
+    return this.bulkElapsed + this.frameLag;
+  }
+
   /**
    * Fixed-timestep accumulator update independent of FPS.
    * Returns number of physics substeps executed.

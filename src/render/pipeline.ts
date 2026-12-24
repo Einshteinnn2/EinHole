@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { PhysicsEngine } from '../physics/engine.ts';
-import { PARTICLE_FLAG_ALIVE } from '../physics/particlePool.ts';
+import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from '../physics/particlePool.ts';
 import { DEBRIS_LIFE, MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
 import {
   AudioModulation,
@@ -767,7 +767,8 @@ export class RelativisticRenderer {
         if (bhCount < MAX_RENDER_BHS) {
           const visualRs = Math.max(0.15, b.radius * this.settings.horizonScale);
           this.bhGM[bhCount] = engine.config.G * b.mass;
-          this.bhPosRs[bhCount].set(b.posX, b.posY, b.posZ, visualRs);
+          const ahead = engine.frameLag;
+          this.bhPosRs[bhCount].set(b.posX + ahead * b.velX, b.posY + ahead * b.velY, b.posZ + ahead * b.velZ, visualRs);
           this.bhDiskNormalSpin[bhCount].set(
             b.diskNormalX,
             b.diskNormalY,
@@ -799,7 +800,7 @@ export class RelativisticRenderer {
         const mesh = this.bodyMeshes[bodyMeshIdx];
         const mat = this.bodyMaterials[bodyMeshIdx];
         mesh.visible = true;
-        mesh.position.set(b.posX, b.posY, b.posZ);
+        mesh.position.set(b.posX + engine.frameLag * b.velX, b.posY + engine.frameLag * b.velY, b.posZ + engine.frameLag * b.velZ);
         mesh.scale.setScalar(Math.max(0.15, b.radius));
         const tide = engine.tidalField(b);
         // Shader-stretched stars can overlap the viewport beyond the original sphere.
@@ -814,7 +815,7 @@ export class RelativisticRenderer {
         if (b.kind === 'star') {
           starCount++;
           starMeshIdx = bodyMeshIdx;
-          p1u.uStarPosRadius.value.set(b.posX, b.posY, b.posZ, b.radius);
+          p1u.uStarPosRadius.value.set(mesh.position.x, mesh.position.y, mesh.position.z, b.radius);
           p1u.uStarAxisStretch.value.copy(mat.uniforms.uTide.value);
           p1u.uStarVelocityTemp.value.set(b.velX, b.velY, b.velZ, b.colorTemp);
         }
@@ -878,11 +879,15 @@ export class RelativisticRenderer {
     const pTemp = p.temp;
     const pFlags = p.flags;
 
+    // Draw every parcel where it is at this frame, not at its last physics sample.
+    const lag = engine.frameLag;
+    const gasLag = engine.gasLag;
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
-      posDst[i3] = px[i];
-      posDst[i3 + 1] = py[i];
-      posDst[i3 + 2] = pz[i];
+      const t = pFlags[i] & PARTICLE_FLAG_TIDAL ? lag : gasLag;
+      posDst[i3] = px[i] + t * p.velX[i];
+      posDst[i3 + 1] = py[i] + t * p.velY[i];
+      posDst[i3 + 2] = pz[i] + t * p.velZ[i];
       gasDst[i3] = pTemp[i];
       gasDst[i3 + 1] = p.mass[i];
       gasDst[i3 + 2] = p.age[i];
