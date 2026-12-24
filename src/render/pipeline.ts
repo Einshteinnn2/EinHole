@@ -34,6 +34,7 @@ const MAX_STARS_PLANETS = 16;
 const GAS_SIZE = 96;
 // Reference mass of the original disk (25,000 parcels at 1e-4 each).
 const FULL_DISK_MASS = 2.5;
+const RIPPLE_SECONDS = 3.5;
 
 export class RelativisticRenderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -375,6 +376,7 @@ export class RelativisticRenderer {
         uHorizonDepth: { value: null },
         uBloomIntensity: { value: this.settings.bloomIntensity },
         uExposure: { value: this.settings.exposure },
+        uRipple: { value: new THREE.Vector4() },
       },
     });
 
@@ -392,6 +394,19 @@ export class RelativisticRenderer {
     };
     canvas.addEventListener('webglcontextlost', this.onContextLostBound, false);
     canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound, false);
+  }
+
+  /** Screen-space gravitational wave ripple after a merger. */
+  private updateRipple(engine: PhysicsEngine): void {
+    const ripple = this.acesMaterial.uniforms.uRipple.value as THREE.Vector4;
+    const merger = engine.lastMerger;
+    const age = merger ? engine.simTime - merger.time : Infinity;
+    if (!merger || age > RIPPLE_SECONDS) {
+      ripple.z = 0;
+      return;
+    }
+    const centre = this.tmpRight.set(merger.x, merger.y, merger.z).project(this.camera);
+    ripple.set(centre.x * 0.5 + 0.5, centre.y * 0.5 + 0.5, 1 - age / RIPPLE_SECONDS, this.camera.aspect);
   }
 
   /** Render the cocoon wall once. Six passes at load replace per-pixel noise every frame. */
@@ -698,6 +713,7 @@ export class RelativisticRenderer {
     }
 
     this.camera.updateMatrixWorld();
+    this.updateRipple(engine);
 
     // Extract camera orthonormal basis (right, up, forward)
     this.camera.matrixWorld.extractBasis(this.tmpRight, this.tmpUp, this.tmpForward);
@@ -714,6 +730,8 @@ export class RelativisticRenderer {
     let starMeshIdx = -1;
     let starCount = 0;
     const p1u = this.pass1Material.uniforms;
+    let holes = 0;
+    for (const b of engine.bodies) if (b.active && b.kind === 'black_hole') holes++;
 
     for (let i = 0; i < engine.bodies.length; i++) {
       const b = engine.bodies[i];
@@ -730,9 +748,19 @@ export class RelativisticRenderer {
             b.diskNormalZ,
             b.spin
           );
+          // A companion tears off everything outside the tidal (Hill) radius.
+          // The painted glow shrinks with it; the rest is drawn from parcels.
+          let outer = visualRs * b.diskOuterMul;
+          if (holes > 1) {
+            for (const o of engine.bodies) {
+              if (o === b || !o.active || o.kind !== 'black_hole') continue;
+              const d = Math.hypot(o.posX - b.posX, o.posY - b.posY, o.posZ - b.posZ);
+              outer = Math.min(outer, 0.42 * d * Math.cbrt(b.mass / (3 * o.mass)));
+            }
+          }
           this.bhDiskParams[bhCount].set(
             visualRs * b.diskInnerMul,
-            visualRs * b.diskOuterMul,
+            Math.max(visualRs * b.diskInnerMul * 1.15, outer),
             b.colorTemp,
             b.flareEnergy
           );

@@ -157,6 +157,7 @@ export function loadScenePreset(
 ): ScenePresetInfo {
   const clampedCount = Math.min(engine.particles.capacity, Math.max(2000, Math.floor(particleCount)));
   engine.targetParticleCount = clampedCount;
+  engine.config.enableGravitationalWaves = true;
 
   if (presetId === 'cloud') {
     engine.reset(404);
@@ -266,7 +267,7 @@ export function loadScenePreset(
     const m1 = 18.0;
     const m2 = 12.0;
     const M = m1 + m2;
-    const d = 18.0;
+    const d = 11.5;
     const eps = engine.config.softening;
     const vRel = Math.sqrt((engine.config.G * M * d * d) / Math.pow(d * d + eps * eps, 1.5));
 
@@ -315,9 +316,9 @@ export function loadScenePreset(
       spin: 0.8,
     })!;
 
-    // 70% circumbinary disk, 18% mini-disk around BH1, 12% mini-disk around BH2
-    const circCount = Math.floor(clampedCount * 0.70);
-    const mini1Count = Math.floor(clampedCount * 0.18);
+    // 70% circumbinary disk, 28% mini-disk around BH1, 22% mini-disk around BH2
+    const circCount = Math.floor(clampedCount * 0.50);
+    const mini1Count = Math.floor(clampedCount * 0.28);
     const mini2Count = clampedCount - circCount - mini1Count;
 
     populateDiskParticles(
@@ -331,7 +332,7 @@ export function loadScenePreset(
       0.85,
       1,
       rng,
-      6000, 0.70
+      6000, 0.50
     );
 
     populateDiskParticles(
@@ -341,11 +342,11 @@ export function loadScenePreset(
       { x: bh1.posX, y: bh1.posY, z: bh1.posZ, vx: bh1.velX, vy: bh1.velY, vz: bh1.velZ, mass: bh1.mass, isBH: true },
       [bh1.diskNormalX, bh1.diskNormalY, bh1.diskNormalZ],
       bh1.radius * 3.2,
-      bh1.radius * 5.8,
+      bh1.radius * 6.4,
       0.32,
       1,
       rng,
-      8200, 0.18
+      8200, 0.28
     );
 
     populateDiskParticles(
@@ -355,11 +356,11 @@ export function loadScenePreset(
       { x: bh2.posX, y: bh2.posY, z: bh2.posZ, vx: bh2.velX, vy: bh2.velY, vz: bh2.velZ, mass: bh2.mass, isBH: true },
       [bh2.diskNormalX, bh2.diskNormalY, bh2.diskNormalZ],
       bh2.radius * 3.2,
-      bh2.radius * 5.8,
+      bh2.radius * 6.4,
       0.28,
       1,
       rng,
-      6800, 0.12
+      6800, 0.22
     );
 
     engine.initializeState();

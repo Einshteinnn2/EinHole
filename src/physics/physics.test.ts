@@ -602,3 +602,38 @@ describe('recurring infall', () => {
     expect(hole.mass + gas()).toBeCloseTo(before, 4);
   }, 60_000);
 });
+
+describe('black holes act on each other and on the gas', () => {
+  const holes = (engine: PhysicsEngine) => engine.bodies.filter((b) => b.active && b.kind === 'black_hole');
+
+  it.each(['binary', 'tidal_collision'] as const)('%s: the pair spirals in and merges', (id) => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, id, 4000);
+    const [a, b] = holes(engine);
+    const mass = a.mass + b.mass;
+    for (let i = 0; i < 60 * 180 && !engine.mergers; i++) engine.update(1 / 60);
+    expect(engine.mergers).toBe(1);
+    expect(holes(engine)).toHaveLength(1);
+    expect(holes(engine)[0].mass).toBeGreaterThanOrEqual(mass - 1e-6);
+  }, 120_000);
+
+  it('a passing hole drags the other disk into a tail', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'tidal_collision', 4000);
+    const p = engine.particles;
+    // Parcels of the first disk, followed by index.
+    const own = Math.floor(4000 * 0.56);
+    const spread = () => {
+      const [a] = holes(engine);
+      let torn = 0;
+      for (let i = 0; i < own; i++) {
+        if (!(p.flags[i] & PARTICLE_FLAG_ALIVE)) continue;
+        if (Math.hypot(p.posX[i] - a.posX, p.posY[i] - a.posY, p.posZ[i] - a.posZ) > 20) torn++;
+      }
+      return torn / own;
+    };
+    expect(spread()).toBe(0);
+    for (let i = 0; i < 60 * 40; i++) engine.update(1 / 60);
+    expect(spread()).toBeGreaterThan(0.05);
+  }, 120_000);
+});

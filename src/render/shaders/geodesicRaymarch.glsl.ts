@@ -287,7 +287,7 @@ void sampleAccretionDisk(
   }
   float filament = smoothstep(0.24, 0.78, gas);
   float opticalDepth = density * taper * uDiskDensity * length(segment) / rs
-                     * exp2(4.0 * (filament - 0.40) + 2.2 * clumping);
+                     * exp2(2.4 * (filament - 0.40) + 2.2 * clumping);
   float alpha = 1.0 - exp(-opticalDepth);
   if (alpha < 1e-5) return;
 
@@ -303,11 +303,9 @@ void sampleAccretionDisk(
   float heat = pow(q, 0.62) * (0.80 + 0.45 * filament + 0.055 * flare + 0.1 * uAudioCorona);
   float kelvin = disk.z * uDiskTempScale * heat * g * 0.86;
   vec3 color = blackbodyRGB(kelvin);
-  // Deepen the cool rim to ember red so dim gas does not read as mud.
-  color *= mix(vec3(1.0, 0.55, 0.32), vec3(1.0), smoothstep(2200.0, 5200.0, kelvin));
   float beam = g * g * g;
   beam /= 1.0 + 0.22 * beam;
-  float light = 2.1 * q * sqrt(q) * beam * (0.16 + 2.2 * filament * filament + 0.14 * flare + 0.3 * uAudioCorona);
+  float light = 2.7 * q * sqrt(q) * beam * (0.55 + 1.2 * filament * filament + 0.14 * flare + 0.3 * uAudioCorona);
   // The white-hot innermost ring.
   float ring = (r - disk.x * 1.12) / (0.22 * rs);
   light += 1.5 * beam * exp(-ring * ring) * (0.5 + filament);

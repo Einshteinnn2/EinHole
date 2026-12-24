@@ -79,7 +79,7 @@ void main() {
 
   gl_Position = projectionMatrix * mvPos;
   float atten = 115.0 / max(-mvPos.z, 1.5);
-  float spread = uBhCount == 1 ? 1.8 : 1.0;
+  float spread = 1.0;
   if (vTidal > 0.5) {
     // Stripped stellar plasma: stretched along its motion, spreading with age.
     float expansion = 1.0 + 0.12 * min(aGas.z, 6.0);
@@ -90,15 +90,18 @@ void main() {
     float speed = length(flow);
     if (speed > 1e-4) vStreak = flow / speed * (1.0 + min(speed * 40.0, 4.5));
     spread *= length(vStreak);
-  } else if (uBhCount == 1 && gl_VertexID % 37 == 0) {
-    // A few glowing clumps make the orbital flow readable.
-    vTidal = -1.0;
-    spread = 0.9;
-    vEmission = 0.5 + 0.5 * fract(float(gl_VertexID) * 0.618);
   } else if (uBhCount == 0) {
     // Broad Gaussian footprints reconstruct a cloud from its mass samples.
     spread = 3.8;
     vEmission = min(0.06, 24.0 * aGas.y);
+  }
+  if (uBhCount > 0 && vTidal < 0.5) {
+    // Disk gas is stretched along its orbit, so spirals and tails read as flow.
+    vec4 ahead = projectionMatrix * modelViewMatrix * vec4(displacedPos + aVelocity * 0.12, 1.0);
+    vec2 flow = (ahead.xy / ahead.w - gl_Position.xy / gl_Position.w) * vec2(uAspect, 1.0);
+    float speed = length(flow);
+    if (speed > 1e-4) vStreak = flow / speed * (1.0 + min(speed * 30.0, 2.0));
+    spread = (uBhCount > 1 ? 1.6 : 1.15) * length(vStreak);
   }
   float maxSize = uBhCount == 0 || vTidal > 0.5 ? 64.0 : 16.0;
   gl_PointSize = clamp(uPointSize * atten * spread * uPixelRatio, 1.25, maxSize);
@@ -171,11 +174,6 @@ void main() {
     return;
   }
 
-  if (vTidal < -0.5) {
-    outColor = vec4(vec3(1.0, 0.72, 0.42) * vEmission * exp(-r2 * 30.0) * 0.55, uOpacity);
-    return;
-  }
-
   if (uBhCount == 0) {
     float hot = smoothstep(2800.0, 11000.0, vTemp);
     vec3 gasColor = mix(vec3(0.25, 0.51, 1.0), vec3(1.0, 0.64, 0.32), hot);
@@ -184,25 +182,21 @@ void main() {
     return;
   }
 
-  // With a single hole, add soft density variations to the emitting disk.
-  // MRT blue holds disk opacity. Retain a faint trace for ejected particles
-  // against the sky. Multi-body streams keep full emission.
-  if (uBhCount == 1) {
-    float gas = horizonSample.b + 0.08 * (1.0 - horizonSample.g);
-    float weight = exp(-r2 * 18.0) * uOpacity;
-    vec3 dust = blackbodyRGB(vTemp) * vec3(1.0, 0.56, 0.28);
-    outColor = vec4(dust * (0.012 * gas), weight);
-    return;
-  }
-
-  float core = exp(-r2 * 22.0);
-  float halo = exp(-r2 * 7.5) * 0.42;
-  float intensity = (core + halo) * uOpacity;
-
+  // Every parcel here is simulated: what you see is what gravity moved.
+  float stretch = length(vStreak);
+  vec2 along = vStreak / stretch;
+  vec2 q = vec2(d.x, -d.y);
+  float u = dot(q, along);
+  float v = dot(q, vec2(-along.y, along.x)) * stretch;
+  float e2 = u * u + v * v;
+  if (e2 > 0.25) discard;
+  float intensity = (exp(-e2 * 26.0) + 0.35 * exp(-e2 * 9.0)) * uOpacity;
   vec3 col = blackbodyRGB(vTemp);
-  float hdrGain = 0.32 * (0.7 + 0.9 * clamp((vTemp - 3000.0) / 14000.0, 0.0, 1.0));
-
-  outColor = vec4(col * intensity * hdrGain, intensity);
+  // Hot gas near a hole glows, cold outskirts stay faint but readable.
+  float hdrGain = 0.22 + 0.6 * clamp((vTemp - 3000.0) / 14000.0, 0.0, 1.0);
+  // The single-hole lab already has a glowing disk underneath.
+  hdrGain *= uBhCount == 1 ? 0.7 : 1.5;
+  outColor = vec4(col * hdrGain, intensity);
 }
 `;
 

@@ -61,6 +61,8 @@ export interface PhysicsConfig {
   enableAccretionFeed: boolean;
   /** Enable tidal stripping of stars passing inside the Roche limit of a black hole */
   enableTidalDisruption: boolean;
+  /** 2.5PN radiation reaction: black hole pairs lose orbital energy and spiral in. */
+  enableGravitationalWaves: boolean;
   /** Fixed integration timestep for symplectic KDK Leapfrog */
   fixedDt: number;
   /** Maximum frame delta time to prevent spiral of death on tab switch */
@@ -113,6 +115,7 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
   absorptionRadiusMul: 1.05,
   enableAccretionFeed: false,
   enableTidalDisruption: true,
+  enableGravitationalWaves: false,
   fixedDt: 1 / 120,
   maxFrameDt: 0.05,
   timeScale: 1.0,
@@ -125,7 +128,7 @@ export const MAX_MASSIVE_BODIES = 16;
 /** Seconds a torn-off parcel stays visible before it has circularized into the hole. */
 export const DEBRIS_LIFE = 22;
 export const MAX_PARTICLES = 50_000;
-export const DEFAULT_PARTICLE_COUNT = 10_000;
+export const DEFAULT_PARTICLE_COUNT = 25_000;
 
 export function schwarzschildRadius(mass: number, G: number, c: number): number {
   return (2 * G * mass) / (c * c);

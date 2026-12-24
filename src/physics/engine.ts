@@ -69,6 +69,10 @@ export class PhysicsEngine {
   private pairStride = 1;
   private gasStride = 1;
   private gasPhase = 0;
+  /** Black hole mergers since scene reset, and where the last one happened. */
+  mergers = 0;
+  lastMerger: { time: number; x: number; y: number; z: number } | null = null;
+
   /** Mass injected by the external accretion supply since scene reset. */
   suppliedMass = 0;
 
@@ -83,6 +87,8 @@ export class PhysicsEngine {
     this.particles.clear();
     this.bulkElapsed = 0;
     this.tidal.length = 0;
+    this.mergers = 0;
+    this.lastMerger = null;
     this.simTime = 0;
     this.stepCount = 0;
     this.absorbedTotal = 0;
@@ -265,6 +271,8 @@ export class PhysicsEngine {
     }
     if (this.config.enableTidalDisruption && nBodies >= 2) this.processTidalDisruption(dt);
 
+    this.radiateAndMerge(dt);
+
     // Resolve all mass transfers before evaluating either side of each pair.
     this.computeMassiveAccelerations();
     if (endPair) this.computeParticleAccelerations(pairDt);
@@ -290,6 +298,64 @@ export class PhysicsEngine {
 
     this.simTime += dt;
     this.stepCount++;
+  }
+
+  /**
+   * Black hole pairs. Gravitational waves carry orbital energy away (2.5PN
+   * radiation reaction, Peters inspiral). Touching horizons merge into one
+   * hole, conserving mass and linear momentum.
+   */
+  private radiateAndMerge(dt: number): void {
+    const bodies = this.bodies;
+    const { G, c, enableGravitationalWaves } = this.config;
+    for (let i = 0; i < bodies.length; i++) {
+      for (let j = i + 1; j < bodies.length; j++) {
+        const a = bodies[i], b = bodies[j];
+        if (!a.active || !b.active || a.kind !== 'black_hole' || b.kind !== 'black_hole') continue;
+        const x = a.posX - b.posX, y = a.posY - b.posY, z = a.posZ - b.posZ;
+        const r = Math.hypot(x, y, z);
+        const M = a.mass + b.mass;
+        if (r <= a.radius + b.radius) {
+          this.merge(a.mass >= b.mass ? a : b, a.mass >= b.mass ? b : a);
+          continue;
+        }
+        if (!enableGravitationalWaves) continue;
+        const vx = a.velX - b.velX, vy = a.velY - b.velY, vz = a.velZ - b.velZ;
+        const v2 = vx * vx + vy * vy + vz * vz;
+        const radial = (x * vx + y * vy + z * vz) / r;
+        const scale = (8 * G * G * a.mass * b.mass) / (5 * c ** 5 * r ** 3);
+        const along = (scale * (3 * v2 + (17 * G * M) / (3 * r)) * radial) / r;
+        const drag = scale * (v2 + (3 * G * M) / r);
+        // Bounded so a single step can never reverse the relative motion.
+        const limit = Math.min(1, 0.05 / Math.max(drag * dt, 1e-12));
+        const kx = (along * x - drag * vx) * dt * limit;
+        const ky = (along * y - drag * vy) * dt * limit;
+        const kz = (along * z - drag * vz) * dt * limit;
+        const wa = b.mass / M, wb = a.mass / M;
+        a.velX += kx * wa; a.velY += ky * wa; a.velZ += kz * wa;
+        b.velX -= kx * wb; b.velY -= ky * wb; b.velZ -= kz * wb;
+      }
+    }
+  }
+
+  private merge(keep: MassiveBody, gone: MassiveBody): void {
+    const M = keep.mass + gone.mass;
+    const mix = (a: number, b: number) => (a * keep.mass + b * gone.mass) / M;
+    keep.posX = mix(keep.posX, gone.posX);
+    keep.posY = mix(keep.posY, gone.posY);
+    keep.posZ = mix(keep.posZ, gone.posZ);
+    keep.velX = mix(keep.velX, gone.velX);
+    keep.velY = mix(keep.velY, gone.velY);
+    keep.velZ = mix(keep.velZ, gone.velZ);
+    keep.mass = M;
+    keep.radius = schwarzschildRadius(M, this.config.G, this.config.c);
+    keep.flareEnergy = 3;
+    keep.diskOuterMul = Math.min(keep.diskOuterMul, 5);
+    keep.absorbedCount += gone.absorbedCount;
+    gone.active = false;
+    gone.mass = 0;
+    this.mergers++;
+    this.lastMerger = { time: this.simTime, x: keep.posX, y: keep.posY, z: keep.posZ };
   }
 
   private computeMassiveAccelerations(): void {
