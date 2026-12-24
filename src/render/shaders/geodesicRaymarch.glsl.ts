@@ -51,7 +51,7 @@ uniform float uNebulaBrightness;
 uniform float uStarBrightness;
 uniform float uAudioCorona;
 uniform float uAudioTurbulence;
-uniform samplerCube uSky;  // baked cocoon wall, see sky.glsl.ts
+uniform highp samplerCube uSky;  // baked cocoon wall, see sky.glsl.ts
 uniform sampler2D uNoise;  // tiling noise: coarse, medium, fine
 uniform vec4 uFlash[3];    // xyz = direction on the wall, w = intensity
 
@@ -130,16 +130,20 @@ vec3 blackbodyRGB(float tempK) {
 }
 
 // --- The cocoon: nebula walls at finite distance, stars far behind them ---
-vec3 sampleSky(vec3 pos, vec3 dir) {
+vec3 sampleSky(vec3 pos, vec3 dir, float bend) {
   // A finite wall gives parallax: the nebulae slide against the stars.
   float along = dot(pos, dir);
-  float disc = along * along - dot(pos, pos) + WALL_RADIUS * WALL_RADIUS;
-  vec3 wall = disc > 0.0 ? normalize(pos + dir * (sqrt(disc) - along)) : dir;
+  // The wall retreats with the camera, so a zoomed-out view never crosses it.
+  float radius = max(WALL_RADIUS, 1.5 * length(uCamPos));
+  float disc = along * along - dot(pos, pos) + radius * radius;
+  vec3 wall = normalize(pos + dir * (sqrt(max(disc, 0.0)) - along));
   vec4 sky = texture(uSky, wall);
   // Regions brighten and fade out of phase, so the wall feels alive.
   float breathe = 1.0 + 0.55 * sin(uTime * 0.55 + sky.a * 31.0) * sin(uTime * 0.21 + sky.a * 13.0);
   // With no black hole the gas is the subject: the wall steps back.
   float wallGain = uBhCount == 0 ? 0.3 : 1.0;
+  // Strongly lensed images of the wall stay dim so the shadow keeps contrast.
+  wallGain *= mix(0.35, 1.0, smoothstep(0.90, 0.999, bend));
   vec3 col = sky.rgb * breathe * uNebulaBrightness * wallGain;
   // Lights igniting somewhere inside the clouds.
   for (int i = 0; i < 3; i++) {
@@ -203,9 +207,9 @@ float gasPatch(float phi, float R, float cycle, float offset, float spinDir) {
   // Few repeats around the orbit and many across it: long thin streaks.
   float coarse = textureLod(uNoise, vec2(turn + lr * 0.55, lr * 0.9) + seed, 0.0).r;
   float fine = textureLod(uNoise, vec2(turn * 2.0 - lr * 0.35, lr * 1.9 + coarse * 0.22) + seed, 0.0).g;
-  float thin = textureLod(uNoise, vec2(turn * 3.0 + fine * 0.1, lr * 3.3 + fine * 0.18) + seed, 0.0).b;
+  float thin = textureLod(uNoise, vec2(turn * 5.0 + fine * 0.1, lr * 4.6 + fine * 0.18) + seed, 0.0).b;
   float turbulent = 1.0 + uAudioTurbulence;
-  return 0.5 + (0.45 * (coarse - 0.5) + 0.75 * (fine - 0.5) + 0.55 * (thin - 0.5)) * turbulent;
+  return 0.5 + (0.40 * (coarse - 0.5) + 0.65 * (fine - 0.5) + 0.80 * (thin - 0.5)) * turbulent;
 }
 
 // Integral from -1 to x of the normalized profile 15/16 (1 - x²)².
@@ -305,7 +309,8 @@ void sampleAccretionDisk(
   beam /= 1.0 + 0.22 * beam;
   float light = 2.1 * q * sqrt(q) * beam * (0.16 + 2.2 * filament * filament + 0.14 * flare + 0.3 * uAudioCorona);
   // The white-hot innermost ring.
-  light += 1.5 * beam * exp(-pow((r - disk.x * 1.12) / (0.22 * rs), 2.0)) * (0.5 + filament);
+  float ring = (r - disk.x * 1.12) / (0.22 * rs);
+  light += 1.5 * beam * exp(-ring * ring) * (0.5 + filament);
   accumLight += transmittance * color * light * alpha;
   transmittance *= 1.0 - alpha;
 }
@@ -357,7 +362,8 @@ vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
   // pass to retain the photosphere's structure during a close approach.
   float beam = g * g * g;
   float light = 1.3 * beam / (1.0 + 0.4 * beam);
-  return blackbodyRGB(temperature) * (light * limb * exp2(3.6 * granules));
+  // Well above display white, so bloom turns the disc into a light source.
+  return blackbodyRGB(temperature) * (2.4 * light * limb * exp2(2.6 * granules));
 }
 
 void main() {
@@ -475,7 +481,7 @@ void main() {
 
   // No emissive shell. An unresolved ray also receives no background.
   // Sampled outside the branch so the cube map keeps valid mip derivatives.
-  vec3 sky = sampleSky(pos, normalize(vel));
+  vec3 sky = sampleSky(pos, normalize(vel), dot(normalize(vel), rayDir));
   if (escaped) accumLight += transmittance * sky;
   // Stellar corona: light scattered around the photosphere along the view ray.
   if (traceStar) {

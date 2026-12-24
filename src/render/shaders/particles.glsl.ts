@@ -18,6 +18,7 @@ uniform vec4 uBhPosRs[4]; // xyz = pos, w = R_s
 uniform float uPointSize;
 uniform float uPixelRatio;
 uniform float uAspect;
+uniform float uDebrisLife;
 
 out float vTemp;
 out float vCamDist;
@@ -81,13 +82,13 @@ void main() {
   float spread = uBhCount == 1 ? 1.8 : 1.0;
   if (vTidal > 0.5) {
     // Stripped stellar plasma: stretched along its motion, spreading with age.
-    float expansion = 1.0 + 0.22 * min(aGas.z, 6.0);
-    spread = 4.2 * expansion;
-    vEmission = 0.11 / (expansion * expansion) + 0.018;
+    float expansion = 1.0 + 0.12 * min(aGas.z, 6.0);
+    spread = 2.4 * expansion;
+    vEmission = (0.09 / (expansion * expansion) + 0.02) * (1.0 - smoothstep(0.7, 1.0, aGas.z / uDebrisLife));
     vec4 ahead = projectionMatrix * modelViewMatrix * vec4(displacedPos + aVelocity * 0.16, 1.0);
     vec2 flow = (ahead.xy / ahead.w - gl_Position.xy / gl_Position.w) * vec2(uAspect, 1.0);
     float speed = length(flow);
-    if (speed > 1e-4) vStreak = flow / speed * (1.0 + min(speed * 14.0, 2.5));
+    if (speed > 1e-4) vStreak = flow / speed * (1.0 + min(speed * 40.0, 4.5));
     spread *= length(vStreak);
   } else if (uBhCount == 1 && gl_VertexID % 37 == 0) {
     // A few glowing clumps make the orbital flow readable.

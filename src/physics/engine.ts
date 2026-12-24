@@ -449,6 +449,27 @@ export class PhysicsEngine {
     this.absorbedTotal++;
   }
 
+  /**
+   * Let debris older than maxAge fall into the nearest hole, conserving mass and
+   * momentum. Ages are staggered so one stream does not vanish in one frame.
+   */
+  retireDebris(maxAge: number): void {
+    const p = this.particles;
+    for (const i of this.tidal) {
+      if (!(p.flags[i] & PARTICLE_FLAG_TIDAL) || p.age[i] < maxAge * (1 + 0.3 * ((i * 0.618) % 1))) continue;
+      let nearest: MassiveBody | null = null;
+      let best = Infinity;
+      for (const bh of this.bodies) {
+        if (!bh.active || bh.kind !== 'black_hole') continue;
+        const d2 = (p.posX[i] - bh.posX) ** 2 + (p.posY[i] - bh.posY) ** 2 + (p.posZ[i] - bh.posZ) ** 2;
+        if (d2 < best) { best = d2; nearest = bh; }
+      }
+      if (!nearest) return;
+      this.accrete(nearest, p.mass[i], p.velX[i], p.velY[i], p.velZ[i]);
+      p.kill(i);
+    }
+  }
+
   /** Finish pending inertial motion before an input changes the state. */
   private flushBulkDrift(): void {
     const dt = this.bulkElapsed;

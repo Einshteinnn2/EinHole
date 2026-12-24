@@ -30,6 +30,7 @@ export class CameraController {
   private spinTheta = 0;
   private spinPhi = 0;
   private idleTime = 0;
+  private lastDragAt = 0;
 
   // Free-flight state
   private yaw = 0;
@@ -156,21 +157,39 @@ export class CameraController {
   }
 
   private takeControl(): void {
-    this.introTime = INTRO_SECONDS;
+    // End the fly-in where it is now, then glide on to the framing.
+    if (this.introTime < INTRO_SECONDS) {
+      const { radius, theta, phi } = this.introPose();
+      this.radius = radius;
+      this.theta = theta;
+      this.phi = phi;
+      this.introTime = INTRO_SECONDS;
+    }
     this.spinTheta = this.spinPhi = this.idleTime = 0;
+  }
+
+  private introPose(): { radius: number; theta: number; phi: number } {
+    const t = Math.min(1, this.introTime / INTRO_SECONDS);
+    const left = 1 - t * t * t * (t * (t * 6 - 15) + 10);
+    return {
+      radius: this.introRadius * (1 + 2.4 * left),
+      theta: this.introTheta - 1.3 * left,
+      phi: this.introPhi - 0.55 * left,
+    };
   }
 
   private drag(dx: number, dy: number): void {
     // Undo the screen tilt so the view follows the finger.
     const cos = Math.cos(this.roll), sin = Math.sin(this.roll);
-    const dTheta = -(dx * cos - dy * sin) * 0.0055;
-    const dPhi = -(dx * sin + dy * cos) * 0.0055;
+    const dTheta = -(dx * cos + dy * sin) * 0.0055;
+    const dPhi = -(dy * cos - dx * sin) * 0.0055;
     this.desiredTheta += dTheta;
     this.desiredPhi = THREE.MathUtils.clamp(this.desiredPhi + dPhi, 0.08, Math.PI - 0.08);
     // Remembered as angular velocity so the orbit coasts after release.
     this.spinTheta = dTheta * 30;
     this.spinPhi = dPhi * 30;
     this.idleTime = 0;
+    this.lastDragAt = performance.now();
   }
 
   private onPointerDown(e: PointerEvent): void {
@@ -238,6 +257,8 @@ export class CameraController {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    // A finger that rested before lifting does not fling.
+    if (performance.now() - this.lastDragAt > 80) this.spinTheta = this.spinPhi = 0;
     if (e.pointerType === 'touch') {
       this.activeTouches.delete(e.pointerId);
       this.pinchDistance = 0;
@@ -293,11 +314,7 @@ export class CameraController {
       let { radius, theta, phi } = this;
       if (this.introTime < INTRO_SECONDS) {
         this.introTime += safeDt;
-        const t = Math.min(1, this.introTime / INTRO_SECONDS);
-        const left = 1 - t * t * t * (t * (t * 6 - 15) + 10);
-        radius = this.introRadius * (1 + 2.4 * left);
-        theta = this.introTheta - 1.3 * left;
-        phi = this.introPhi - 0.55 * left;
+        ({ radius, theta, phi } = this.introPose());
       }
       const sinPhi = Math.sin(phi);
       this.camera.position.set(
@@ -337,6 +354,7 @@ export class CameraController {
       }
     } else if (this.mode === 'static') {
       this.camera.lookAt(this.target);
+      this.camera.rotateZ(this.roll);
     } else if (this.mode === 'cinematic') {
       this.cinematicTime += safeDt;
       const angle = this.cinematicTime * 0.16;

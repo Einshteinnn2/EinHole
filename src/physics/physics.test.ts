@@ -585,5 +585,20 @@ describe('recurring infall', () => {
     expect(spawnInfallingStar(engine, createSeededRng(3))).toBe(true);
     for (let i = 0; i < 60 * 12; i++) engine.update(1 / 60);
     expect(engine.bodies.some((b) => b.active && b.kind === 'star')).toBe(false);
+
+    // Old debris ends up in the hole without losing mass.
+    const hole = engine.bodies.find((b) => b.active && b.kind === 'black_hole')!;
+    const gas = () => {
+      let sum = 0;
+      for (let i = 0; i < engine.particles.count; i++) {
+        if (engine.particles.flags[i] & PARTICLE_FLAG_ALIVE) sum += engine.particles.mass[i];
+      }
+      return sum;
+    };
+    const before = hole.mass + gas();
+    const alive = engine.particles.aliveCount;
+    engine.retireDebris(1);
+    expect(engine.particles.aliveCount).toBeLessThan(alive);
+    expect(hole.mass + gas()).toBeCloseTo(before, 4);
   }, 60_000);
 });

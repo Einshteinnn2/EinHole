@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { PhysicsEngine } from '../physics/engine.ts';
 import { PARTICLE_FLAG_ALIVE } from '../physics/particlePool.ts';
-import { MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
+import { DEBRIS_LIFE, MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
 import {
   AudioModulation,
   DEFAULT_RENDER_SETTINGS,
@@ -125,6 +125,7 @@ export class RelativisticRenderer {
   // Dynamic Resolution Scaling EMA state
   private smoothFrameMs = 16.6;
   private drsCooldown = 0;
+  private headroomMs = 0;
 
   private readonly onContextLostBound: (e: Event) => void;
   private readonly onContextRestoredBound: () => void;
@@ -260,6 +261,7 @@ export class RelativisticRenderer {
         uPointSize: { value: this.settings.particleSize },
         uPixelRatio: { value: 1 },
         uAspect: { value: 1 },
+        uDebrisLife: { value: DEBRIS_LIFE },
         uHorizonDepth: { value: null },
         uResolution: { value: new THREE.Vector2(1, 1) },
         uOpacity: { value: this.settings.particleOpacity },
@@ -534,13 +536,15 @@ export class RelativisticRenderer {
 
     this.smoothFrameMs = this.smoothFrameMs * 0.92 + frameMs * 0.08;
     this.drsCooldown -= frameMs;
+    // Raise only after seconds of steady frames, or the scale would oscillate.
+    this.headroomMs = this.smoothFrameMs < 17.2 ? this.headroomMs + frameMs : 0;
     if (this.drsCooldown > 0) return;
 
     let nextScale = this.drsScale;
     if (this.smoothFrameMs > 18.8) {
       // Below ~53 FPS -> drop Pass 1 scale smoothly
       nextScale = Math.max(this.settings.drsMinScale, this.drsScale - 0.05);
-    } else if (this.smoothFrameMs < 17.2) {
+    } else if (this.headroomMs > 3000) {
       // Holding 60 FPS (the refresh cap on most phones) -> raise Pass 1 scale
       nextScale = Math.min(this.settings.drsMaxScale, this.drsScale + 0.03);
     }
@@ -551,6 +555,7 @@ export class RelativisticRenderer {
       const fullH = Math.max(1, Math.floor(this.height * this.pixelRatio));
       this.rebuildPass1Target(fullW, fullH);
       this.drsCooldown = 350;
+      this.headroomMs = 0;
     }
   }
 

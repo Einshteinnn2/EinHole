@@ -1,6 +1,6 @@
 import './ui/styles.css';
 import { PhysicsEngine } from './physics/engine.ts';
-import { DEFAULT_PARTICLE_COUNT, type MassiveBody } from './physics/types.ts';
+import { DEBRIS_LIFE, DEFAULT_PARTICLE_COUNT, type MassiveBody } from './physics/types.ts';
 import { loadScenePreset, spawnInfallingStar, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
 import { ZERO_AUDIO_MODULATION, type AudioModulation } from './render/types.ts';
@@ -186,6 +186,7 @@ class EinHoleApp {
   }
 
   private feedBlackHole(): void {
+    this.engine.retireDebris(DEBRIS_LIFE);
     if (this.currentSceneId !== 'gargantua') return;
     const { bodies, particles, simTime } = this.engine;
     if (bodies.some((b) => b.active && b.kind === 'star')) this.starSeenAt = simTime;
