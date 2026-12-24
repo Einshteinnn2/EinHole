@@ -1,3 +1,4 @@
+import type { MassiveBody } from '../physics/types.ts';
 import { PhysicsEngine, createSeededRng } from '../physics/engine.ts';
 import { PARTICLE_FLAG_ALIVE } from '../physics/particlePool.ts';
 import { circularOrbitalSpeed, DEFAULT_PARTICLE_COUNT } from '../physics/types.ts';
@@ -17,7 +18,7 @@ export const SCENE_PRESETS: readonly ScenePresetInfo[] = [
     id: 'gargantua',
     title: 'Gargantua Lab',
     subtitle: 'Одиночная сверхмассивная ЧД, релятивистский диск и звезда у предела Роша',
-    defaultCameraPos: [0, 8.5, 34],
+    defaultCameraPos: [0, 16, 66],
     defaultCameraTarget: [0, 0, 0],
   },
   {
@@ -75,6 +76,9 @@ function buildBasis(nx: number, ny: number, nz: number): {
   return { t1x, t1y, t1z, t2x, t2y, t2z };
 }
 
+/** Heaviest to lightest parcel. */
+const MASS_SPAN = 120;
+
 function populateDiskParticles(
   engine: PhysicsEngine,
   startIdx: number,
@@ -87,7 +91,8 @@ function populateDiskParticles(
   spinDir: number,
   rng: () => number,
   baseTemp: number,
-  massFraction = 1
+  massFraction = 1,
+  slots?: number[]
 ): void {
   const { t1x, t1y, t1z, t2x, t2y, t2z } = buildBasis(normal[0], normal[1], normal[2]);
   const nLen = Math.hypot(normal[0], normal[1], normal[2]) || 1;
@@ -101,8 +106,18 @@ function populateDiskParticles(
   const c = engine.config.c;
   const usePW = engine.config.usePaczynskiWiita;
 
+  // Parcels differ in mass like clumps in real gas: many light, few heavy
+  // (power law, index 2.35). The disk total stays the same.
+  const share = new Float64Array(count);
+  let shares = 0;
   for (let k = 0; k < count; k++) {
-    const idx = startIdx + k;
+    const u = (k * 0.7548776662466927) % 1;
+    share[k] = Math.pow(1 - u * (1 - Math.pow(MASS_SPAN, -1.35)), -1 / 1.35);
+    shares += share[k];
+  }
+
+  for (let k = 0; k < count; k++) {
+    const idx = slots ? slots[k] : startIdx + k;
     if (idx >= engine.particles.capacity) break;
 
     // Power-law radial density profile (denser toward inner disk)
@@ -144,7 +159,7 @@ function populateDiskParticles(
       vy,
       vz,
       temp,
-      parcelMass,
+      parcelMass * share[k] * count / shares,
       PARTICLE_FLAG_ALIVE
     );
   }
@@ -157,6 +172,8 @@ export function loadScenePreset(
 ): ScenePresetInfo {
   const clampedCount = Math.min(engine.particles.capacity, Math.max(2000, Math.floor(particleCount)));
   engine.targetParticleCount = clampedCount;
+  engine.config.enableGravitationalWaves = true;
+  engine.config.enableDynamicalFriction = false;
 
   if (presetId === 'cloud') {
     engine.reset(404);
@@ -266,7 +283,7 @@ export function loadScenePreset(
     const m1 = 18.0;
     const m2 = 12.0;
     const M = m1 + m2;
-    const d = 18.0;
+    const d = 11.5;
     const eps = engine.config.softening;
     const vRel = Math.sqrt((engine.config.G * M * d * d) / Math.pow(d * d + eps * eps, 1.5));
 
@@ -315,9 +332,9 @@ export function loadScenePreset(
       spin: 0.8,
     })!;
 
-    // 70% circumbinary disk, 18% mini-disk around BH1, 12% mini-disk around BH2
-    const circCount = Math.floor(clampedCount * 0.70);
-    const mini1Count = Math.floor(clampedCount * 0.18);
+    // 70% circumbinary disk, 28% mini-disk around BH1, 22% mini-disk around BH2
+    const circCount = Math.floor(clampedCount * 0.50);
+    const mini1Count = Math.floor(clampedCount * 0.28);
     const mini2Count = clampedCount - circCount - mini1Count;
 
     populateDiskParticles(
@@ -331,7 +348,7 @@ export function loadScenePreset(
       0.85,
       1,
       rng,
-      6000, 0.70
+      6000, 0.50
     );
 
     populateDiskParticles(
@@ -341,11 +358,11 @@ export function loadScenePreset(
       { x: bh1.posX, y: bh1.posY, z: bh1.posZ, vx: bh1.velX, vy: bh1.velY, vz: bh1.velZ, mass: bh1.mass, isBH: true },
       [bh1.diskNormalX, bh1.diskNormalY, bh1.diskNormalZ],
       bh1.radius * 3.2,
-      bh1.radius * 5.8,
+      bh1.radius * 6.4,
       0.32,
       1,
       rng,
-      8200, 0.18
+      8200, 0.28
     );
 
     populateDiskParticles(
@@ -355,11 +372,11 @@ export function loadScenePreset(
       { x: bh2.posX, y: bh2.posY, z: bh2.posZ, vx: bh2.velX, vy: bh2.velY, vz: bh2.velZ, mass: bh2.mass, isBH: true },
       [bh2.diskNormalX, bh2.diskNormalY, bh2.diskNormalZ],
       bh2.radius * 3.2,
-      bh2.radius * 5.8,
+      bh2.radius * 6.4,
       0.28,
       1,
       rng,
-      6800, 0.12
+      6800, 0.22
     );
 
     engine.initializeState();
@@ -462,4 +479,75 @@ export function loadScenePreset(
 
   engine.initializeState();
   return SCENE_PRESETS[2];
+}
+
+/**
+ * A hole that enters the scene brings its own gas, so two holes can pull each
+ * other's matter into tails and bridges.
+ */
+export function addDiskAround(engine: PhysicsEngine, hole: MassiveBody, random: () => number, massScale = 1): number {
+  const p = engine.particles;
+  // A quarter of the main disk, at the chosen resolution, in any free slot.
+  const wanted = Math.round(0.24 * engine.targetParticleCount);
+  const rs = hole.radius;
+  let rMax = rs * 14;
+  for (const other of engine.bodies) {
+    if (other === hole || !other.active || other.kind !== 'black_hole') continue;
+    const d = Math.hypot(other.posX - hole.posX, other.posY - hole.posY, other.posZ - hole.posZ);
+    rMax = Math.min(rMax, 0.45 * d);
+  }
+  if (rMax <= rs * 4) return 0;
+  // Older gas must reach the present before new gas joins it.
+  engine.flushBulkDrift();
+  const slots: number[] = [];
+  for (let i = 0; i < p.count && slots.length < wanted; i++) {
+    if (!(p.flags[i] & PARTICLE_FLAG_ALIVE)) slots.push(i);
+  }
+  while (slots.length < wanted && p.count < p.capacity) slots.push(p.acquireSlot(p.capacity));
+  if (!slots.length) return 0;
+  populateDiskParticles(engine, 0, slots.length,
+    { x: hole.posX, y: hole.posY, z: hole.posZ, vx: hole.velX, vy: hole.velY, vz: hole.velZ, mass: hole.mass, isBH: true },
+    [hole.diskNormalX, hole.diskNormalY, hole.diskNormalZ], rs * 3.15, rMax, 0.3, hole.spin >= 0 ? 1 : -1,
+    random, hole.colorTemp, 0.24 * massScale, slots);
+  engine.initializeState();
+  return slots.length;
+}
+
+/**
+ * Send one more star inbound on an eccentric ellipse whose pericentre lies
+ * inside the Roche limit, so gravity alone tears it apart. Orbit plane is random.
+ */
+export function spawnInfallingStar(
+  engine: PhysicsEngine,
+  random: () => number = Math.random,
+  kind: 'star' | 'planet' = 'star'
+): boolean {
+  const planet = kind === 'planet';
+  const bh = engine.bodies.find((b) => b.active && b.kind === 'black_hole');
+  if (!bh) return false;
+  const a = 13;
+  const e = 1 - 3.0 / a;
+  const p = a * (1 - e * e);
+  const anomaly = -0.75 * Math.PI;
+  const r = p / (1 + e * Math.cos(anomaly));
+  const speed = Math.sqrt(engine.config.G * bh.mass / p);
+  // Periapsis axis u and transverse axis v of a gently inclined plane.
+  const node = random() * 2 * Math.PI;
+  const tilt = 0.15 + 0.35 * random();
+  const u = [Math.cos(node), 0, Math.sin(node)];
+  const v = [-Math.sin(node) * Math.cos(tilt), Math.sin(tilt), Math.cos(node) * Math.cos(tilt)];
+  const at = (cu: number, cv: number, i: number) => cu * u[i] + cv * v[i];
+  const pu = r * Math.cos(anomaly), pv = r * Math.sin(anomaly);
+  const vu = -speed * Math.sin(anomaly), vv = speed * (e + Math.cos(anomaly));
+  return engine.addBody({
+    name: planet ? 'Infalling planet' : 'Infalling star',
+    kind,
+    mass: planet ? 0.12 + 0.08 * random() : 0.45 + 0.3 * random(),
+    radius: planet ? 0.5 + 0.1 * random() : 0.9 + 0.3 * random(),
+    posX: bh.posX + at(pu, pv, 0), posY: bh.posY + at(pu, pv, 1), posZ: bh.posZ + at(pu, pv, 2),
+    velX: bh.velX + at(vu, vv, 0), velY: bh.velY + at(vu, vv, 1), velZ: bh.velZ + at(vu, vv, 2),
+    colorTemp: planet ? 2600 + 900 * random() : 5200 + 6000 * random(),
+    diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0,
+    diskInnerMul: 0, diskOuterMul: 0, spin: 0,
+  }) !== null;
 }

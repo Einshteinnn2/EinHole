@@ -1,3 +1,5 @@
+import { DEFAULT_MUFFLE, DEFAULT_VOLUME, TRACKS } from './tracks.ts';
+
 /**
  * Strictly isolated AudioSignalSource contract (default modulation = 0, pure physics mode).
  */
@@ -147,6 +149,47 @@ export class FileAudioSource extends BaseAnalyserAudioSource {
   private mediaNode: MediaElementAudioSourceNode | null = null;
   private objectUrl: string | null = null;
   fileName = '';
+  /** Position in the built-in playlist; -1 while a local file is loaded. */
+  track = -1;
+  onTrackChange: (() => void) | null = null;
+  private filter: BiquadFilterNode | null = null;
+  private gain: GainNode | null = null;
+  private volume = DEFAULT_VOLUME;
+  private muffle = DEFAULT_MUFFLE;
+
+  private element(): HTMLAudioElement {
+    if (!this.audioEl) {
+      this.audioEl = new Audio();
+      this.audioEl.crossOrigin = 'anonymous';
+      this.audioEl.addEventListener('ended', () => {
+        if (this.track < 0) return;
+        this.loadTrack(this.track + 1);
+        void this.audioEl?.play();
+      });
+    }
+    return this.audioEl;
+  }
+
+  loadTrack(index: number): void {
+    this.track = (index + TRACKS.length) % TRACKS.length;
+    this.fileName = TRACKS[this.track].title;
+    const el = this.element();
+    el.loop = false;
+    el.src = TRACKS[this.track].url;
+    this.onTrackChange?.();
+  }
+
+  setVolume(value: number): void {
+    this.volume = value;
+    if (this.gain) this.gain.gain.value = value;
+    else if (this.audioEl) this.audioEl.volume = value;
+  }
+
+  /** 0 is clear, 1 is heard through a thick wall (low-pass from 18 kHz to 500 Hz). */
+  setMuffle(value: number): void {
+    this.muffle = value;
+    if (this.filter) this.filter.frequency.value = 18000 * Math.pow(500 / 18000, value);
+  }
 
   loadFile(file: File): void {
     this.stop();
@@ -156,29 +199,31 @@ export class FileAudioSource extends BaseAnalyserAudioSource {
     }
     this.fileName = file.name;
     this.objectUrl = URL.createObjectURL(file);
-
-    if (!this.audioEl) {
-      this.audioEl = new Audio();
-      this.audioEl.crossOrigin = 'anonymous';
-      this.audioEl.loop = true;
-    }
-    this.audioEl.src = this.objectUrl;
+    this.track = -1;
+    const el = this.element();
+    el.loop = true;
+    el.src = this.objectUrl;
+    this.onTrackChange?.();
   }
 
   async start(): Promise<void> {
-    if (!this.audioEl || !this.objectUrl) {
-      throw new Error('Аудиофайл не выбран.');
-    }
+    if (!this.audioEl?.src) this.loadTrack(0);
+    const el = this.element();
     const ctx = this.ensureContext();
-    if (ctx.state === 'suspended') {
-      await ctx.resume();
-    }
     if (!this.mediaNode && this.analyser) {
-      this.mediaNode = ctx.createMediaElementSource(this.audioEl);
+      this.filter = ctx.createBiquadFilter();
+      this.filter.type = 'lowpass';
+      this.gain = ctx.createGain();
+      this.mediaNode = ctx.createMediaElementSource(el);
+      // The analyser hears the full song; only the speakers get the soft version.
       this.mediaNode.connect(this.analyser);
-      this.analyser.connect(ctx.destination);
+      this.analyser.connect(this.filter).connect(this.gain).connect(ctx.destination);
+      this.setVolume(this.volume);
+      this.setMuffle(this.muffle);
     }
-    await this.audioEl.play();
+    // Both calls must start inside the user's gesture, so nothing is awaited between.
+    const resumed = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve();
+    await Promise.all([resumed, el.play()]);
     this.active = true;
   }
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { PhysicsEngine } from '../physics/engine.ts';
-import { PARTICLE_FLAG_ALIVE } from '../physics/particlePool.ts';
-import { MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
+import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from '../physics/particlePool.ts';
+import { DEBRIS_LIFE, MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
 import {
   AudioModulation,
   DEFAULT_RENDER_SETTINGS,
@@ -25,6 +25,8 @@ import {
   KAWASE_DOWN_FRAG,
   KAWASE_UP_FRAG,
 } from './shaders/postprocess.glsl.ts';
+import { SKY_BAKE_FRAG } from './shaders/sky.glsl.ts';
+import { createNoiseTexture } from './noiseTexture.ts';
 
 const BLOOM_MIP_LEVELS = 5;
 const MAX_RENDER_BHS = 4;
@@ -32,6 +34,9 @@ const MAX_STARS_PLANETS = 16;
 const GAS_SIZE = 96;
 // Reference mass of the original disk (25,000 parcels at 1e-4 each).
 const FULL_DISK_MASS = 2.5;
+const RAY_PIXEL_BUDGET = 900_000;
+const SCREEN_PIXEL_BUDGET = 3_000_000;
+const RIPPLE_SECONDS = 3.5;
 
 export class RelativisticRenderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -62,12 +67,16 @@ export class RelativisticRenderer {
   private readonly particleGeometry: THREE.BufferGeometry;
   private readonly particlePositions: Float32Array;
   private readonly particleGas: Float32Array;
+  private readonly particleVelocity = new Float32Array(MAX_PARTICLES * 3);
+  private readonly particleVelAttr = new THREE.BufferAttribute(this.particleVelocity, 3);
   private readonly particleFlags: Float32Array;
   private readonly particlePosAttr: THREE.BufferAttribute;
   private readonly particleGasAttr: THREE.BufferAttribute;
   private readonly particleFlagAttr: THREE.BufferAttribute;
   private readonly particleMaterial: THREE.RawShaderMaterial;
   private readonly particlePoints: THREE.Points;
+  /** Same parcels drawn wide and faint: streams and bridges read as gas. */
+  private readonly haloMaterial: THREE.RawShaderMaterial;
 
   private readonly bodyMeshes: THREE.Mesh[] = [];
   private readonly bodyMaterials: THREE.RawShaderMaterial[] = [];
@@ -86,6 +95,10 @@ export class RelativisticRenderer {
   private readonly kawaseUpMaterial: THREE.RawShaderMaterial;
   private readonly acesMaterial: THREE.RawShaderMaterial;
 
+  private skyTarget!: THREE.WebGLCubeRenderTarget;
+  private readonly noiseTexture = createNoiseTexture();
+  private readonly flashes = [0, 1, 2].map(() => ({ uniform: new THREE.Vector4(0, 1, 0, 0), born: 0, life: 0 }));
+
   // Pre-allocated uniform arrays (zero per-frame allocations)
   private readonly gasMass = new Float32Array(GAS_SIZE * GAS_SIZE);
   private readonly gasPixels = new Uint8Array(GAS_SIZE * GAS_SIZE).fill(128);
@@ -96,6 +109,7 @@ export class RelativisticRenderer {
   private gasDensity = 0;
   private diskMassFactor = 0;
   private readonly bhGM = new Float32Array(MAX_RENDER_BHS);
+  private readonly jetPower = [0, 0, 0, 0];
   private readonly bhPosRs: THREE.Vector4[] = Array.from(
     { length: MAX_RENDER_BHS },
     () => new THREE.Vector4()
@@ -117,6 +131,7 @@ export class RelativisticRenderer {
   // Dynamic Resolution Scaling EMA state
   private smoothFrameMs = 16.6;
   private drsCooldown = 0;
+  private headroomMs = 0;
 
   private readonly onContextLostBound: (e: Event) => void;
   private readonly onContextRestoredBound: () => void;
@@ -194,12 +209,17 @@ export class RelativisticRenderer {
         uStarBrightness: { value: this.settings.starBrightness },
         uAudioCorona: { value: 0 },
         uAudioTurbulence: { value: 0 },
+        uSky: { value: null },
+        uNoise: { value: this.noiseTexture },
+        uFlash: { value: this.flashes.map((f) => f.uniform) },
+        uJet: { value: this.jetPower },
       },
     });
 
     this.quadMesh = new THREE.Mesh(quadGeo, this.pass1Material);
     this.quadMesh.frustumCulled = false;
     this.quadScene.add(this.quadMesh);
+    this.bakeSky();
 
     this.blitMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -228,6 +248,8 @@ export class RelativisticRenderer {
     this.particleFlagAttr.setUsage(THREE.DynamicDrawUsage);
 
     this.particleGeometry.setAttribute('position', this.particlePosAttr);
+    this.particleVelAttr.setUsage(THREE.DynamicDrawUsage);
+    this.particleGeometry.setAttribute('aVelocity', this.particleVelAttr);
     this.particleGeometry.setAttribute('aGas', this.particleGasAttr);
     this.particleGeometry.setAttribute('aFlags', this.particleFlagAttr);
 
@@ -238,18 +260,35 @@ export class RelativisticRenderer {
       transparent: true,
       depthTest: false,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      // Premultiplied: glowing gas outputs alpha 0 and adds, dust absorbs.
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
       uniforms: {
+        uTempScale: { value: 1 },
+        uLodStride: { value: 1 },
         uCamPos: { value: new THREE.Vector3() },
         uBhCount: { value: 0 },
         uBhPosRs: { value: this.bhPosRs },
         uPointSize: { value: this.settings.particleSize },
         uPixelRatio: { value: 1 },
+        uAspect: { value: 1 },
+        uDebrisLife: { value: DEBRIS_LIFE },
         uHorizonDepth: { value: null },
         uResolution: { value: new THREE.Vector2(1, 1) },
         uOpacity: { value: this.settings.particleOpacity },
+        uLightSpeed: { value: 5 },
+        uDopplerStrength: { value: this.settings.dopplerStrength },
+        uMeanMass: { value: 1e-4 },
+        uHalo: { value: 0 },
       },
     });
+    // Uniform objects are shared, so one update feeds both passes.
+    this.haloMaterial = this.particleMaterial.clone();
+    this.haloMaterial.uniforms = { ...this.particleMaterial.uniforms, uHalo: { value: 1 } };
+    const halo = new THREE.Points(this.particleGeometry, this.haloMaterial);
+    halo.frustumCulled = false;
+    this.overlayScene.add(halo);
 
     this.particlePoints = new THREE.Points(this.particleGeometry, this.particleMaterial);
     this.particlePoints.frustumCulled = false;
@@ -358,6 +397,7 @@ export class RelativisticRenderer {
         uHorizonDepth: { value: null },
         uBloomIntensity: { value: this.settings.bloomIntensity },
         uExposure: { value: this.settings.exposure },
+        uRipple: { value: new THREE.Vector4() },
       },
     });
 
@@ -370,10 +410,84 @@ export class RelativisticRenderer {
     };
     this.onContextRestoredBound = () => {
       this.contextLost = false;
+      this.bakeSky();
       this.allocateRenderTargets(this.width, this.height);
     };
     canvas.addEventListener('webglcontextlost', this.onContextLostBound, false);
     canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound, false);
+  }
+
+  /** Resolution budget: ray grid, sharpness and how early far gas is summed. */
+  setDetail(detail: number): void {
+    this.settings.detail = detail;
+    this.settings.drsMaxScale = detail;
+    this.settings.drsMinScale = Math.min(0.4, detail);
+    this.drsScale = this.settings.drsMaxScale;
+    this.allocateRenderTargets(this.width, this.height);
+  }
+
+  /** Screen-space gravitational wave ripple after a merger. */
+  private updateRipple(engine: PhysicsEngine): void {
+    const ripple = this.acesMaterial.uniforms.uRipple.value as THREE.Vector4;
+    const merger = engine.lastMerger;
+    const age = merger ? engine.simTime - merger.time : Infinity;
+    if (!merger || age > RIPPLE_SECONDS) {
+      ripple.z = 0;
+      return;
+    }
+    const centre = this.tmpRight.set(merger.x, merger.y, merger.z).project(this.camera);
+    ripple.set(centre.x * 0.5 + 0.5, centre.y * 0.5 + 0.5, 1 - age / RIPPLE_SECONDS, this.camera.aspect);
+  }
+
+  /** Render the cocoon wall once. Six passes at load replace per-pixel noise every frame. */
+  private bakeSky(): void {
+    this.skyTarget?.dispose();
+    const size = window.matchMedia('(pointer: coarse)').matches ? 768 : 1024;
+    this.skyTarget = new THREE.WebGLCubeRenderTarget(size, {
+      type: THREE.HalfFloatType,
+      generateMipmaps: true,
+      minFilter: THREE.LinearMipmapLinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+    });
+    const bake = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: FULLSCREEN_VERT,
+      fragmentShader: SKY_BAKE_FRAG,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: { uFace: { value: 0 }, uSize: { value: size } },
+    });
+    const previous = this.quadMesh.material;
+    this.quadMesh.material = bake;
+    for (let face = 0; face < 6; face++) {
+      bake.uniforms.uFace.value = face;
+      this.renderer.setRenderTarget(this.skyTarget, face);
+      this.renderer.render(this.quadScene, this.quadCamera);
+    }
+    this.renderer.setRenderTarget(null);
+    this.quadMesh.material = previous;
+    bake.dispose();
+    this.pass1Material.uniforms.uSky.value = this.skyTarget.texture;
+  }
+
+  /** Lights that ignite, swell and die at random places on the wall. */
+  private updateFlashes(seconds: number): void {
+    for (const flash of this.flashes) {
+      const age = seconds - flash.born;
+      if (age >= flash.life) {
+        const z = Math.random() * 1.4 - 0.7;
+        const angle = Math.random() * Math.PI * 2;
+        const ring = Math.sqrt(1 - z * z);
+        flash.uniform.set(ring * Math.cos(angle), z, ring * Math.sin(angle), 0);
+        flash.born = seconds;
+        flash.life = 60 + Math.random() * 90;
+        continue;
+      }
+      // Fast ignition, long afterglow.
+      const t = age / flash.life;
+      flash.uniform.w = Math.min(1, t * 3) * (1 - t) ** 2 * 0.6;
+    }
   }
 
   private createHdrTarget(w: number, h: number, withDepth = false): THREE.WebGLRenderTarget {
@@ -394,7 +508,9 @@ export class RelativisticRenderer {
     this.width = Math.max(1, Math.floor(cssWidth));
     this.height = Math.max(1, Math.floor(cssHeight));
     // Keep mobile render targets bounded on high-DPR phones; desktop retains 2x.
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, window.matchMedia('(pointer: coarse)').matches ? 1.5 : 2);
+    const cap = window.matchMedia('(pointer: coarse)').matches ? 1.5 : 2;
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, cap * Math.min(1.25, Math.max(0.6, this.settings.detail)),
+      Math.max(1, Math.sqrt(SCREEN_PIXEL_BUDGET / (this.width * this.height))));
 
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height, false);
@@ -432,8 +548,12 @@ export class RelativisticRenderer {
     if (this.pass1Mrt) {
       this.pass1Mrt.dispose();
     }
-    const p1W = Math.max(64, Math.floor(fullW * this.drsScale));
-    const p1H = Math.max(64, Math.floor(fullH * this.drsScale));
+    // Ray marching is the whole GPU cost and grows with pixels, so large
+    // screens trace a bounded grid. Particles stay at full resolution.
+    const budget = RAY_PIXEL_BUDGET * this.settings.detail ** 2;
+    const scale = this.drsScale * Math.min(1, Math.sqrt(budget / (fullW * fullH)));
+    const p1W = Math.max(64, Math.floor(fullW * scale));
+    const p1H = Math.max(64, Math.floor(fullH * scale));
     this.pass1Mrt = new THREE.WebGLRenderTarget(p1W, p1H, {
       count: 2,
       type: THREE.HalfFloatType,
@@ -467,14 +587,17 @@ export class RelativisticRenderer {
 
     this.smoothFrameMs = this.smoothFrameMs * 0.92 + frameMs * 0.08;
     this.drsCooldown -= frameMs;
+    // Raise only after seconds of steady frames, or the scale would oscillate.
+    this.headroomMs = this.smoothFrameMs < 17.2 ? this.headroomMs + frameMs : 0;
     if (this.drsCooldown > 0) return;
 
     let nextScale = this.drsScale;
     if (this.smoothFrameMs > 18.8) {
-      // Below ~53 FPS -> drop Pass 1 scale smoothly
-      nextScale = Math.max(this.settings.drsMinScale, this.drsScale - 0.05);
-    } else if (this.smoothFrameMs < 14.5) {
-      // Comfortably above 60 FPS -> raise Pass 1 scale smoothly
+      // Below ~53 FPS: cost follows the pixel count, so jump toward 60 FPS.
+      const fit = Math.max(0.7, Math.sqrt(16.7 / this.smoothFrameMs));
+      nextScale = Math.max(this.settings.drsMinScale, Math.min(this.drsScale - 0.05, this.drsScale * fit));
+    } else if (this.headroomMs > 3000) {
+      // Holding 60 FPS (the refresh cap on most phones) -> raise Pass 1 scale
       nextScale = Math.min(this.settings.drsMaxScale, this.drsScale + 0.03);
     }
 
@@ -484,6 +607,7 @@ export class RelativisticRenderer {
       const fullH = Math.max(1, Math.floor(this.height * this.pixelRatio));
       this.rebuildPass1Target(fullW, fullH);
       this.drsCooldown = 350;
+      this.headroomMs = 0;
     }
   }
 
@@ -515,6 +639,7 @@ export class RelativisticRenderer {
       this.trajectoryLine.visible = false;
       return;
     }
+    this.trajectoryGeometry.dispose();
     this.trajectoryGeometry.setAttribute(
       'position',
       new THREE.BufferAttribute(points, 3)
@@ -599,7 +724,7 @@ export class RelativisticRenderer {
     }
     // Local contrast is normalized to the mean, but optical depth must fall
     // with the absolute mass remaining in the emitting annulus.
-    this.diskMassFactor = THREE.MathUtils.smoothstep(total, 0, FULL_DISK_MASS);
+    this.diskMassFactor = THREE.MathUtils.smoothstep(total / this.settings.diskDensity, 0, FULL_DISK_MASS);
     const mean = total / (Math.PI * offset * offset);
     // A compact binomial kernel suppresses noise from individual parcels.
     this.gasPixels.fill(0);
@@ -626,6 +751,7 @@ export class RelativisticRenderer {
     }
 
     this.camera.updateMatrixWorld();
+    this.updateRipple(engine);
 
     // Extract camera orthonormal basis (right, up, forward)
     this.camera.matrixWorld.extractBasis(this.tmpRight, this.tmpUp, this.tmpForward);
@@ -642,6 +768,8 @@ export class RelativisticRenderer {
     let starMeshIdx = -1;
     let starCount = 0;
     const p1u = this.pass1Material.uniforms;
+    let holes = 0;
+    for (const b of engine.bodies) if (b.active && b.kind === 'black_hole') holes++;
 
     for (let i = 0; i < engine.bodies.length; i++) {
       const b = engine.bodies[i];
@@ -651,26 +779,40 @@ export class RelativisticRenderer {
         if (bhCount < MAX_RENDER_BHS) {
           const visualRs = Math.max(0.15, b.radius * this.settings.horizonScale);
           this.bhGM[bhCount] = engine.config.G * b.mass;
-          this.bhPosRs[bhCount].set(b.posX, b.posY, b.posZ, visualRs);
+          const ahead = engine.frameLag;
+          this.bhPosRs[bhCount].set(b.posX + ahead * b.velX, b.posY + ahead * b.velY, b.posZ + ahead * b.velZ, visualRs);
           this.bhDiskNormalSpin[bhCount].set(
             b.diskNormalX,
             b.diskNormalY,
             b.diskNormalZ,
             b.spin
           );
+          // A companion tears off everything outside the tidal (Hill) radius.
+          // The painted glow shrinks with it; the rest is drawn from parcels.
+          let outer = visualRs * b.diskOuterMul;
+          if (holes > 1) {
+            for (const o of engine.bodies) {
+              if (o === b || !o.active || o.kind !== 'black_hole') continue;
+              const d = Math.hypot(o.posX - b.posX, o.posY - b.posY, o.posZ - b.posZ);
+              outer = Math.min(outer, 0.3 * d * Math.cbrt(b.mass / (3 * o.mass)));
+            }
+          }
           this.bhDiskParams[bhCount].set(
             visualRs * b.diskInnerMul,
-            visualRs * b.diskOuterMul,
+            Math.max(visualRs * b.diskInnerMul * 1.15, outer),
             b.colorTemp,
             b.flareEnergy
           );
+          // Jet power follows the accretion that feeds it.
+          this.jetPower[bhCount] = (0.3 + 1.8 * engine.config.viscosityAlpha) * this.settings.diskDensity
+            + 0.5 * b.flareEnergy;
           bhCount++;
         }
       } else if (bodyMeshIdx < MAX_STARS_PLANETS) {
         const mesh = this.bodyMeshes[bodyMeshIdx];
         const mat = this.bodyMaterials[bodyMeshIdx];
         mesh.visible = true;
-        mesh.position.set(b.posX, b.posY, b.posZ);
+        mesh.position.set(b.posX + engine.frameLag * b.velX, b.posY + engine.frameLag * b.velY, b.posZ + engine.frameLag * b.velZ);
         mesh.scale.setScalar(Math.max(0.15, b.radius));
         const tide = engine.tidalField(b);
         // Shader-stretched stars can overlap the viewport beyond the original sphere.
@@ -685,7 +827,7 @@ export class RelativisticRenderer {
         if (b.kind === 'star') {
           starCount++;
           starMeshIdx = bodyMeshIdx;
-          p1u.uStarPosRadius.value.set(b.posX, b.posY, b.posZ, b.radius);
+          p1u.uStarPosRadius.value.set(mesh.position.x, mesh.position.y, mesh.position.z, b.radius);
           p1u.uStarAxisStretch.value.copy(mat.uniforms.uTide.value);
           p1u.uStarVelocityTemp.value.set(b.velX, b.velY, b.velZ, b.colorTemp);
         }
@@ -713,7 +855,10 @@ export class RelativisticRenderer {
     p1u.uBhCount.value = bhCount;
     if (bhCount === 1) this.updateDiskGas(engine);
     else this.invalidateDiskGas();
-    p1u.uDiskThickness.value = this.settings.diskThickness;
+    // Pressure holds a disk up: H / r = c_s / v_K, and c_s grows as sqrt(T).
+    p1u.uDiskThickness.value = this.settings.diskThickness * Math.sqrt(this.settings.diskTemperature);
+    if (bhCount === 1) this.jetPower[0] *= this.diskMassFactor;
+    for (let i = bhCount; i < MAX_RENDER_BHS; i++) this.jetPower[i] = 0;
     p1u.uDiskTempScale.value = this.settings.diskTemperature;
     p1u.uDiskDensity.value = this.settings.diskDensity * (bhCount === 1 ? this.diskMassFactor : 1);
     p1u.uDopplerStrength.value = this.settings.dopplerStrength;
@@ -721,6 +866,7 @@ export class RelativisticRenderer {
     p1u.uStarBrightness.value = this.settings.starBrightness;
     p1u.uAudioCorona.value = audio.coronaBoost;
     p1u.uAudioTurbulence.value = audio.diskTurbulence;
+    this.updateFlashes(performance.now() * 0.001);
 
     this.quadMesh.material = this.pass1Material;
     this.renderer.setRenderTarget(this.pass1Mrt);
@@ -745,16 +891,26 @@ export class RelativisticRenderer {
     const pTemp = p.temp;
     const pFlags = p.flags;
 
+    // Draw every parcel where it is at this frame, not at its last physics sample.
+    const lag = engine.frameLag;
+    const gasLag = engine.gasLag;
+    let massSum = 0;
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
-      posDst[i3] = px[i];
-      posDst[i3 + 1] = py[i];
-      posDst[i3 + 2] = pz[i];
+      const t = pFlags[i] & PARTICLE_FLAG_TIDAL ? lag : gasLag;
+      posDst[i3] = px[i] + t * p.velX[i];
+      posDst[i3 + 1] = py[i] + t * p.velY[i];
+      posDst[i3 + 2] = pz[i] + t * p.velZ[i];
       gasDst[i3] = pTemp[i];
       gasDst[i3 + 1] = p.mass[i];
+      if (pFlags[i]) massSum += p.mass[i];
       gasDst[i3 + 2] = p.age[i];
       flagDst[i] = pFlags[i];
+      this.particleVelocity[i3] = p.velX[i];
+      this.particleVelocity[i3 + 1] = p.velY[i];
+      this.particleVelocity[i3 + 2] = p.velZ[i];
     }
+    this.particleVelAttr.needsUpdate = true;
 
     this.particleGeometry.setDrawRange(0, count);
     this.particlePosAttr.needsUpdate = true;
@@ -764,11 +920,21 @@ export class RelativisticRenderer {
     const p2u = this.particleMaterial.uniforms;
     p2u.uCamPos.value.copy(this.camera.position);
     p2u.uBhCount.value = bhCount;
+    p2u.uTempScale.value = this.settings.diskTemperature;
+    // Once several parcels share a pixel, draw one of them with their summed light.
+    const pixelsPerUnit = fullH / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5))
+      * Math.max(1, this.camera.position.length()));
+    const pixelsPerParcel = (Math.PI * (25 * pixelsPerUnit) ** 2) / Math.max(1, p.aliveCount);
+    p2u.uLodStride.value = Math.min(8, Math.max(1, Math.ceil(2 / (this.settings.detail * pixelsPerParcel))));
     p2u.uPointSize.value = this.settings.particleSize;
     p2u.uPixelRatio.value = this.pixelRatio;
+    p2u.uAspect.value = this.camera.aspect;
     p2u.uHorizonDepth.value = this.pass1Mrt.textures[1];
     p2u.uResolution.value.set(fullW, fullH);
     p2u.uOpacity.value = this.settings.particleOpacity;
+    p2u.uLightSpeed.value = engine.config.c;
+    p2u.uDopplerStrength.value = this.settings.dopplerStrength;
+    p2u.uMeanMass.value = massSum / Math.max(1, p.aliveCount);
 
     this.renderer.render(this.overlayScene, this.camera);
 
@@ -842,9 +1008,12 @@ export class RelativisticRenderer {
     this.quadMesh.geometry.dispose();
     this.pass1Material.dispose();
     this.diskGas.dispose();
+    this.skyTarget.dispose();
+    this.noiseTexture.dispose();
     this.blitMaterial.dispose();
     this.particleGeometry.dispose();
     this.particleMaterial.dispose();
+    this.haloMaterial.dispose();
     this.trajectoryGeometry.dispose();
     (this.trajectoryLine.material as THREE.Material).dispose();
     this.impulseRing.geometry.dispose();

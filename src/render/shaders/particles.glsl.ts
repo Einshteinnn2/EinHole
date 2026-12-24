@@ -7,6 +7,7 @@ precision highp float;
 
 in vec3 position;
 in vec3 aGas; // temperature, mass and age
+in vec3 aVelocity;
 in float aFlags;
 
 uniform mat4 modelViewMatrix;
@@ -16,18 +17,38 @@ uniform int uBhCount;
 uniform vec4 uBhPosRs[4]; // xyz = pos, w = R_s
 uniform float uPointSize;
 uniform float uPixelRatio;
+uniform float uAspect;
+uniform float uDebrisLife;
+uniform float uTempScale;
+uniform int uLodStride; // far parcels are summed: one sprite stands for this many
+uniform float uLightSpeed;
+uniform float uDopplerStrength;
+uniform float uMeanMass;
+uniform float uHalo; // 1: soft gas glow pass, so torn streams read as continuous gas
 
+flat out int vKind; // 0 gas, 1 dust, 2 H II knot, 3 young star, 4 rock
+out float vWeight;
 out float vTemp;
 out float vCamDist;
 out float vAlive;
 out float vTidal;
 out float vEmission;
+out vec2 vStreak; // on-screen flow direction, length = elongation
+out float vAge;
+out float vShift; // observed brightness after gravitational redshift and Doppler
+flat out float vHalo;
 
 void main() {
+  vShift = 1.0;
+  vHalo = uHalo;
+  vStreak = vec2(1.0, 0.0);
+  vAge = aGas.z;
   vAlive = mod(aFlags, 2.0);
   vTidal = step(1.5, aFlags);
-  vTemp = aGas.x;
+  vTemp = aGas.x * uTempScale;
   vEmission = 1.0;
+  vKind = 0;
+  vWeight = 1.0;
 
   if (vAlive < 0.5) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -41,51 +62,119 @@ void main() {
   float distP = length(camToP);
   vec3 rayDir = camToP / max(distP, 1e-5);
 
-  // Analytical gravitational lensing deflection for particles behind black holes
-  vec3 lensedOffset = vec3(0.0);
+  // Light bends around each hole: a parcel behind it appears pushed outward
+  // (point-lens image, theta = (beta + sqrt(beta^2 + 4 theta_E^2)) / 2), so
+  // matter behind the hole arches over and under the shadow.
+  vec3 lensedPos = worldPos;
   for (int i = 0; i < 4; i++) {
     if (i >= uBhCount) break;
-    vec3 bhPos = uBhPosRs[i].xyz;
-    float rs = uBhPosRs[i].w;
-    vec3 camToBH = bhPos - uCamPos;
-    float proj = dot(camToBH, rayDir);
-
-    // Only deflect particles that lie behind the black hole plane relative to camera
-    if (proj > 0.0 && proj < distP) {
-      vec3 closestPt = uCamPos + rayDir * proj;
-      vec3 perp = closestPt - bhPos;
-      float b = length(perp);
-      float dLS = distP - proj;
-      if (b > rs * 0.45 && b < rs * 18.0) {
-        // Einstein deflection angle alpha = 2 * R_s / b
-        float alpha = (2.0 * rs) / max(b, rs * 0.95);
-        float shift = alpha * dLS * (proj / max(distP, 1e-4));
-        shift = min(shift, rs * 3.8);
-        lensedOffset += (perp / max(b, 1e-5)) * shift;
-      }
-    }
+    vec3 camToBH = uBhPosRs[i].xyz - uCamPos;
+    float dl = length(camToBH);
+    vec3 axis = camToBH / max(dl, 1e-5);
+    vec3 rel = lensedPos - uCamPos;
+    float ds = dot(rel, axis);
+    float dls = ds - dl;
+    if (dls <= 0.0) continue;
+    vec3 perp = rel - axis * ds;
+    float beta = length(perp);
+    float einstein2 = 2.0 * uBhPosRs[i].w * dls * ds / dl;
+    float image = 0.5 * (beta + sqrt(beta * beta + 4.0 * einstein2));
+    vec3 outward = beta > 1e-4 ? perp / beta : vec3(0.0, 1.0, 0.0);
+    lensedPos = uCamPos + axis * ds + outward * image;
   }
 
-  vec3 displacedPos = worldPos + lensedOffset;
+  // Distance to the nearest hole in Schwarzschild radii.
+  float near = 1e6;
+  vec3 toHole = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    if (i >= uBhCount) break;
+    float q = distance(worldPos, uBhPosRs[i].xyz) / uBhPosRs[i].w;
+    if (q < near) { near = q; toHole = uBhPosRs[i].xyz - worldPos; }
+  }
+  // Level of detail: full detail at the horizon and in debris streams.
+  if (uLodStride > 1 && vTidal < 0.5 && near > 8.0) {
+    if (gl_VertexID % uLodStride != 0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      vCamDist = 1e6;
+      return;
+    }
+    vWeight = float(uLodStride);
+  }
+  // Composition. Solids survive only where they stay below sublimation.
+  if (vTidal < 0.5 && uBhCount > 0 && near > 6.0) {
+    float h = float((uint(gl_VertexID) * 2654435761u) >> 16) / 65535.0;
+    // Dust sublimates close to a hot disk: only the cool outskirts keep it.
+    if (near > 13.0 && h < 0.24) vKind = 1;
+    else if (near > 13.0 && h > 0.993) vKind = 2;
+    else if (near > 13.0 && h > 0.988) vKind = 3;
+    else if (near > 13.0 && h > 0.40 && h < 0.45) vKind = 4;
+  }
+
+  // Gravitational redshift and relativistic beaming set what is seen. Near the
+  // horizon light loses energy and the matter fades out, it does not pile up
+  // as a white crust.
+  if (uBhCount > 0) {
+    float redshift = sqrt(max(0.0, 1.0 - 1.0 / max(near, 1.0001)));
+    vec3 vel = aVelocity / uLightSpeed;
+    float beta2 = min(dot(vel, vel), 0.45);
+    float toward = dot(vel, normalize(uCamPos - worldPos));
+    float doppler = mix(1.0, sqrt(1.0 - beta2) / (1.0 - clamp(toward, -0.67, 0.67)), uDopplerStrength);
+    float shift = redshift * clamp(doppler, 0.6, 1.25);
+    vShift = shift * shift * shift;
+    vTemp *= shift;
+    // Inside a few radii parcels are no longer separate grains: they merge into
+    // the continuous plasma of the disk, which is traced with full lensing.
+    if (vTidal < 0.5) vShift *= smoothstep(2.0, 6.5, near);
+  }
+
+  vec3 displacedPos = lensedPos;
   vec4 mvPos = modelViewMatrix * vec4(displacedPos, 1.0);
   vCamDist = length(worldPos - uCamPos);
 
   gl_Position = projectionMatrix * mvPos;
   float atten = 115.0 / max(-mvPos.z, 1.5);
-  float spread = uBhCount == 1 ? 1.8 : 1.0;
+  float spread = 1.0;
   if (vTidal > 0.5) {
-    // Older parcels disperse over a larger area and lose surface brightness.
-    float expansion = 1.0 + 0.48 * aGas.z;
-    spread = 3.1 * expansion;
-    float column = aGas.y / (expansion * expansion);
-    vEmission = 0.15 * column / (column + 0.0005);
+    // Stripped stellar plasma: stretched along its motion, spreading with age.
+    float expansion = 1.0 + 0.12 * min(aGas.z, 6.0);
+    spread = 2.4 * expansion;
+    vEmission = (0.24 / (expansion * expansion) + 0.05) * (1.0 - smoothstep(0.7, 1.0, aGas.z / uDebrisLife));
+    vec4 ahead = projectionMatrix * modelViewMatrix * vec4(displacedPos + aVelocity * 0.16, 1.0);
+    vec2 flow = (ahead.xy / ahead.w - gl_Position.xy / gl_Position.w) * vec2(uAspect, 1.0);
+    float speed = length(flow);
+    if (speed > 1e-4) vStreak = flow / speed * (1.0 + min(speed * 40.0, 4.5));
+    spread *= length(vStreak);
   } else if (uBhCount == 0) {
     // Broad Gaussian footprints reconstruct a cloud from its mass samples.
     spread = 3.8;
     vEmission = min(0.06, 24.0 * aGas.y);
   }
-  float maxSize = uBhCount == 0 || vTidal > 0.5 ? 64.0 : 16.0;
+  if (uBhCount > 0 && vTidal < 0.5) {
+    // Disk gas is stretched along its orbit, so spirals and tails read as flow.
+    vec4 ahead = projectionMatrix * modelViewMatrix * vec4(displacedPos + aVelocity * 0.12, 1.0);
+    vec2 flow = (ahead.xy / ahead.w - gl_Position.xy / gl_Position.w) * vec2(uAspect, 1.0);
+    float speed = length(flow);
+    // Differential rotation winds matter into arcs, longer closer in.
+    float shear = min(1.0, 16.0 / max(near * near, 1.0));
+    if (speed > 1e-4) vStreak = flow / speed * (1.0 + min(speed * 30.0, 2.0 + 3.0 * shear));
+    spread = (uBhCount > 1 ? 1.6 : 1.15) * length(vStreak);
+    spread *= vKind == 1 ? 3.6 : vKind == 2 ? 2.6 : vKind == 3 ? 1.5 : 1.0;
+  }
+  // Heavy clumps look bigger than light ones.
+  float heft = clamp(pow(aGas.y / uMeanMass, 0.25), 0.8, 1.8);
+  if (vTidal < 0.5 && uBhCount > 0 && (vKind == 0 || vKind == 4)) spread *= heft;
+  float maxSize = uBhCount == 0 || vTidal > 0.5 ? 64.0 : 20.0;
   gl_PointSize = clamp(uPointSize * atten * spread * uPixelRatio, 1.25, maxSize);
+  if (uHalo > 0.5) {
+    if (uBhCount == 0 || vKind != 0 || (gl_VertexID / int(vWeight)) % 5 != 0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      return;
+    }
+    vStreak = vec2(1.0, 0.0);
+    gl_PointSize = clamp(uPointSize * atten * (uBhCount > 1 ? 10.0 : 7.0) * uPixelRatio, 4.0, 30.0 * uPixelRatio);
+  }
 }
 `;
 
@@ -96,12 +185,19 @@ uniform sampler2D uHorizonDepth;
 uniform vec2 uResolution;
 uniform float uOpacity;
 uniform highp int uBhCount;
+uniform float uDebrisLife;
 
+flat in int vKind;
+in float vWeight;
 in float vTemp;
 in float vCamDist;
 in float vAlive;
 in float vTidal;
 in float vEmission;
+in vec2 vStreak;
+in float vAge;
+in float vShift;
+flat in float vHalo;
 
 out vec4 outColor;
 
@@ -135,13 +231,30 @@ void main() {
   float r2 = dot(d, d);
   if (r2 > 0.25) discard;
 
+  if (vHalo > 0.5) {
+    float soft = exp(-r2 * 14.0) * 0.022 * vShift * vWeight * uOpacity;
+    if (vTidal > 0.5) soft *= 1.0 - smoothstep(0.7, 1.0, vAge / uDebrisLife);
+    vec3 gas = vTidal > 0.5 ? mix(vec3(0.55, 0.68, 1.0), vec3(1.0, 0.5, 0.18), clamp(vAge / 9.0, 0.0, 1.0))
+                            : blackbodyRGB(vTemp);
+    outColor = vec4(gas * soft * (vTidal > 0.5 ? 5.0 : uBhCount > 1 ? 3.0 : 1.0), 0.0);
+    return;
+  }
+
   if (vTidal > 0.5) {
-    // A hot spine and a cooler diffuse envelope overlap between parcels.
-    vec3 core = blackbodyRGB(vTemp);
-    vec3 edge = blackbodyRGB(vTemp * 0.82);
-    float fade = 1.0 - smoothstep(0.14, 0.25, r2);
-    vec3 plasma = 0.62 * core * exp(-30.0 * r2) + 0.38 * edge * exp(-10.0 * r2);
-    outColor = vec4(plasma * vEmission, fade * uOpacity);
+    // gl_PointCoord has y down, clip space has y up.
+    float stretch = length(vStreak);
+    vec2 along = vStreak / stretch;
+    vec2 q = vec2(d.x, -d.y);
+    float u = dot(q, along);
+    float v = dot(q, vec2(-along.y, along.x)) * stretch;
+    float e2 = u * u + v * v;
+    float fade = 1.0 - smoothstep(0.12, 0.25, max(e2, r2));
+    // Fresh plasma is blue-white, it cools through yellow to ember orange.
+    float cool = clamp(vAge / 7.0, 0.0, 1.0);
+    vec3 glow = mix(vec3(0.48, 0.66, 1.0), vec3(1.0, 0.74, 0.46), smoothstep(0.0, 0.5, cool));
+    glow = mix(glow, vec3(1.0, 0.36, 0.05), smoothstep(0.45, 1.0, cool));
+    vec3 plasma = vec3(1.0, 0.95, 0.9) * exp(-60.0 * e2) * (1.0 - 0.6 * cool) + glow * exp(-13.0 * e2);
+    outColor = vec4(plasma * vEmission * fade * uOpacity * vShift, 0.0);
     return;
   }
 
@@ -149,29 +262,46 @@ void main() {
     float hot = smoothstep(2800.0, 11000.0, vTemp);
     vec3 gasColor = mix(vec3(0.25, 0.51, 1.0), vec3(1.0, 0.64, 0.32), hot);
     float weight = exp(-r2 * 18.0) * uOpacity;
-    outColor = vec4(gasColor * vEmission, weight);
+    outColor = vec4(gasColor * vEmission * weight * vWeight, 0.0);
     return;
   }
 
-  // With a single hole, add soft density variations to the emitting disk.
-  // MRT blue holds disk opacity. Retain a faint trace for ejected particles
-  // against the sky. Multi-body streams keep full emission.
-  if (uBhCount == 1) {
-    float gas = horizonSample.b + 0.08 * (1.0 - horizonSample.g);
-    float weight = exp(-r2 * 18.0) * uOpacity;
-    vec3 dust = blackbodyRGB(vTemp) * vec3(1.0, 0.56, 0.28);
-    outColor = vec4(dust * (0.012 * gas), weight);
+  // Every parcel here is simulated: what you see is what gravity moved.
+  if (vKind == 1) {
+    // Cold dust: it blocks the light behind it and forms dark lanes.
+    float a = 1.0 - pow(1.0 - exp(-r2 * 11.0) * 0.38 * uOpacity, vWeight);
+    outColor = vec4(vec3(0.030, 0.016, 0.011) * a, a);
     return;
   }
-
-  float core = exp(-r2 * 22.0);
-  float halo = exp(-r2 * 7.5) * 0.42;
-  float intensity = (core + halo) * uOpacity;
-
+  if (vKind == 4) {
+    // Asteroid and planet fragments: solid grains lit by the disk.
+    float a = 1.0 - pow(1.0 - exp(-r2 * 40.0) * 0.8 * uOpacity, vWeight);
+    outColor = vec4(vec3(0.22, 0.17, 0.13) * a, a);
+    return;
+  }
+  if (vKind == 2) {
+    // Ionised hydrogen glows at 656 nm.
+    outColor = vec4(vec3(0.75, 0.12, 0.24) * exp(-r2 * 16.0) * 0.22 * vWeight * uOpacity, 0.0);
+    return;
+  }
+  if (vKind == 3) {
+    outColor = vec4(vec3(0.55, 0.70, 1.0) * exp(-r2 * 70.0) * 2.2 * vWeight * uOpacity, 0.0);
+    return;
+  }
+  float stretch = length(vStreak);
+  vec2 along = vStreak / stretch;
+  vec2 q = vec2(d.x, -d.y);
+  float u = dot(q, along);
+  float v = dot(q, vec2(-along.y, along.x)) * stretch;
+  float e2 = u * u + v * v;
+  if (e2 > 0.25) discard;
+  float intensity = (exp(-e2 * 26.0) + 0.35 * exp(-e2 * 9.0)) * uOpacity;
   vec3 col = blackbodyRGB(vTemp);
-  float hdrGain = 0.32 * (0.7 + 0.9 * clamp((vTemp - 3000.0) / 14000.0, 0.0, 1.0));
-
-  outColor = vec4(col * intensity * hdrGain, intensity);
+  // Hot gas near a hole glows, cold outskirts stay faint but readable.
+  float hdrGain = 0.22 + 0.6 * clamp((vTemp - 3000.0) / 14000.0, 0.0, 1.0);
+  // The single-hole lab already has a glowing disk underneath.
+  hdrGain *= uBhCount == 1 ? 0.7 : 0.75;
+  outColor = vec4(col * hdrGain * intensity * vWeight * vShift, 0.0);
 }
 `;
 
@@ -263,7 +393,7 @@ void main() {
     float diff = max(dot(normalize(vNormalWorld), lightDir), 0.06);
     float rim = pow(1.0 - ndotv, 3.0);
     vec3 baseCol = mix(vec3(0.14, 0.24, 0.36), vec3(0.45, 0.34, 0.22), clamp((uTempK - 2500.0) / 3000.0, 0.0, 1.0));
-    vec3 col = baseCol * diff * 1.4 + vec3(0.28, 0.52, 0.92) * rim * 0.55;
+    vec3 col = baseCol * diff * 1.4 + vec3(0.20, 0.30, 0.45) * rim * 0.3;
     outColor = vec4(col, 1.0);
   }
 }

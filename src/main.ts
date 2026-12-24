@@ -1,9 +1,9 @@
 import './ui/styles.css';
 import { PhysicsEngine } from './physics/engine.ts';
-import { DEFAULT_PARTICLE_COUNT, type MassiveBody } from './physics/types.ts';
-import { loadScenePreset, type ScenePresetId } from './scenes/presets.ts';
+import { DEBRIS_LIFE, DEFAULT_PARTICLE_COUNT, DEFAULT_PHYSICS_CONFIG, type MassiveBody } from './physics/types.ts';
+import { addDiskAround, loadScenePreset, spawnInfallingStar, SCENE_PRESETS, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
-import { ZERO_AUDIO_MODULATION, type AudioModulation } from './render/types.ts';
+import { DEFAULT_RENDER_SETTINGS, ZERO_AUDIO_MODULATION, type AudioModulation } from './render/types.ts';
 import { CameraController } from './controls/cameraController.ts';
 import { InteractionController } from './controls/interactionController.ts';
 import {
@@ -14,7 +14,19 @@ import {
 } from './audio/audioSource.ts';
 import { HudController } from './ui/hud.ts';
 
+const DEFAULT_TIME_SCALE = 0.35;
+/** Time speed set when the user throws a body into the scene. */
+const SPAWN_TIME_SCALE = 3;
+const MIN_FRAME_MS = 12;
+/** Seconds of quiet in the lab scene before gravity gets the next star. */
+const NEXT_STAR_DELAY = 14;
+/** Parcels of debris allowed above the chosen count before feeding pauses. */
+const DEBRIS_HEADROOM = 3000;
+
 class EinHoleApp {
+  /** Parcels that thrown holes brought on top of the chosen count. */
+  private thrownGas = 0;
+  private timeBeforeThrow: number | null = null;
   private readonly engine = new PhysicsEngine();
   private readonly renderer: RelativisticRenderer;
   private readonly cameraCtrl: CameraController;
@@ -32,6 +44,8 @@ class EinHoleApp {
   private readonly audioConfig = { ...DEFAULT_AUDIO_CONFIG };
   private readonly fileAudio = new FileAudioSource();
   private readonly micAudio = new MicrophoneAudioSource();
+  /** Once the music runs or the user picks a source, gestures no longer start it. */
+  private soundChosen = false;
   private activeAudio: AudioSignalSource | null = null;
   private readonly audioMod: AudioModulation = { ...ZERO_AUDIO_MODULATION };
 
@@ -39,6 +53,9 @@ class EinHoleApp {
   private particleCount = DEFAULT_PARTICLE_COUNT;
   private focusedBody: MassiveBody | null = null;
   private paused = false;
+  private starSeenAt = 0;
+  private nextIsPlanet = true;
+  private regimeScene: ScenePresetId | null = null;
 
   private rafId = 0;
   private lastTimestamp = 0;
@@ -56,6 +73,8 @@ class EinHoleApp {
       throw new Error('EinHole DOM mount points (#viewport, #hud-root) not found.');
     }
 
+    // Billions of kilometres apart: by default time runs slowly enough to feel it.
+    this.engine.config.timeScale = DEFAULT_TIME_SCALE;
     this.renderer = new RelativisticRenderer(canvas);
     this.cameraCtrl = new CameraController(this.renderer.camera, canvas);
 
@@ -69,6 +88,18 @@ class EinHoleApp {
         this.hud.setSelectedBody(body);
       },
       (spawned) => {
+        if (spawned.kind === 'black_hole') {
+          this.thrownGas += addDiskAround(this.engine, spawned, Math.random, this.renderer.settings.diskDensity);
+          this.engine.config.enableDynamicalFriction = true;
+          this.renderer.invalidateDiskGas();
+        }
+        // Across these distances gravity takes minutes at 0.35x. Speed time up,
+        // on the visible slider, so that the fall can be watched.
+        if (this.engine.config.timeScale < SPAWN_TIME_SCALE) {
+          this.timeBeforeThrow = this.engine.config.timeScale;
+          this.engine.config.timeScale = SPAWN_TIME_SCALE;
+          this.hud.syncPhysicsControls();
+        }
         this.focusedBody = spawned;
         this.hud.setSelectedBody(spawned);
       }
@@ -97,12 +128,24 @@ class EinHoleApp {
         },
         onParticleCountChange: (count) => {
           this.particleCount = count;
-          this.loadScene(this.currentSceneId);
+          this.thrownGas = 0;
+          this.engine.resizeGas(count);
+          this.renderer.invalidateDiskGas();
         },
         onFocusBarycenter: () => {
           this.focusedBody = null;
         },
+        onFocusBlackHole: () => {
+          const hole = this.engine.bodies.find((b) => b.active && b.kind === 'black_hole') ?? null;
+          this.focusedBody = hole;
+          const info = SCENE_PRESETS.find((scene) => scene.id === this.currentSceneId)!;
+          this.cameraCtrl.setMode('orbit');
+          this.cameraCtrl.glideTo(info.defaultCameraPos, hole ? [hole.posX, hole.posY, hole.posZ] : [0, 0, 0]);
+        },
+        onResetSettings: () => this.resetSettings(),
+        onSoundPaused: () => { this.soundChosen = true; },
         onAudioSourceChange: async (source) => {
+          if (source !== 'file') this.soundChosen = true;
           this.fileAudio.stop();
           this.micAudio.stop();
           this.activeAudio = null;
@@ -119,6 +162,16 @@ class EinHoleApp {
       }
     );
     const touchListenerOptions = { signal: this.touchEventAbort.signal };
+    // Browsers allow sound only after a gesture: the first one starts the music.
+    // A gesture on the sound controls themselves is left to those controls.
+    const startMusic = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest('[data-audio]')) return;
+      if (this.soundChosen) return;
+      // A key that is no user gesture leaves play() rejected: try again next time.
+      void this.hud.startMusic().then((playing) => { if (playing) this.soundChosen = true; });
+    };
+    window.addEventListener('pointerup', startMusic, { capture: true, signal: this.touchEventAbort.signal });
+    window.addEventListener('keydown', startMusic, { capture: true, signal: this.touchEventAbort.signal });
     canvas.addEventListener('pointerdown', (event) => {
       if (event.pointerType !== 'touch') return;
       this.activeTouchIds.add(event.pointerId);
@@ -172,10 +225,68 @@ class EinHoleApp {
   private loadScene(id: ScenePresetId): void {
     this.currentSceneId = id;
     this.focusedBody = null;
+    const { config } = this.engine;
+    const sameScene = this.regimeScene === id;
+    const gravitationalWaves = config.enableGravitationalWaves;
+    // The speed-up belongs to the throw, unless the user moved the slider since.
+    if (this.timeBeforeThrow !== null && config.timeScale === SPAWN_TIME_SCALE) config.timeScale = this.timeBeforeThrow;
+    this.timeBeforeThrow = null;
+    this.thrownGas = 0;
     const info = loadScenePreset(this.engine, id, this.particleCount);
+    if (sameScene) {
+      config.enableGravitationalWaves = gravitationalWaves;
+    } else {
+      this.applyRegime(id);
+    }
+    if (id !== 'cloud') this.engine.scaleGasMass(this.renderer.settings.diskDensity);
+    this.engine.initializeState();
     this.renderer.invalidateDiskGas();
+    this.starSeenAt = 0;
+    this.nextIsPlanet = true;
+    this.hud.syncPhysicsControls();
     this.hud.setSelectedBody(null);
     this.cameraCtrl.setView(info.defaultCameraPos, info.defaultCameraTarget);
+  }
+
+  /** Every setting back to its default, on the running scene. */
+  private resetSettings(): void {
+    const { config } = this.engine;
+    this.engine.scaleGasMass(1 / this.renderer.settings.diskDensity);
+    Object.assign(this.renderer.settings, DEFAULT_RENDER_SETTINGS);
+    this.renderer.setDetail(DEFAULT_RENDER_SETTINGS.detail);
+    Object.assign(config, DEFAULT_PHYSICS_CONFIG, { timeScale: DEFAULT_TIME_SCALE, enableGravitationalWaves: true,
+      enableDynamicalFriction: config.enableDynamicalFriction });
+    this.timeBeforeThrow = null;
+    this.thrownGas = 0;
+    this.applyRegime(this.currentSceneId);
+    this.particleCount = DEFAULT_PARTICLE_COUNT;
+    this.engine.syncBlackHoleRadii();
+    this.engine.resizeGas(this.particleCount);
+    this.engine.initializeState();
+    this.renderer.invalidateDiskGas();
+  }
+
+  /**
+   * Accretion: the lab disk drains through viscosity and is replenished from
+   * outside, so gas really piles up toward the horizon.
+   */
+  private applyRegime(id: ScenePresetId): void {
+    this.engine.config.viscosityAlpha = id === 'gargantua' ? 0.25 : id === 'cloud' ? 0 : 0.08;
+    this.engine.config.enableAccretionFeed = id === 'gargantua';
+    this.regimeScene = id;
+  }
+
+  private feedBlackHole(): void {
+    this.engine.retireDebris(DEBRIS_LIFE);
+    if (this.currentSceneId !== 'gargantua') return;
+    const { bodies, particles, simTime } = this.engine;
+    if (bodies.some((b) => b.active && b.kind !== 'black_hole')) this.starSeenAt = simTime;
+    else if (simTime - this.starSeenAt > NEXT_STAR_DELAY && particles.aliveCount < this.particleCount + this.thrownGas + DEBRIS_HEADROOM) {
+      // Stars and rocky planets take turns.
+      spawnInfallingStar(this.engine, Math.random, this.nextIsPlanet ? 'planet' : 'star');
+      this.nextIsPlanet = !this.nextIsPlanet;
+      this.starSeenAt = simTime;
+    }
   }
 
   private readonly loop = (now: number): void => {
@@ -189,7 +300,8 @@ class EinHoleApp {
 
     if (now <= this.lastTimestamp) return;
     const frameMs = now - this.lastTimestamp;
-    if (frameMs < 1) return;
+    // 120-240 Hz monitors would otherwise double the load for no visible gain.
+    if (frameMs < MIN_FRAME_MS) return;
     this.lastTimestamp = now;
     const frameDt = Math.min(frameMs * 0.001, this.engine.config.maxFrameDt);
 
@@ -221,6 +333,7 @@ class EinHoleApp {
     // Step physics engine (independent fixedDt accumulator)
     if (!this.paused) {
       this.engine.update(frameDt);
+      this.feedBlackHole();
     }
 
     // Track focused body or system barycenter smoothly
@@ -240,7 +353,7 @@ class EinHoleApp {
     }
 
     this.cameraCtrl.update(frameDt);
-    this.renderer.render(this.engine, this.engine.simTime, this.audioMod);
+    this.renderer.render(this.engine, this.engine.simTime + this.engine.frameLag, this.audioMod);
 
     this.telemetryTimer += frameMs;
     if (this.telemetryTimer >= 200) {

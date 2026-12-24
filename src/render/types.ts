@@ -27,6 +27,8 @@ export interface RenderSettings {
   drsMinScale: number;
   /** Maximum DRS resolution scale for Pass 1 (0.5 .. 1.0) */
   drsMaxScale: number;
+  /** Ray and particle resolution budget (0.5 .. 1.5) */
+  detail: number;
   /** Test particle opacity (0.0 .. 1.5) */
   particleOpacity: number;
   /** Test particle sprite size multiplier (0.4 .. 2.5) */
@@ -46,15 +48,16 @@ export const DEFAULT_RENDER_SETTINGS: RenderSettings = {
   diskTemperature: 1.0,
   diskDensity: 1.0,
   dopplerStrength: 1.0,
-  nebulaBrightness: 1.0,
+  nebulaBrightness: 0.55,
   starBrightness: 1.15,
   bloomIntensity: 0.55,
   bloomThreshold: 1.1,
   exposure: 1.08,
   fov: 50,
   drsEnabled: true,
-  drsMinScale: 0.5,
+  drsMinScale: 0.4,
   drsMaxScale: 1.0,
+  detail: 1,
   particleOpacity: 0.85,
   particleSize: 1.0,
 };

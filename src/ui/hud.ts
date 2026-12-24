@@ -9,7 +9,9 @@ import {
   FileAudioSource,
   MicrophoneAudioSource,
 } from '../audio/audioSource.ts';
+import { DEFAULT_MUFFLE, DEFAULT_VOLUME, TRACKS } from '../audio/tracks.ts';
 
+const DEFAULT_CAMERA_SPEED = 18;
 const STORAGE_KEY = 'einhole_user_presets_v1';
 const PLAYLIST_KEY = 'einhole_youtube_playlist_v1';
 
@@ -23,6 +25,8 @@ export interface UserPresetPayload {
     enableAccretionFeed: boolean;
     enableTidalDisruption: boolean;
     timeScale: number;
+    enableGravitationalWaves?: boolean;
+    viscosityAlpha?: number;
   };
   render: RelativisticRenderer['settings'];
 }
@@ -34,6 +38,9 @@ export interface HudCallbacks {
   onStepForward: () => void;
   onParticleCountChange: (count: number) => void;
   onFocusBarycenter: () => void;
+  onFocusBlackHole: () => void;
+  onResetSettings: () => void;
+  onSoundPaused: () => void;
   onAudioSourceChange: (source: 'none' | 'file' | 'mic') => Promise<void>;
 }
 
@@ -96,6 +103,8 @@ export class HudController {
   private sheetTrigger: HTMLButtonElement | null = null;
   private revealTimer = 0;
   private micActive = false;
+  /** Masses before the user moved the slider, for the defaults button. */
+  private readonly editedMasses = new Map<MassiveBody, number>();
   private microphonePermission: PermissionStatus | null = null;
   private readonly permissionEvents = new AbortController();
 
@@ -204,10 +213,6 @@ export class HudController {
       <section class="hud-sheet sheet-top" id="sheet-simulation" data-sheet="simulation" aria-labelledby="title-simulation" hidden>
         ${sheetHeader('simulation', 'Симуляція')}
         <div class="sheet-body">
-          <label class="control-row" for="ctl-timescale">
-            <span class="control-row-head"><span>Швидкість часу</span><span class="control-val" id="val-timescale">${p.timeScale.toFixed(2)}×</span></span>
-            <input type="range" id="ctl-timescale" min="0.05" max="10" step="0.05" value="${p.timeScale}" />
-          </label>
           <button class="btn choice" id="btn-step">${ICONS.step} Призупинити й зробити крок</button>
           <button class="btn choice" id="btn-reset">${ICONS.reset} Перезапустити сцену</button>
           <button class="btn choice" id="btn-hide-hud" title="Приховати інтерфейс (H)">${ICONS.eye} Приховати інтерфейс</button>
@@ -222,52 +227,36 @@ export class HudController {
         <div class="panel-body">
           <div class="control-group" data-basic>
             <div class="section-title" id="gas-title">Чорна діра й диск</div>
-
-            <div class="control-row" title="Маса вибраного тіла або головної чорної діри">
+            <div class="control-row" title="Маса задає тяжіння та горизонт Rₛ = 2GM/c²">
               <div class="control-row-head"><span id="mass-label">Маса чорної діри</span><span class="control-val" id="val-mass">25.0</span></div>
               <input type="range" id="ctl-mass" min="5" max="60" step="0.5" value="25" />
             </div>
-
-            <div class="control-row" title="Візуальний масштаб горизонту подій">
-              <div class="control-row-head"><span>Масштаб горизонту Rₛ</span><span class="control-val" id="val-horizon">${r.horizonScale.toFixed(2)}x</span></div>
-              <input type="range" id="ctl-horizon" min="0.5" max="2.0" step="0.05" value="${r.horizonScale}" />
-            </div>
-
-            <div class="control-row" title="Оптична густина акреційного диска">
-              <div class="control-row-head"><span>Густина диска</span><span class="control-val" id="val-density">${r.diskDensity.toFixed(2)}</span></div>
-              <input type="range" id="ctl-density" min="0.2" max="2.5" step="0.05" value="${r.diskDensity}" />
-            </div>
-
-            <div class="control-row" title="Кількість частинок газу на початку сцени">
-              <div class="control-row-head"><span>Частинки газу</span><span class="control-val" id="val-pcount">${DEFAULT_PARTICLE_COUNT.toLocaleString('uk-UA')}</span></div>
+            <div class="control-row" title="Скільки пилу, уламків і газу рахувати; сцена не перезапускається">
+              <div class="control-row-head"><span>Мікрообʼєкти</span><span class="control-val" id="val-pcount">${DEFAULT_PARTICLE_COUNT.toLocaleString('uk-UA')}</span></div>
               <input type="range" id="ctl-pcount" min="2000" max="${MAX_PARTICLES}" step="1000" value="${DEFAULT_PARTICLE_COUNT}" />
             </div>
-
-            <div class="control-row" title="Вертикальна товщина акреційного диска">
-              <div class="control-row-head"><span>Товщина диска</span><span class="control-val" id="val-thick">${r.diskThickness.toFixed(2)}</span></div>
-              <input type="range" id="ctl-thick" min="0.3" max="2.5" step="0.05" value="${r.diskThickness}" />
+            <div class="control-row" title="Роздільність променів і дрібні деталі; нижче означає легше для пристрою">
+              <div class="control-row-head"><span>Деталізація</span><span class="control-val" id="val-detail">${Math.round(r.detail * 100)}%</span></div>
+              <input type="range" id="ctl-detail" min="0.5" max="1.5" step="0.1" value="${r.detail}" />
             </div>
-
-            <div class="control-row" title="Базова температура плазми визначає спектр випромінювання">
+            <div class="control-row" title="Маса газу: самогравітація та оптична товща диска">
+              <div class="control-row-head"><span>Маса диска</span><span class="control-val" id="val-density">${r.diskDensity.toFixed(2)}×</span></div>
+              <input type="range" id="ctl-density" min="0.2" max="2.5" step="0.05" value="${r.diskDensity}" />
+            </div>
+            <div class="control-row" title="Спектр Планка; товщина диска H ∝ √T">
               <div class="control-row-head"><span>Температура диска</span><span class="control-val" id="val-temp">${Math.round(r.diskTemperature * 100)}%</span></div>
-              <input type="range" id="ctl-temp" min="0.5" max="2.0" step="0.05" value="${r.diskTemperature}" />
+              <input type="range" id="ctl-temp" min="0.5" max="2" step="0.05" value="${r.diskTemperature}" />
             </div>
-
-            <div class="control-row" title="Сила доплерівського підсилення та гравітаційного червоного зміщення">
-              <div class="control-row-head"><span>Ефект Доплера</span><span class="control-val" id="val-doppler">${Math.round(r.dopplerStrength * 100)}%</span></div>
-              <input type="range" id="ctl-doppler" min="0" max="1" step="0.02" value="${r.dopplerStrength}" />
-            </div>
-
-            <div class="control-row" title="Інтенсивність ореолів навколо яскравих ділянок">
-              <div class="control-row-head"><span>HDR-світіння</span><span class="control-val" id="val-bloom">${r.bloomIntensity.toFixed(2)}</span></div>
-              <input type="range" id="ctl-bloom" min="0" max="1.5" step="0.02" value="${r.bloomIntensity}" />
+            <div class="control-row" title="α Шакури–Сюняєва: газ дрейфує всередину зі швидкістю 1.5α(H/r)²v">
+              <div class="control-row-head"><span>Вʼязкість α (акреція)</span><span class="control-val" id="val-visc">${p.viscosityAlpha.toFixed(2)}</span></div>
+              <input type="range" id="ctl-visc" min="0" max="1" step="0.05" value="${p.viscosityAlpha}" />
             </div>
           </div>
 
           <div class="control-group" data-advanced-only hidden>
             <div class="section-title">Фізична модель</div>
             <div class="model-note">
-              Газ і масивні тіла притягуються взаємно. Біля чорної діри можна змінити закон тяжіння для газу. Радіус сцени — ${SCENE_RADIUS} одиниць. Під час зіткнення з межею тіло або частинка відбивається без зміни модуля швидкості в напрямку випадкової точки в центральній чверті радіуса. Для однакових стартових умов послідовність напрямків відтворюється.
+              Усі тіла та газ притягуються взаємно. Зорі й планети рве припливна сила біля межі Роша. Пари чорних дір втрачають енергію на гравітаційні хвилі та зливаються. Радіус сцени: ${SCENE_RADIUS} одиниць.
             </div>
 
             <label class="toggle-row" title="Наближення сили тяжіння поблизу чорної діри">
@@ -285,6 +274,11 @@ export class HudController {
               <input type="checkbox" id="ctl-tidal" ${p.enableTidalDisruption ? 'checked' : ''} />
             </label>
 
+            <label class="toggle-row" title="Орбіти пар чорних дір стискаються за формулою Пітерса">
+              <span>Гравітаційні хвилі</span>
+              <input type="checkbox" id="ctl-gw" ${p.enableGravitationalWaves ? 'checked' : ''} />
+            </label>
+
             <div class="control-row" title="Гравітаційна стала G в одиницях симуляції">
               <div class="control-row-head"><span>Стала G</span><span class="control-val" id="val-g">${p.G.toFixed(2)}</span></div>
               <input type="range" id="ctl-g" min="0.2" max="3.0" step="0.05" value="${p.G}" />
@@ -293,6 +287,15 @@ export class HudController {
 
           <div class="control-group" data-advanced-only hidden>
             <div class="section-title">Оптика й камера</div>
+
+            <div class="control-row" title="Релятивістське підсилення g³ та червоний зсув; 100% відповідає фізиці">
+              <div class="control-row-head"><span>Ефект Доплера</span><span class="control-val" id="val-doppler">${Math.round(r.dopplerStrength * 100)}%</span></div>
+              <input type="range" id="ctl-doppler" min="0" max="1" step="0.02" value="${r.dopplerStrength}" />
+            </div>
+            <div class="control-row" title="Оптика камери: ореоли навколо яскравого">
+              <div class="control-row-head"><span>HDR-світіння</span><span class="control-val" id="val-bloom">${r.bloomIntensity.toFixed(2)}</span></div>
+              <input type="range" id="ctl-bloom" min="0" max="1.5" step="0.02" value="${r.bloomIntensity}" />
+            </div>
 
             <div class="control-row" title="Яскравість галактичного пилу й туманності">
               <div class="control-row-head"><span>Яскравість туманності</span><span class="control-val" id="val-nebula">${r.nebulaBrightness.toFixed(2)}</span></div>
@@ -321,7 +324,22 @@ export class HudController {
           </div>
 
           <div class="control-group" data-audio hidden>
-            <div class="section-title">Аудіореакція</div>
+            <div class="section-title">Музика</div>
+            <div class="control-row">
+              <div class="control-row-head"><span>Трек</span></div>
+              <select class="ui-input" id="ctl-track" aria-label="Трек">
+                ${TRACKS.map((t, i) => `<option value="${i}">${t.title}</option>`).join('')}
+                <option value="-1" disabled>Власний файл</option>
+              </select>
+            </div>
+            <div class="control-row">
+              <div class="control-row-head"><span>Гучність</span><span class="control-val" id="val-volume">${Math.round(DEFAULT_VOLUME * 100)}%</span></div>
+              <input type="range" id="ctl-volume" min="0" max="1" step="0.02" value="${DEFAULT_VOLUME}" />
+            </div>
+            <div class="control-row">
+              <div class="control-row-head"><span>Приглушення</span><span class="control-val" id="val-muffle">${Math.round(DEFAULT_MUFFLE * 100)}%</span></div>
+              <input type="range" id="ctl-muffle" min="0" max="1" step="0.02" value="${DEFAULT_MUFFLE}" />
+            </div>
             <div class="control-row" title="Звук змінює світіння та турбулентність диска">
               <div class="control-row-head"><span>Чутливість до звуку</span><span class="control-val" id="val-audio-react">0%</span></div>
               <input type="range" id="ctl-audio-react" min="0" max="1" step="0.02" value="0" />
@@ -368,6 +386,7 @@ export class HudController {
             </div>
           </div>
         </div>
+        <button class="btn choice" type="button" id="btn-defaults">${ICONS.reset} Скинути налаштування</button>
       </aside>
 
       <section class="hud-inspector hud-sheet" id="body-inspector" aria-labelledby="insp-title" hidden>
@@ -426,6 +445,12 @@ export class HudController {
         </div>
         <button class="btn" id="btn-cancel-placement">Скасувати</button>
       </div>
+      <div class="hud-timebar">
+        <label for="ctl-timescale">Час</label>
+        <input type="range" id="ctl-timescale" min="0.05" max="10" step="0.05" value="${p.timeScale}" />
+        <span class="control-val" id="val-timescale">${p.timeScale.toFixed(2)}×</span>
+        <button class="btn icon-only" type="button" id="btn-focus-hole" aria-label="До чорної діри №1" title="До чорної діри №1">${ICONS.brand}</button>
+      </div>
       <nav class="hud-bottom-dock" aria-label="Керування сценою">
         <button class="btn dock-button" data-open="scenes" aria-controls="sheet-scenes">${ICONS.scenes}<span>Сцени</span></button>
         <button class="btn dock-button" data-open="camera" aria-controls="sheet-camera">${ICONS.camera}<span>Камера</span></button>
@@ -477,8 +502,9 @@ export class HudController {
         const mode = button.dataset.panelMode;
         this.setActiveChoice('[data-panel-mode]', (option) => option === button);
         this.root.querySelectorAll<HTMLElement>('[data-basic], [data-audio], [data-advanced-only]').forEach((group) => {
-          group.hidden = mode === 'audio' ? !group.hasAttribute('data-audio')
-            : group.hasAttribute('data-audio') || (mode === 'basic' && group.hasAttribute('data-advanced-only'));
+          // Every tab shows only its own settings.
+          const own = mode === 'audio' ? 'data-audio' : mode === 'basic' ? 'data-basic' : 'data-advanced-only';
+          group.hidden = !group.hasAttribute(own);
         });
         this.q('.panel-body').scrollTop = 0;
       });
@@ -492,6 +518,27 @@ export class HudController {
     this.elPauseBtn.addEventListener('click', () => this.setPaused(this.cb.onTogglePause()));
     this.q('#btn-step').addEventListener('click', () => this.cb.onStepForward());
     this.q('#btn-reset').addEventListener('click', () => this.cb.onResetScene());
+    this.q('#btn-focus-hole').addEventListener('click', () => {
+      this.setTool('inspect');
+      this.setSelectedBody(null);
+      this.setActiveChoice('[data-cam]', (option) => option.dataset.cam === 'orbit');
+      this.cb.onFocusBlackHole();
+    });
+    this.q('#btn-defaults').addEventListener('click', () => {
+      for (const [body, mass] of this.editedMasses) if (body.active) body.mass = mass;
+      this.editedMasses.clear();
+      this.cb.onResetSettings();
+      for (const [id, value] of [['#ctl-volume', DEFAULT_VOLUME], ['#ctl-muffle', DEFAULT_MUFFLE]] as const) {
+        const input = this.q(id) as HTMLInputElement;
+        input.value = String(value);
+        input.dispatchEvent(new Event('input'));
+      }
+      this.cameraCtrl.moveSpeed = DEFAULT_CAMERA_SPEED;
+      (this.q('#ctl-camspeed') as HTMLInputElement).value = String(DEFAULT_CAMERA_SPEED);
+      this.q('#val-camspeed').textContent = String(DEFAULT_CAMERA_SPEED);
+      this.syncPhysicsControls();
+      this.syncMatterControls();
+    });
 
     const bindRange = (id: string, valId: string, format: (v: number) => string, apply: (v: number) => void) => {
       const inp = this.q(id) as HTMLInputElement;
@@ -503,28 +550,32 @@ export class HudController {
       });
     };
 
-    bindRange('#ctl-timescale', '#val-timescale', (v) => `${v.toFixed(2)}x`, (v) => {
+    bindRange('#ctl-timescale', '#val-timescale', (v) => `${v.toFixed(2)}×`, (v) => {
       this.engine.config.timeScale = v;
     });
     bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(4), (v) => {
       const target = this.selectedBody?.active ? this.selectedBody
         : this.engine.bodies.find((b) => b.active && b.kind === 'black_hole');
       if (target) {
+        if (!this.editedMasses.has(target)) this.editedMasses.set(target, target.mass);
         target.mass = v;
         this.engine.syncBlackHoleRadii();
       }
     });
-    bindRange('#ctl-horizon', '#val-horizon', (v) => `${v.toFixed(2)}x`, (v) => {
-      this.renderer.settings.horizonScale = v;
+    bindRange('#ctl-detail', '#val-detail', (v) => `${Math.round(v * 100)}%`, (v) => {
+      this.renderer.setDetail(v);
     });
-    bindRange('#ctl-density', '#val-density', (v) => v.toFixed(2), (v) => {
+    bindRange('#ctl-density', '#val-density', (v) => `${v.toFixed(2)}×`, (v) => {
+      this.engine.scaleGasMass(v / this.renderer.settings.diskDensity);
       this.renderer.settings.diskDensity = v;
+      this.renderer.invalidateDiskGas();
     });
-    bindRange('#ctl-pcount', '#val-pcount', (v) => Math.round(v).toLocaleString('uk-UA'), (v) => {
-      this.cb.onParticleCountChange(Math.round(v));
+    bindRange('#ctl-visc', '#val-visc', (v) => v.toFixed(2), (v) => {
+      this.engine.config.viscosityAlpha = v;
     });
-    bindRange('#ctl-thick', '#val-thick', (v) => v.toFixed(2), (v) => {
-      this.renderer.settings.diskThickness = v;
+    bindRange('#ctl-pcount', '#val-pcount', (v) => Math.round(v).toLocaleString('uk-UA'), () => {});
+    this.q('#ctl-pcount').addEventListener('change', (e) => {
+      this.cb.onParticleCountChange(Math.round(Number((e.target as HTMLInputElement).value)));
     });
     bindRange('#ctl-temp', '#val-temp', (v) => `${Math.round(v * 100)}%`, (v) => {
       this.renderer.settings.diskTemperature = v;
@@ -560,7 +611,7 @@ export class HudController {
 
     // Recompute accelerations before the next half-kick, including manual
     // stepping from pause. Only do the full solve on committed slider edits.
-    for (const id of ['#ctl-mass', '#ctl-g']) {
+    for (const id of ['#ctl-mass', '#ctl-g', '#ctl-density']) {
       this.q(id).addEventListener('change', () => this.engine.initializeState());
     }
     (this.q('#ctl-pw') as HTMLInputElement).addEventListener('change', (e) => {
@@ -572,6 +623,9 @@ export class HudController {
     });
     (this.q('#ctl-tidal') as HTMLInputElement).addEventListener('change', (e) => {
       this.engine.config.enableTidalDisruption = (e.target as HTMLInputElement).checked;
+    });
+    (this.q('#ctl-gw') as HTMLInputElement).addEventListener('change', (e) => {
+      this.engine.config.enableGravitationalWaves = (e.target as HTMLInputElement).checked;
     });
     (this.q('#ctl-drs') as HTMLInputElement).addEventListener('change', (e) => {
       this.renderer.settings.drsEnabled = (e.target as HTMLInputElement).checked;
@@ -631,6 +685,15 @@ export class HudController {
     });
     this.q('#btn-cancel-placement').addEventListener('click', () => this.setTool('inspect'));
 
+    const track = this.q('#ctl-track') as HTMLSelectElement;
+    track.addEventListener('change', async () => {
+      this.fileAudio.loadTrack(Number(track.value));
+      await this.setAudioSource('file');
+    });
+    this.fileAudio.onTrackChange = () => { track.value = String(this.fileAudio.track); };
+    bindRange('#ctl-volume', '#val-volume', (v) => `${Math.round(v * 100)}%`, (v) => this.fileAudio.setVolume(v));
+    bindRange('#ctl-muffle', '#val-muffle', (v) => `${Math.round(v * 100)}%`, (v) => this.fileAudio.setMuffle(v));
+
     (this.q('#ctl-audio-file') as HTMLInputElement).addEventListener('change', async (event) => {
       const file = (event.target as HTMLInputElement).files?.[0];
       if (!file) return;
@@ -640,6 +703,7 @@ export class HudController {
     });
     this.q('#btn-audio-play').addEventListener('click', async () => {
       if (this.fileAudio.isPlaying()) {
+        this.cb.onSoundPaused();
         this.fileAudio.stop();
         this.elAudioStatus.textContent = 'Файл на паузі';
         this.syncAudioControls();
@@ -666,6 +730,12 @@ export class HudController {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (file) void this.importJson(file);
     });
+  }
+
+  /** Background music: the default track, without touching the picture. */
+  async startMusic(): Promise<boolean> {
+    if (!this.fileAudio.isPlaying()) await this.setAudioSource('file');
+    return this.fileAudio.isPlaying();
   }
 
   private prepareAudioReactivity(): void {
@@ -878,9 +948,37 @@ export class HudController {
     this.q('#val-mass').textContent = body?.mass.toFixed(4) ?? '—';
     mass.closest<HTMLElement>('.control-row')!.style.display = body ? '' : 'none';
     this.q('#gas-title').textContent = hole ? 'Чорна діра й диск' : 'Самогравітація газу';
-    for (const id of ['horizon', 'density', 'thick', 'temp', 'doppler', 'feed', 'tidal', 'pw']) {
+    for (const id of ['density', 'temp', 'visc', 'doppler', 'feed', 'tidal', 'pw', 'gw']) {
       this.q('#ctl-' + id).closest<HTMLElement>('.control-row, .toggle-row')!.style.display = hole ? '' : 'none';
     }
+  }
+
+  /** Show the values a freshly loaded scene actually runs with. */
+  syncPhysicsControls(): void {
+    const c = this.engine.config;
+    const set = (id: string, value: number, text: string) => {
+      (this.q('#ctl-' + id) as HTMLInputElement).value = String(value);
+      this.q('#val-' + id).textContent = text;
+    };
+    const r = this.renderer.settings;
+    const percent = (v: number) => `${Math.round(v * 100)}%`;
+    set('g', c.G, c.G.toFixed(2));
+    set('pcount', this.engine.targetParticleCount, this.engine.targetParticleCount.toLocaleString('uk-UA'));
+    set('detail', r.detail, percent(r.detail));
+    set('density', r.diskDensity, `${r.diskDensity.toFixed(2)}×`);
+    set('temp', r.diskTemperature, percent(r.diskTemperature));
+    set('doppler', r.dopplerStrength, percent(r.dopplerStrength));
+    set('bloom', r.bloomIntensity, r.bloomIntensity.toFixed(2));
+    set('nebula', r.nebulaBrightness, r.nebulaBrightness.toFixed(2));
+    set('stars', r.starBrightness, r.starBrightness.toFixed(2));
+    set('fov', r.fov, `${Math.round(r.fov)}°`);
+    (this.q('#ctl-pw') as HTMLInputElement).checked = c.usePaczynskiWiita;
+    (this.q('#ctl-tidal') as HTMLInputElement).checked = c.enableTidalDisruption;
+    (this.q('#ctl-drs') as HTMLInputElement).checked = r.drsEnabled;
+    set('visc', c.viscosityAlpha, c.viscosityAlpha.toFixed(2));
+    set('timescale', c.timeScale, `${c.timeScale.toFixed(2)}×`);
+    (this.q('#ctl-feed') as HTMLInputElement).checked = c.enableAccretionFeed;
+    (this.q('#ctl-gw') as HTMLInputElement).checked = c.enableGravitationalWaves;
   }
 
   updateTelemetry(fps: number): void {
@@ -953,6 +1051,8 @@ export class HudController {
         usePaczynskiWiita: this.engine.config.usePaczynskiWiita,
         enableAccretionFeed: this.engine.config.enableAccretionFeed,
         enableTidalDisruption: this.engine.config.enableTidalDisruption,
+        enableGravitationalWaves: this.engine.config.enableGravitationalWaves,
+        viscosityAlpha: this.engine.config.viscosityAlpha,
         timeScale: this.engine.config.timeScale,
       },
       render: { ...this.renderer.settings },
@@ -960,11 +1060,17 @@ export class HudController {
   }
 
   private applyPresetPayload(payload: UserPresetPayload): void {
+    // Orbit speeds depend on G and the force law, so they go in before the load.
     Object.assign(this.engine.config, payload.physics);
-    Object.assign(this.renderer.settings, payload.render);
+    Object.assign(this.renderer.settings, payload.render, { horizonScale: 1, diskThickness: 1 });
+    this.renderer.setDetail(this.renderer.settings.detail);
     this.setActiveScene(payload.sceneId);
     this.cb.onSelectScene(payload.sceneId);
     this.cb.onParticleCountChange(payload.particleCount);
+    // Loading a scene sets its own regime, so the saved physics goes on top.
+    Object.assign(this.engine.config, payload.physics);
+    this.engine.initializeState();
+    this.syncPhysicsControls();
   }
 
   private saveCurrentPreset(): void {

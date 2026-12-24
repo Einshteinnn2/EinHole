@@ -84,6 +84,7 @@ uniform sampler2D uBloomHdr;
 uniform sampler2D uHorizonDepth;
 uniform float uBloomIntensity;
 uniform float uExposure;
+uniform vec4 uRipple; // xy = merger on screen, z = remaining strength, w = aspect
 
 out vec4 outColor;
 
@@ -98,14 +99,26 @@ vec3 acesFilm(vec3 x) {
 }
 
 void main() {
-  vec3 hdr = texture(uSceneHdr, vUv).rgb;
-  vec3 bloom = texture(uBloomHdr, vUv).rgb;
+  vec2 uv = vUv;
+  float wave = 0.0;
+  if (uRipple.z > 0.0) {
+    vec2 away = (vUv - uRipple.xy) * vec2(uRipple.w, 1.0);
+    float dist = length(away);
+    float age = 1.0 - uRipple.z;
+    float front = (dist - age * 1.3) * 22.0;
+    wave = exp(-front * front * 0.6) * uRipple.z;
+    // Space itself stretches and squeezes as the front passes.
+    uv += away / max(dist, 1e-3) * sin(front) * wave * 0.035 / vec2(uRipple.w, 1.0);
+  }
+  vec3 hdr = texture(uSceneHdr, uv).rgb;
+  vec3 bloom = texture(uBloomHdr, uv).rgb;
 
   // Preserve foreground plasma and bodies, but don't light empty captured rays.
   float captured = texture(uHorizonDepth, vUv).g;
   float localLight = max(hdr.r, max(hdr.g, hdr.b));
   float glow = mix(1.0, smoothstep(0.0, 0.08, localLight), captured);
   vec3 col = (hdr + bloom * (uBloomIntensity * glow)) * uExposure;
+  col += vec3(0.55, 0.75, 1.0) * (wave * 0.07 + pow(uRipple.z, 24.0) * 0.25 * step(0.001, uRipple.z));
   col = acesFilm(col);
 
   // Subtle physical lens vignette

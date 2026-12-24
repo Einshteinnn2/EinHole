@@ -1,6 +1,7 @@
 import {
   DEFAULT_PHYSICS_CONFIG,
   DEFAULT_PARTICLE_COUNT,
+  DISK_ASPECT,
   MAX_MASSIVE_BODIES,
   MAX_PARTICLES,
   SCENE_RADIUS,
@@ -9,9 +10,11 @@ import {
   schwarzschildRadius,
 } from './types.ts';
 import { GasGravity } from './gasGravity.ts';
+import { GasCollisions } from './collisions.ts';
 import type {
   ImpulseParams,
   MassiveBody,
+  BodyKind,
   PhysicsConfig,
   SystemMetrics,
   TidalField,
@@ -41,6 +44,44 @@ export function createSeededRng(seed: number): () => number {
  * - Self-gravitating gas (up to 50,000 parcels): KDK Leapfrog with toggleable Paczynski-Wiita
  *   pseudo-Newtonian potential near black holes (reproducing r_ISCO = 3 R_s and capture at 1.05 R_s).
  */
+/** Mirrored parcel pairs a fully disrupted star breaks into. */
+const DISRUPTION_PAIRS = 1200;
+/** Seconds for the separation of touching horizons to fall by a factor e. */
+const PLUNGE_TIME = 1.2;
+/** Merge once the separation is this fraction of the two radii. */
+const MERGE_AT = 0.3;
+
+/** Simulated seconds in which colliding parcels lose most relative motion. */
+const COLLISION_TIME = 0.8;
+/** Braking time of a slow hole, and the speed spread of the background stars. */
+const FRICTION_TIME = 40;
+const BACKGROUND_DISPERSION = 0.8;
+
+/**
+ * Chandrasekhar dynamical friction: holes moving through the surrounding stars
+ * and dark matter lose speed, which is what brings supermassive pairs together
+ * (Begelman, Blandford & Rees 1980). It fades for fast, tight pairs. One common
+ * factor keeps the total momentum.
+ */
+function brake(holes: { mass: number; velX: number; velY: number; velZ: number }[], dt: number): void {
+  if (holes.length < 2) return;
+  let mass = 0, vx = 0, vy = 0, vz = 0;
+  for (const b of holes) {
+    mass += b.mass; vx += b.mass * b.velX; vy += b.mass * b.velY; vz += b.mass * b.velZ;
+  }
+  vx /= mass; vy /= mass; vz /= mass;
+  let speed2 = 0;
+  for (const b of holes) speed2 += b.mass / mass * ((b.velX - vx) ** 2 + (b.velY - vy) ** 2 + (b.velZ - vz) ** 2);
+  // 1 for slow motion, falling as 1/v³ above the background dispersion.
+  const x = Math.sqrt(speed2 / 2) / BACKGROUND_DISPERSION;
+  const k = dt / (FRICTION_TIME * (1 + 0.75 * Math.sqrt(Math.PI) * x ** 3));
+  for (const b of holes) {
+    b.velX -= k * (b.velX - vx);
+    b.velY -= k * (b.velY - vy);
+    b.velZ -= k * (b.velZ - vz);
+  }
+}
+
 export class PhysicsEngine {
   readonly config: PhysicsConfig;
   readonly bodies: MassiveBody[] = [];
@@ -61,11 +102,16 @@ export class PhysicsEngine {
   private readonly tidal: number[] = [];
   private bulkElapsed = 0;
   private readonly gas: GasGravity;
+  private readonly collisions: GasCollisions;
   // The reaction shares the exact same kick interval as the gas.
   private readonly recoil = new Float64Array(3 * MAX_MASSIVE_BODIES);
   private pairStride = 1;
   private gasStride = 1;
   private gasPhase = 0;
+  /** Black hole mergers since scene reset, and where the last one happened. */
+  mergers = 0;
+  lastMerger: { time: number; x: number; y: number; z: number } | null = null;
+
   /** Mass injected by the external accretion supply since scene reset. */
   suppliedMass = 0;
 
@@ -73,6 +119,7 @@ export class PhysicsEngine {
     this.config = { ...DEFAULT_PHYSICS_CONFIG, ...config };
     this.particles = new ParticlePool(particleCapacity);
     this.gas = new GasGravity(particleCapacity);
+    this.collisions = new GasCollisions(particleCapacity);
   }
 
   reset(seed = 42): void {
@@ -80,6 +127,8 @@ export class PhysicsEngine {
     this.particles.clear();
     this.bulkElapsed = 0;
     this.tidal.length = 0;
+    this.mergers = 0;
+    this.lastMerger = null;
     this.simTime = 0;
     this.stepCount = 0;
     this.absorbedTotal = 0;
@@ -176,6 +225,20 @@ export class PhysicsEngine {
     }
   }
 
+  /** Simulated seconds that bodies and debris are behind the current frame. */
+  get frameLag(): number {
+    return Math.min(this.accumulator, this.config.fixedDt);
+  }
+
+  /**
+   * The same for disk gas, whose drift is applied only every few steps. Its
+   * velocity is constant meanwhile, so position + velocity * lag is exact and
+   * the picture moves every frame at any time speed.
+   */
+  get gasLag(): number {
+    return this.bulkElapsed + this.frameLag;
+  }
+
   /**
    * Fixed-timestep accumulator update independent of FPS.
    * Returns number of physics substeps executed.
@@ -262,6 +325,9 @@ export class PhysicsEngine {
     }
     if (this.config.enableTidalDisruption && nBodies >= 2) this.processTidalDisruption(dt);
 
+    this.dynamicalFriction(dt);
+    this.radiateAndMerge(dt);
+
     // Resolve all mass transfers before evaluating either side of each pair.
     this.computeMassiveAccelerations();
     if (endPair) this.computeParticleAccelerations(pairDt);
@@ -282,11 +348,105 @@ export class PhysicsEngine {
     if (++this.gasPhase === this.gasStride) {
       this.gasPhase = 0;
       if (p.count) this.gas.compute(p, this.config.G, this.config.softening);
+      // Positions are synchronous here, so neighbours really are neighbours.
+      this.collisions.apply(p, 1 - Math.exp(-dt * this.gasStride / COLLISION_TIME));
       this.kickGas(halfDt * this.gasStride);
     }
 
     this.simTime += dt;
     this.stepCount++;
+  }
+
+  private dynamicalFriction(dt: number): void {
+    if (!this.config.enableDynamicalFriction) return;
+    brake(this.bodies.filter((b) => b.active && b.kind === 'black_hole'), dt);
+  }
+
+  /**
+   * Black hole pairs. Gravitational waves carry orbital energy away (2.5PN
+   * radiation reaction, Peters inspiral). Touching horizons merge into one
+   * hole, conserving mass and linear momentum.
+   */
+  private radiateAndMerge(dt: number): void {
+    const bodies = this.bodies;
+    const { G, c, enableGravitationalWaves } = this.config;
+    for (let i = 0; i < bodies.length; i++) {
+      for (let j = i + 1; j < bodies.length; j++) {
+        const a = bodies[i], b = bodies[j];
+        if (!a.active || !b.active || a.kind !== 'black_hole' || b.kind !== 'black_hole') continue;
+        const x = a.posX - b.posX, y = a.posY - b.posY, z = a.posZ - b.posZ;
+        const r = Math.hypot(x, y, z);
+        const M = a.mass + b.mass;
+        const touch = a.radius + b.radius;
+        if (r <= MERGE_AT * touch) {
+          this.merge(a.mass >= b.mass ? a : b, a.mass >= b.mass ? b : a);
+          continue;
+        }
+        if (r <= touch) {
+          this.plunge(a, b, dt);
+          continue;
+        }
+        if (!enableGravitationalWaves) continue;
+        const vx = a.velX - b.velX, vy = a.velY - b.velY, vz = a.velZ - b.velZ;
+        const v2 = vx * vx + vy * vy + vz * vz;
+        const radial = (x * vx + y * vy + z * vz) / r;
+        const scale = (8 * G * G * a.mass * b.mass) / (5 * c ** 5 * r ** 3);
+        const along = (scale * (3 * v2 + (17 * G * M) / (3 * r)) * radial) / r;
+        const drag = scale * (v2 + (3 * G * M) / r);
+        // Bounded so a single step can never reverse the relative motion.
+        const limit = Math.min(1, 0.05 / Math.max(drag * dt, 1e-12));
+        const kx = (along * x - drag * vx) * dt * limit;
+        const ky = (along * y - drag * vy) * dt * limit;
+        const kz = (along * z - drag * vz) * dt * limit;
+        const wa = b.mass / M, wb = a.mass / M;
+        a.velX += kx * wa; a.velY += ky * wa; a.velZ += kz * wa;
+        b.velX -= kx * wb; b.velY -= ky * wb; b.velZ -= kz * wb;
+      }
+    }
+  }
+
+  /**
+   * Touching horizons do not glue together. The pair keeps its angular
+   * momentum, so it whirls faster while the separation shrinks, then merges.
+   */
+  private plunge(a: MassiveBody, b: MassiveBody, dt: number): void {
+    const x = a.posX - b.posX, y = a.posY - b.posY, z = a.posZ - b.posZ;
+    const r = Math.hypot(x, y, z);
+    const vx = a.velX - b.velX, vy = a.velY - b.velY, vz = a.velZ - b.velZ;
+    const radial = (x * vx + y * vy + z * vz) / (r * r);
+    let tx = vx - radial * x, ty = vy - radial * y, tz = vz - radial * z;
+    const spinUp = Math.min(1 + dt / PLUNGE_TIME, (0.6 * this.config.c) / Math.max(Math.hypot(tx, ty, tz), 1e-9));
+    tx *= spinUp; ty *= spinUp; tz *= spinUp;
+    const inward = -1 / PLUNGE_TIME;
+    const dx = inward * x + tx - vx, dy = inward * y + ty - vy, dz = inward * z + tz - vz;
+    // Equal and opposite in momentum: the centre of mass keeps its course.
+    const M = a.mass + b.mass;
+    a.velX += (dx * b.mass) / M; a.velY += (dy * b.mass) / M; a.velZ += (dz * b.mass) / M;
+    b.velX -= (dx * a.mass) / M; b.velY -= (dy * a.mass) / M; b.velZ -= (dz * a.mass) / M;
+  }
+
+  private merge(keep: MassiveBody, gone: MassiveBody): void {
+    const M = keep.mass + gone.mass;
+    const mix = (a: number, b: number) => (a * keep.mass + b * gone.mass) / M;
+    keep.posX = mix(keep.posX, gone.posX);
+    keep.posY = mix(keep.posY, gone.posY);
+    keep.posZ = mix(keep.posZ, gone.posZ);
+    keep.velX = mix(keep.velX, gone.velX);
+    keep.velY = mix(keep.velY, gone.velY);
+    keep.velZ = mix(keep.velZ, gone.velZ);
+    // Gravitational waves radiate mass away (non-spinning fit, 4.8% at equal mass).
+    // The sudden loss loosens every orbit, so the gas around it rings.
+    const eta = (keep.mass * gone.mass) / (M * M);
+    const remnant = M * (1 - 0.0572 * eta - 0.544 * eta * eta);
+    keep.mass = remnant;
+    keep.radius = schwarzschildRadius(remnant, this.config.G, this.config.c);
+    keep.flareEnergy = 3;
+    keep.diskOuterMul = Math.min(keep.diskOuterMul, 5);
+    keep.absorbedCount += gone.absorbedCount;
+    gone.active = false;
+    gone.mass = 0;
+    this.mergers++;
+    this.lastMerger = { time: this.simTime, x: keep.posX, y: keep.posY, z: keep.posZ };
   }
 
   private computeMassiveAccelerations(): void {
@@ -446,8 +606,29 @@ export class PhysicsEngine {
     this.absorbedTotal++;
   }
 
+  /**
+   * Let debris older than maxAge fall into the nearest hole, conserving mass and
+   * momentum. Ages are staggered so one stream does not vanish in one frame.
+   */
+  retireDebris(maxAge: number): void {
+    const p = this.particles;
+    for (const i of this.tidal) {
+      if (!(p.flags[i] & PARTICLE_FLAG_TIDAL) || p.age[i] < maxAge * (1 + 0.3 * ((i * 0.618) % 1))) continue;
+      let nearest: MassiveBody | null = null;
+      let best = Infinity;
+      for (const bh of this.bodies) {
+        if (!bh.active || bh.kind !== 'black_hole') continue;
+        const d2 = (p.posX[i] - bh.posX) ** 2 + (p.posY[i] - bh.posY) ** 2 + (p.posZ[i] - bh.posZ) ** 2;
+        if (d2 < best) { best = d2; nearest = bh; }
+      }
+      if (!nearest) return;
+      this.accrete(nearest, p.mass[i], p.velX[i], p.velY[i], p.velZ[i]);
+      p.kill(i);
+    }
+  }
+
   /** Finish pending inertial motion before an input changes the state. */
-  private flushBulkDrift(): void {
+  flushBulkDrift(): void {
     const dt = this.bulkElapsed;
     if (!dt) return;
     const { count, flags, posX, posY, posZ, velX, velY, velZ, age } = this.particles;
@@ -490,6 +671,8 @@ export class PhysicsEngine {
     const blend = Math.min(1, dt * 6 * Math.max(1, this.pairStride / 4));
     const n = endPair ? count : this.tidal.length;
     let survivingTides = 0;
+    const viscosity = this.config.viscosityAlpha;
+    const dragDt = dt * (this.pairStride > 1 ? this.pairStride : 4);
     for (let k = 0; k < n; k++) {
       const i = endPair ? k : this.tidal[k];
       if (!(flags[i] & PARTICLE_FLAG_ALIVE)) continue;
@@ -512,10 +695,13 @@ export class PhysicsEngine {
       posZ[i] = z;
       p.age[i] += drift;
       let proximity = 0;
+      let owner: MassiveBody | null = null;
+      let pull = 0;
       for (let j = 0; j < holes.length; j++) {
         const bh = holes[j];
         const dx = x - bh.posX, dy = y - bh.posY, dz = z - bh.posZ;
         const d2 = dx * dx + dy * dy + dz * dz;
+        if (heat && bh.mass / d2 > pull) { pull = bh.mass / d2; owner = bh; }
         const limit = bh.radius * absorptionRadiusMul;
         if (d2 <= limit * limit) {
           const pm = p.mass[i];
@@ -529,6 +715,7 @@ export class PhysicsEngine {
         }
         if (heat) proximity = Math.max(proximity, bh.radius / Math.sqrt(d2));
       }
+      if (owner && viscosity > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) this.viscousDrag(i, owner, holes, dragDt);
       // A captured slot can be reused for a new tip in this very step.
       if (isTidal && (flags[i] & PARTICLE_FLAG_ALIVE)) this.tidal[survivingTides++] = i;
       if (heat && p.age[i] > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) {
@@ -538,6 +725,126 @@ export class PhysicsEngine {
     }
     this.tidal.length = survivingTides;
     if (endPair) this.bulkElapsed = 0;
+  }
+
+  /**
+   * α-viscosity: torques remove angular momentum, so gas drifts inward at
+   * v_r = 1.5 α (H/r)² v_K. Only gas inside its hole's Hill sphere is disk gas.
+   */
+  private viscousDrag(i: number, bh: MassiveBody, holes: MassiveBody[], dt: number): void {
+    const p = this.particles;
+    const rx = p.posX[i] - bh.posX, ry = p.posY[i] - bh.posY, rz = p.posZ[i] - bh.posZ;
+    const r = Math.hypot(rx, ry, rz);
+    for (const other of holes) {
+      if (other !== bh && r > 0.5 * Math.hypot(other.posX - bh.posX, other.posY - bh.posY, other.posZ - bh.posZ)) return;
+    }
+    const vx = p.velX[i] - bh.velX, vy = p.velY[i] - bh.velY, vz = p.velZ[i] - bh.velZ;
+    const radial = (vx * rx + vy * ry + vz * rz) / (r * r);
+    const tx = vx - radial * rx, ty = vy - radial * ry, tz = vz - radial * rz;
+    // dl/dt = l v_r / (2r) for a Keplerian orbit.
+    const k = Math.min(0.02, (0.75 * this.config.viscosityAlpha * DISK_ASPECT ** 2 * Math.hypot(tx, ty, tz) * dt) / r);
+    p.velX[i] -= k * tx;
+    p.velY[i] -= k * ty;
+    p.velZ[i] -= k * tz;
+    // The hole takes the reaction, so linear momentum is conserved.
+    const share = (k * p.mass[i]) / bh.mass;
+    bh.velX += share * tx;
+    bh.velY += share * ty;
+    bh.velZ += share * tz;
+  }
+
+  /** Change the total gas mass. Self-gravity and capture follow from it. */
+  scaleGasMass(factor: number): void {
+    const { count, mass } = this.particles;
+    if (!(factor > 0) || factor === 1) return;
+    for (let i = 0; i < count; i++) mass[i] *= factor;
+  }
+
+  /**
+   * Change the gas resolution of the running scene. The total gas mass stays.
+   * A new parcel copies an existing one at another phase of the same orbit, so
+   * the disk keeps its shape and nothing restarts.
+   */
+  resizeGas(target: number): void {
+    this.flushBulkDrift();
+    const p = this.particles;
+    const goal = Math.max(1, Math.min(p.capacity, Math.floor(target)));
+    this.targetParticleCount = goal;
+    const gas: number[] = [];
+    for (let i = 0; i < p.count; i++) {
+      if (p.flags[i] === PARTICLE_FLAG_ALIVE) gas.push(i);
+    }
+    const n = gas.length;
+    if (!n || goal === n) return;
+    if (goal < n) {
+      let total = 0, kept = 0;
+      const survivors: number[] = [];
+      for (let k = 0; k < n; k++) {
+        const i = gas[k];
+        total += p.mass[i];
+        if (Math.floor(((k + 1) * goal) / n) > Math.floor((k * goal) / n)) {
+          survivors.push(i);
+          kept += p.mass[i];
+        } else p.kill(i);
+      }
+      // Parcels differ in mass, so scale by what is really left.
+      for (const i of survivors) p.mass[i] *= total / kept;
+    } else {
+      const add = Math.min(goal - n, p.capacity - p.aliveCount);
+      let total = 0, copied = 0;
+      for (const i of gas) total += p.mass[i];
+      for (let k = 0; k < add; k++) copied += p.mass[gas[k % n]];
+      for (const i of gas) p.mass[i] *= total / (total + copied);
+      for (let k = 0; k < add; k++) {
+        const slot = p.acquireSlot(p.capacity);
+        if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
+        this.copyAlongOrbit(gas[k % n], slot);
+      }
+    }
+    this.initializeState();
+  }
+
+  /** Rotate a parcel about the axis it orbits and put the copy into `slot`. */
+  private copyAlongOrbit(from: number, slot: number): void {
+    const p = this.particles;
+    const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
+    const c = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, nx: 0, ny: 1, nz: 0 };
+    let owner: MassiveBody | null = null;
+    let pull = 0;
+    for (const h of holes) {
+      const d2 = (p.posX[from] - h.posX) ** 2 + (p.posY[from] - h.posY) ** 2 + (p.posZ[from] - h.posZ) ** 2;
+      if (h.mass / d2 > pull) { pull = h.mass / d2; owner = h; }
+    }
+    // Gas outside every Hill sphere orbits the pair, not one hole.
+    const own = owner !== null && holes.every((h) => h === owner ||
+      Math.hypot(p.posX[from] - owner!.posX, p.posY[from] - owner!.posY, p.posZ[from] - owner!.posZ)
+        < 0.5 * Math.hypot(h.posX - owner!.posX, h.posY - owner!.posY, h.posZ - owner!.posZ));
+    if (own && owner) {
+      Object.assign(c, { x: owner.posX, y: owner.posY, z: owner.posZ, vx: owner.velX, vy: owner.velY,
+        vz: owner.velZ, nx: owner.diskNormalX, ny: owner.diskNormalY, nz: owner.diskNormalZ });
+    } else {
+      const M = holes.reduce((sum, h) => sum + h.mass, 0);
+      for (const h of holes) {
+        const w = h.mass / M;
+        c.x += w * h.posX; c.y += w * h.posY; c.z += w * h.posZ;
+        c.vx += w * h.velX; c.vy += w * h.velY; c.vz += w * h.velZ;
+      }
+    }
+    const angle = this.rng() * 2 * Math.PI;
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const turn = (x: number, y: number, z: number): [number, number, number] => {
+      const dot = (x * c.nx + y * c.ny + z * c.nz) * (1 - cos);
+      return [
+        x * cos + (c.ny * z - c.nz * y) * sin + c.nx * dot,
+        y * cos + (c.nz * x - c.nx * z) * sin + c.ny * dot,
+        z * cos + (c.nx * y - c.ny * x) * sin + c.nz * dot,
+      ];
+    };
+    const [x, y, z] = turn(p.posX[from] - c.x, p.posY[from] - c.y, p.posZ[from] - c.z);
+    const [vx, vy, vz] = turn(p.velX[from] - c.vx, p.velY[from] - c.vy, p.velZ[from] - c.vz);
+    p.setParticle(slot, c.x + x, c.y + y, c.z + z, c.vx + vx, c.vy + vy, c.vz + vz,
+      p.temp[from], p.mass[from]);
+    p.age[slot] = p.age[from];
   }
 
   private respawnInAccretionStream(index: number, bh: MassiveBody): void {
@@ -618,7 +925,7 @@ export class PhysicsEngine {
    * not a fluid solver. The renderer compresses both short axes by 1/√stretch.
    */
   tidalField(star: MassiveBody): TidalField | null {
-    if (!this.config.enableTidalDisruption || !star.active || star.kind !== 'star' ||
+    if (!this.config.enableTidalDisruption || !star.active || star.kind === 'black_hole' ||
         star.mass <= 0 || star.radius <= 0) return null;
     const G = this.config.G;
     if (G <= 0) return null;
@@ -655,7 +962,7 @@ export class PhysicsEngine {
       const dynamicalTime = Math.sqrt(star.radius ** 3 / (this.config.G * star.mass));
       const overflow = 1 - tide.distance / tide.roche;
       const disrupted = tide.gradient * dynamicalTime ** 2 >= 1;
-      const pairs = Math.min(disrupted ? 128 : 1, Math.floor((p.capacity - p.aliveCount) / 2));
+      const pairs = Math.min(disrupted ? DISRUPTION_PAIRS : 1, Math.floor((p.capacity - p.aliveCount) / 2));
       if (pairs === 0) continue;
       const fraction = disrupted ? 1 : Math.min(1, overflow ** 2 * dt / dynamicalTime);
       const mass = Math.fround(star.mass * fraction / (2 * pairs));
@@ -780,11 +1087,37 @@ export class PhysicsEngine {
   }
 
   /**
+   * Velocity of a thrown body. The drag sets speed in units of the circular
+   * orbit: a drag half as long as the distance gives an orbit. Far outside a
+   * pair of holes the orbit is around both.
+   */
+  launchVelocity(x: number, y: number, z: number, dx: number, dy: number, dz: number): [number, number, number] {
+    const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
+    if (!holes.length) return [dx * 0.22, dy * 0.22, dz * 0.22];
+    const gap = (h: MassiveBody) => Math.hypot(h.posX - x, h.posY - y, h.posZ - z);
+    const owner = holes.reduce((a, h) => (h.mass / gap(h) ** 2 > a.mass / gap(a) ** 2 ? h : a));
+    const local = holes.every((h) => h === owner || gap(owner) <
+      0.5 * Math.hypot(h.posX - owner.posX, h.posY - owner.posY, h.posZ - owner.posZ));
+    let mass = owner.mass;
+    let c = [owner.posX, owner.posY, owner.posZ, owner.velX, owner.velY, owner.velZ];
+    if (!local) {
+      mass = holes.reduce((sum, h) => sum + h.mass, 0);
+      c = [0, 1, 2, 3, 4, 5].map((k) => holes.reduce((sum, h) =>
+        sum + h.mass / mass * [h.posX, h.posY, h.posZ, h.velX, h.velY, h.velZ][k], 0));
+    }
+    const r = Math.max(Math.hypot(c[0] - x, c[1] - y, c[2] - z), 1e-3);
+    const drag = Math.hypot(dx, dy, dz);
+    const circular = circularOrbitalSpeed(mass, r, this.config.G, this.config.c, false, true);
+    const k = drag > 0 ? circular * Math.min(1.8, (2 * drag) / r) / drag : 0;
+    return [c[3] + dx * k, c[4] + dy * k, c[5] + dz * k];
+  }
+
+  /**
    * Integrates a candidate new body forward in time alongside existing massive bodies
    * to generate a live 3D trajectory preview without mutating engine state.
    */
   predictTrajectory(
-    candidate: { posX: number; posY: number; posZ: number; velX: number; velY: number; velZ: number; mass: number },
+    candidate: { posX: number; posY: number; posZ: number; velX: number; velY: number; velZ: number; mass: number; kind?: BodyKind },
     steps: number = 220,
     dt: number = 0.04
   ): Float32Array {
@@ -854,6 +1187,13 @@ export class PhysicsEngine {
     out[1] = py[ci];
     out[2] = pz[ci];
 
+    // A thrown hole switches friction on, so its preview must brake too.
+    const brakes = this.config.enableDynamicalFriction || candidate.kind === 'black_hole';
+    const holeAt: number[] = [];
+    this.bodies.forEach((b, i) => { if (b.active && b.kind === 'black_hole') holeAt.push(i); });
+    if (candidate.kind === 'black_hole') holeAt.push(ci);
+    const holes = holeAt.map((i) => ({ mass: m[i], velX: 0, velY: 0, velZ: 0 }));
+
     for (let s = 1; s <= steps; s++) {
       for (let i = 0; i < n; i++) {
         vx[i] += ax[i] * halfDt;
@@ -868,6 +1208,11 @@ export class PhysicsEngine {
         vx[i] += ax[i] * halfDt;
         vy[i] += ay[i] * halfDt;
         vz[i] += az[i] * halfDt;
+      }
+      if (brakes) {
+        holeAt.forEach((i, k) => { holes[k].velX = vx[i]; holes[k].velY = vy[i]; holes[k].velZ = vz[i]; });
+        brake(holes, dt);
+        holeAt.forEach((i, k) => { vx[i] = holes[k].velX; vy[i] = holes[k].velY; vz[i] = holes[k].velZ; });
       }
       out[s * 3] = px[ci];
       out[s * 3 + 1] = py[ci];
