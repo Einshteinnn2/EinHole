@@ -7,6 +7,7 @@ precision highp float;
 
 in vec3 position;
 in vec3 aGas; // temperature, mass and age
+in vec3 aVelocity;
 in float aFlags;
 
 uniform mat4 modelViewMatrix;
@@ -16,14 +17,19 @@ uniform int uBhCount;
 uniform vec4 uBhPosRs[4]; // xyz = pos, w = R_s
 uniform float uPointSize;
 uniform float uPixelRatio;
+uniform float uAspect;
 
 out float vTemp;
 out float vCamDist;
 out float vAlive;
 out float vTidal;
 out float vEmission;
+out vec2 vStreak; // on-screen flow direction, length = elongation
+out float vAge;
 
 void main() {
+  vStreak = vec2(1.0, 0.0);
+  vAge = aGas.z;
   vAlive = mod(aFlags, 2.0);
   vTidal = step(1.5, aFlags);
   vTemp = aGas.x;
@@ -74,11 +80,20 @@ void main() {
   float atten = 115.0 / max(-mvPos.z, 1.5);
   float spread = uBhCount == 1 ? 1.8 : 1.0;
   if (vTidal > 0.5) {
-    // Older parcels disperse over a larger area and lose surface brightness.
-    float expansion = 1.0 + 0.48 * aGas.z;
-    spread = 3.1 * expansion;
-    float column = aGas.y / (expansion * expansion);
-    vEmission = 0.15 * column / (column + 0.0005);
+    // Stripped stellar plasma: stretched along its motion, spreading with age.
+    float expansion = 1.0 + 0.22 * min(aGas.z, 6.0);
+    spread = 4.2 * expansion;
+    vEmission = 0.11 / (expansion * expansion) + 0.018;
+    vec4 ahead = projectionMatrix * modelViewMatrix * vec4(displacedPos + aVelocity * 0.16, 1.0);
+    vec2 flow = (ahead.xy / ahead.w - gl_Position.xy / gl_Position.w) * vec2(uAspect, 1.0);
+    float speed = length(flow);
+    if (speed > 1e-4) vStreak = flow / speed * (1.0 + min(speed * 14.0, 2.5));
+    spread *= length(vStreak);
+  } else if (uBhCount == 1 && gl_VertexID % 37 == 0) {
+    // A few glowing clumps make the orbital flow readable.
+    vTidal = -1.0;
+    spread = 0.9;
+    vEmission = 0.5 + 0.5 * fract(float(gl_VertexID) * 0.618);
   } else if (uBhCount == 0) {
     // Broad Gaussian footprints reconstruct a cloud from its mass samples.
     spread = 3.8;
@@ -102,6 +117,8 @@ in float vCamDist;
 in float vAlive;
 in float vTidal;
 in float vEmission;
+in vec2 vStreak;
+in float vAge;
 
 out vec4 outColor;
 
@@ -136,12 +153,25 @@ void main() {
   if (r2 > 0.25) discard;
 
   if (vTidal > 0.5) {
-    // A hot spine and a cooler diffuse envelope overlap between parcels.
-    vec3 core = blackbodyRGB(vTemp);
-    vec3 edge = blackbodyRGB(vTemp * 0.82);
-    float fade = 1.0 - smoothstep(0.14, 0.25, r2);
-    vec3 plasma = 0.62 * core * exp(-30.0 * r2) + 0.38 * edge * exp(-10.0 * r2);
+    // gl_PointCoord has y down, clip space has y up.
+    float stretch = length(vStreak);
+    vec2 along = vStreak / stretch;
+    vec2 q = vec2(d.x, -d.y);
+    float u = dot(q, along);
+    float v = dot(q, vec2(-along.y, along.x)) * stretch;
+    float e2 = u * u + v * v;
+    float fade = 1.0 - smoothstep(0.12, 0.25, max(e2, r2));
+    // Fresh plasma is blue-white, it cools through violet to ember orange.
+    float cool = clamp(vAge / 7.0, 0.0, 1.0);
+    vec3 glow = mix(vec3(0.20, 0.55, 1.0), vec3(1.0, 0.16, 0.55), smoothstep(0.0, 0.5, cool));
+    glow = mix(glow, vec3(1.0, 0.36, 0.05), smoothstep(0.45, 1.0, cool));
+    vec3 plasma = vec3(1.0, 0.95, 0.9) * exp(-60.0 * e2) * (1.0 - 0.6 * cool) + glow * exp(-13.0 * e2);
     outColor = vec4(plasma * vEmission, fade * uOpacity);
+    return;
+  }
+
+  if (vTidal < -0.5) {
+    outColor = vec4(vec3(1.0, 0.72, 0.42) * vEmission * exp(-r2 * 30.0) * 0.55, uOpacity);
     return;
   }
 

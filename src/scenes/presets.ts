@@ -463,3 +463,37 @@ export function loadScenePreset(
   engine.initializeState();
   return SCENE_PRESETS[2];
 }
+
+/**
+ * Send one more star inbound on an eccentric ellipse whose pericentre lies
+ * inside the Roche limit, so gravity alone tears it apart. Orbit plane is random.
+ */
+export function spawnInfallingStar(engine: PhysicsEngine, random: () => number = Math.random): boolean {
+  const bh = engine.bodies.find((b) => b.active && b.kind === 'black_hole');
+  if (!bh) return false;
+  const a = 13;
+  const e = 1 - 3.0 / a;
+  const p = a * (1 - e * e);
+  const anomaly = -0.75 * Math.PI;
+  const r = p / (1 + e * Math.cos(anomaly));
+  const speed = Math.sqrt(engine.config.G * bh.mass / p);
+  // Periapsis axis u and transverse axis v of a gently inclined plane.
+  const node = random() * 2 * Math.PI;
+  const tilt = 0.15 + 0.35 * random();
+  const u = [Math.cos(node), 0, Math.sin(node)];
+  const v = [-Math.sin(node) * Math.cos(tilt), Math.sin(tilt), Math.cos(node) * Math.cos(tilt)];
+  const at = (cu: number, cv: number, i: number) => cu * u[i] + cv * v[i];
+  const pu = r * Math.cos(anomaly), pv = r * Math.sin(anomaly);
+  const vu = -speed * Math.sin(anomaly), vv = speed * (e + Math.cos(anomaly));
+  return engine.addBody({
+    name: 'Infalling star',
+    kind: 'star',
+    mass: 0.45 + 0.3 * random(),
+    radius: 0.7 + 0.3 * random(),
+    posX: bh.posX + at(pu, pv, 0), posY: bh.posY + at(pu, pv, 1), posZ: bh.posZ + at(pu, pv, 2),
+    velX: bh.velX + at(vu, vv, 0), velY: bh.velY + at(vu, vv, 1), velZ: bh.velZ + at(vu, vv, 2),
+    colorTemp: 5200 + 6000 * random(),
+    diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0,
+    diskInnerMul: 0, diskOuterMul: 0, spin: 0,
+  }) !== null;
+}

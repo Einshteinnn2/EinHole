@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { PhysicsEngine } from './engine.ts';
+import { createSeededRng, PhysicsEngine } from './engine.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
-import { loadScenePreset } from '../scenes/presets.ts';
+import { loadScenePreset, spawnInfallingStar } from '../scenes/presets.ts';
 import { circularOrbitalSpeed, RETURN_TARGET_RADIUS, SCENE_RADIUS, schwarzschildRadius } from './types.ts';
 
 describe('EinHole Physics Core — Gate 1 Numerical Verification', () => {
@@ -574,4 +574,16 @@ describe('Gas, recoil and world boundary', () => {
     expect(run(17)).toEqual(run(17));
     expect(run(17)).not.toEqual(run(18));
   });
+});
+
+describe('recurring infall', () => {
+  it('sends each new star on an orbit that gravity alone tears apart', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua');
+    for (let i = 0; i < 60 * 10; i++) engine.update(1 / 60);
+    expect(engine.bodies.some((b) => b.active && b.kind === 'star')).toBe(false);
+    expect(spawnInfallingStar(engine, createSeededRng(3))).toBe(true);
+    for (let i = 0; i < 60 * 12; i++) engine.update(1 / 60);
+    expect(engine.bodies.some((b) => b.active && b.kind === 'star')).toBe(false);
+  }, 60_000);
 });

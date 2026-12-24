@@ -3,6 +3,9 @@ import { SCENE_RADIUS } from '../physics/types.ts';
 
 export type CameraMode = 'orbit' | 'free' | 'static' | 'cinematic';
 
+const INTRO_SECONDS = 4.5;
+const SPIN_DAMPING = 2.6;
+
 export class CameraController {
   readonly camera: THREE.PerspectiveCamera;
   mode: CameraMode = 'orbit';
@@ -18,6 +21,15 @@ export class CameraController {
   private desiredTheta = 0.0;
   private phi = 1.32;
   private desiredPhi = 1.32;
+
+  // Cinematic feel: fly-in on scene load, fling inertia, idle drift.
+  private introTime = INTRO_SECONDS;
+  private introRadius = 0;
+  private introTheta = 0;
+  private introPhi = 0;
+  private spinTheta = 0;
+  private spinPhi = 0;
+  private idleTime = 0;
 
   // Free-flight state
   private yaw = 0;
@@ -50,6 +62,11 @@ export class CameraController {
   private readonly onContextMenuBound: (e: MouseEvent) => void;
   private readonly activeTouches = new Map<number, { x: number; y: number }>();
   private pinchDistance = 0;
+  /** Horizon tilt: a portrait screen shows the disk along its diagonal. */
+  private get roll(): number {
+    return this.camera.aspect < 1 ? -0.52 : -0.09;
+  }
+
   private readonly onCancelBound = () => { this.isDragging = false; this.activeTouches.clear(); this.pinchDistance = 0; };
 
   constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
@@ -79,7 +96,7 @@ export class CameraController {
   setView(pos: [number, number, number], target: [number, number, number]): void {
     this.target.set(target[0], target[1], target[2]);
     this.desiredTarget.copy(this.target);
-    const portraitFit = Math.max(1, 0.74 / Math.max(this.camera.aspect, 0.01));
+    const portraitFit = Math.max(1, 0.98 / Math.max(this.camera.aspect, 0.01));
     this.camera.position.set(pos[0], pos[1], pos[2]);
     if (portraitFit > 1) {
       this.camera.position.sub(this.target).multiplyScalar(portraitFit).add(this.target);
@@ -98,6 +115,13 @@ export class CameraController {
     this.camera.lookAt(this.target);
     this.syncYawPitchFromCamera();
     this.velocity.set(0, 0, 0);
+
+    // Arrive from far out: accelerate, then brake into the framing above.
+    this.introTime = 0;
+    this.introRadius = this.radius;
+    this.introTheta = this.theta;
+    this.introPhi = this.phi;
+    this.spinTheta = this.spinPhi = this.idleTime = 0;
   }
 
   setTarget(x: number, y: number, z: number): void {
@@ -106,6 +130,7 @@ export class CameraController {
 
   setMode(mode: CameraMode): void {
     if (this.mode === mode) return;
+    this.takeControl();
     this.mode = mode;
     this.velocity.set(0, 0, 0);
     if (mode === 'free') {
@@ -130,7 +155,26 @@ export class CameraController {
     this.pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -0.98, 0.98));
   }
 
+  private takeControl(): void {
+    this.introTime = INTRO_SECONDS;
+    this.spinTheta = this.spinPhi = this.idleTime = 0;
+  }
+
+  private drag(dx: number, dy: number): void {
+    // Undo the screen tilt so the view follows the finger.
+    const cos = Math.cos(this.roll), sin = Math.sin(this.roll);
+    const dTheta = -(dx * cos - dy * sin) * 0.0055;
+    const dPhi = -(dx * sin + dy * cos) * 0.0055;
+    this.desiredTheta += dTheta;
+    this.desiredPhi = THREE.MathUtils.clamp(this.desiredPhi + dPhi, 0.08, Math.PI - 0.08);
+    // Remembered as angular velocity so the orbit coasts after release.
+    this.spinTheta = dTheta * 30;
+    this.spinPhi = dPhi * 30;
+    this.idleTime = 0;
+  }
+
   private onPointerDown(e: PointerEvent): void {
+    this.takeControl();
     if (e.pointerType === 'touch') {
       this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.activeTouches.size === 2) {
@@ -163,8 +207,7 @@ export class CameraController {
         return;
       }
       if (this.mode === 'orbit' && !this.pointerLockedByTool) {
-        this.desiredTheta -= dx * 0.0055;
-        this.desiredPhi = THREE.MathUtils.clamp(this.desiredPhi - dy * 0.0055, 0.08, Math.PI - 0.08);
+        this.drag(dx, dy);
       } else if (this.mode === 'free' && !this.pointerLockedByTool) {
         this.yaw -= dx * 0.0038;
         this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0038, -1.5, 1.5);
@@ -179,8 +222,7 @@ export class CameraController {
 
     if (this.mode === 'orbit') {
       if (this.dragButton === 0) {
-        this.desiredTheta -= dx * 0.0055;
-        this.desiredPhi = THREE.MathUtils.clamp(this.desiredPhi - dy * 0.0055, 0.08, Math.PI - 0.08);
+        this.drag(dx, dy);
       } else if (this.dragButton === 2) {
         // Right-drag pan
         const panScale = this.radius * 0.0014;
@@ -205,6 +247,7 @@ export class CameraController {
 
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
+    this.takeControl();
     if (this.mode === 'orbit' || this.mode === 'cinematic') {
       const factor = Math.exp(e.deltaY * 0.0011);
       this.desiredRadius = THREE.MathUtils.clamp(this.desiredRadius * factor, 4.5, SCENE_RADIUS + this.target.length());
@@ -234,17 +277,36 @@ export class CameraController {
     this.target.lerp(this.desiredTarget, Math.min(damp, 160 * safeDt / Math.max(distance, 1e-6)));
 
     if (this.mode === 'orbit') {
+      if (!this.isDragging && this.activeTouches.size === 0 && !this.pointerLockedByTool) {
+        this.desiredTheta += this.spinTheta * safeDt;
+        this.desiredPhi = THREE.MathUtils.clamp(this.desiredPhi + this.spinPhi * safeDt, 0.08, Math.PI - 0.08);
+        const decay = Math.exp(-SPIN_DAMPING * safeDt);
+        this.spinTheta *= decay;
+        this.spinPhi *= decay;
+        this.idleTime += safeDt;
+        if (this.idleTime > 6) this.desiredTheta += 0.022 * safeDt;
+      }
       this.radius += (this.desiredRadius - this.radius) * damp;
       this.theta += (this.desiredTheta - this.theta) * damp;
       this.phi += (this.desiredPhi - this.phi) * damp;
 
-      const sinPhi = Math.sin(this.phi);
+      let { radius, theta, phi } = this;
+      if (this.introTime < INTRO_SECONDS) {
+        this.introTime += safeDt;
+        const t = Math.min(1, this.introTime / INTRO_SECONDS);
+        const left = 1 - t * t * t * (t * (t * 6 - 15) + 10);
+        radius = this.introRadius * (1 + 2.4 * left);
+        theta = this.introTheta - 1.3 * left;
+        phi = this.introPhi - 0.55 * left;
+      }
+      const sinPhi = Math.sin(phi);
       this.camera.position.set(
-        this.target.x + this.radius * sinPhi * Math.sin(this.theta),
-        this.target.y + this.radius * Math.cos(this.phi),
-        this.target.z + this.radius * sinPhi * Math.cos(this.theta)
+        this.target.x + radius * sinPhi * Math.sin(theta),
+        this.target.y + radius * Math.cos(phi),
+        this.target.z + radius * sinPhi * Math.cos(theta)
       ).clampLength(0, SCENE_RADIUS);
       this.camera.lookAt(this.target);
+      this.camera.rotateZ(this.roll);
     } else if (this.mode === 'free') {
       const euler = new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ');
       this.camera.quaternion.setFromEuler(euler);
@@ -290,6 +352,7 @@ export class CameraController {
       ).clampLength(0, SCENE_RADIUS);
       this.camera.position.lerp(this.cinematicPosition, 1 - Math.exp(-3.0 * safeDt));
       this.camera.lookAt(this.target);
+      this.camera.rotateZ(this.roll);
     }
   }
 

@@ -25,6 +25,8 @@ import {
   KAWASE_DOWN_FRAG,
   KAWASE_UP_FRAG,
 } from './shaders/postprocess.glsl.ts';
+import { SKY_BAKE_FRAG } from './shaders/sky.glsl.ts';
+import { createNoiseTexture } from './noiseTexture.ts';
 
 const BLOOM_MIP_LEVELS = 5;
 const MAX_RENDER_BHS = 4;
@@ -62,6 +64,8 @@ export class RelativisticRenderer {
   private readonly particleGeometry: THREE.BufferGeometry;
   private readonly particlePositions: Float32Array;
   private readonly particleGas: Float32Array;
+  private readonly particleVelocity = new Float32Array(MAX_PARTICLES * 3);
+  private readonly particleVelAttr = new THREE.BufferAttribute(this.particleVelocity, 3);
   private readonly particleFlags: Float32Array;
   private readonly particlePosAttr: THREE.BufferAttribute;
   private readonly particleGasAttr: THREE.BufferAttribute;
@@ -85,6 +89,10 @@ export class RelativisticRenderer {
   private readonly kawaseDownMaterial: THREE.RawShaderMaterial;
   private readonly kawaseUpMaterial: THREE.RawShaderMaterial;
   private readonly acesMaterial: THREE.RawShaderMaterial;
+
+  private skyTarget!: THREE.WebGLCubeRenderTarget;
+  private readonly noiseTexture = createNoiseTexture();
+  private readonly flashes = [0, 1, 2].map(() => ({ uniform: new THREE.Vector4(0, 1, 0, 0), born: 0, life: 0 }));
 
   // Pre-allocated uniform arrays (zero per-frame allocations)
   private readonly gasMass = new Float32Array(GAS_SIZE * GAS_SIZE);
@@ -194,12 +202,16 @@ export class RelativisticRenderer {
         uStarBrightness: { value: this.settings.starBrightness },
         uAudioCorona: { value: 0 },
         uAudioTurbulence: { value: 0 },
+        uSky: { value: null },
+        uNoise: { value: this.noiseTexture },
+        uFlash: { value: this.flashes.map((f) => f.uniform) },
       },
     });
 
     this.quadMesh = new THREE.Mesh(quadGeo, this.pass1Material);
     this.quadMesh.frustumCulled = false;
     this.quadScene.add(this.quadMesh);
+    this.bakeSky();
 
     this.blitMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -228,6 +240,8 @@ export class RelativisticRenderer {
     this.particleFlagAttr.setUsage(THREE.DynamicDrawUsage);
 
     this.particleGeometry.setAttribute('position', this.particlePosAttr);
+    this.particleVelAttr.setUsage(THREE.DynamicDrawUsage);
+    this.particleGeometry.setAttribute('aVelocity', this.particleVelAttr);
     this.particleGeometry.setAttribute('aGas', this.particleGasAttr);
     this.particleGeometry.setAttribute('aFlags', this.particleFlagAttr);
 
@@ -245,6 +259,7 @@ export class RelativisticRenderer {
         uBhPosRs: { value: this.bhPosRs },
         uPointSize: { value: this.settings.particleSize },
         uPixelRatio: { value: 1 },
+        uAspect: { value: 1 },
         uHorizonDepth: { value: null },
         uResolution: { value: new THREE.Vector2(1, 1) },
         uOpacity: { value: this.settings.particleOpacity },
@@ -370,10 +385,62 @@ export class RelativisticRenderer {
     };
     this.onContextRestoredBound = () => {
       this.contextLost = false;
+      this.bakeSky();
       this.allocateRenderTargets(this.width, this.height);
     };
     canvas.addEventListener('webglcontextlost', this.onContextLostBound, false);
     canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound, false);
+  }
+
+  /** Render the cocoon wall once. Six passes at load replace per-pixel noise every frame. */
+  private bakeSky(): void {
+    this.skyTarget?.dispose();
+    const size = window.matchMedia('(pointer: coarse)').matches ? 768 : 1024;
+    this.skyTarget = new THREE.WebGLCubeRenderTarget(size, {
+      type: THREE.HalfFloatType,
+      generateMipmaps: true,
+      minFilter: THREE.LinearMipmapLinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+    });
+    const bake = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: FULLSCREEN_VERT,
+      fragmentShader: SKY_BAKE_FRAG,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: { uFace: { value: 0 }, uSize: { value: size } },
+    });
+    const previous = this.quadMesh.material;
+    this.quadMesh.material = bake;
+    for (let face = 0; face < 6; face++) {
+      bake.uniforms.uFace.value = face;
+      this.renderer.setRenderTarget(this.skyTarget, face);
+      this.renderer.render(this.quadScene, this.quadCamera);
+    }
+    this.renderer.setRenderTarget(null);
+    this.quadMesh.material = previous;
+    bake.dispose();
+    this.pass1Material.uniforms.uSky.value = this.skyTarget.texture;
+  }
+
+  /** Lights that ignite, swell and die at random places on the wall. */
+  private updateFlashes(seconds: number): void {
+    for (const flash of this.flashes) {
+      const age = seconds - flash.born;
+      if (age >= flash.life) {
+        const z = Math.random() * 1.4 - 0.7;
+        const angle = Math.random() * Math.PI * 2;
+        const ring = Math.sqrt(1 - z * z);
+        flash.uniform.set(ring * Math.cos(angle), z, ring * Math.sin(angle), 0);
+        flash.born = seconds;
+        flash.life = 5 + Math.random() * 7;
+        continue;
+      }
+      // Fast ignition, long afterglow.
+      const t = age / flash.life;
+      flash.uniform.w = Math.min(1, t * 6) * (1 - t) ** 2;
+    }
   }
 
   private createHdrTarget(w: number, h: number, withDepth = false): THREE.WebGLRenderTarget {
@@ -473,8 +540,8 @@ export class RelativisticRenderer {
     if (this.smoothFrameMs > 18.8) {
       // Below ~53 FPS -> drop Pass 1 scale smoothly
       nextScale = Math.max(this.settings.drsMinScale, this.drsScale - 0.05);
-    } else if (this.smoothFrameMs < 14.5) {
-      // Comfortably above 60 FPS -> raise Pass 1 scale smoothly
+    } else if (this.smoothFrameMs < 17.2) {
+      // Holding 60 FPS (the refresh cap on most phones) -> raise Pass 1 scale
       nextScale = Math.min(this.settings.drsMaxScale, this.drsScale + 0.03);
     }
 
@@ -721,6 +788,7 @@ export class RelativisticRenderer {
     p1u.uStarBrightness.value = this.settings.starBrightness;
     p1u.uAudioCorona.value = audio.coronaBoost;
     p1u.uAudioTurbulence.value = audio.diskTurbulence;
+    this.updateFlashes(performance.now() * 0.001);
 
     this.quadMesh.material = this.pass1Material;
     this.renderer.setRenderTarget(this.pass1Mrt);
@@ -754,7 +822,11 @@ export class RelativisticRenderer {
       gasDst[i3 + 1] = p.mass[i];
       gasDst[i3 + 2] = p.age[i];
       flagDst[i] = pFlags[i];
+      this.particleVelocity[i3] = p.velX[i];
+      this.particleVelocity[i3 + 1] = p.velY[i];
+      this.particleVelocity[i3 + 2] = p.velZ[i];
     }
+    this.particleVelAttr.needsUpdate = true;
 
     this.particleGeometry.setDrawRange(0, count);
     this.particlePosAttr.needsUpdate = true;
@@ -766,6 +838,7 @@ export class RelativisticRenderer {
     p2u.uBhCount.value = bhCount;
     p2u.uPointSize.value = this.settings.particleSize;
     p2u.uPixelRatio.value = this.pixelRatio;
+    p2u.uAspect.value = this.camera.aspect;
     p2u.uHorizonDepth.value = this.pass1Mrt.textures[1];
     p2u.uResolution.value.set(fullW, fullH);
     p2u.uOpacity.value = this.settings.particleOpacity;
@@ -842,6 +915,8 @@ export class RelativisticRenderer {
     this.quadMesh.geometry.dispose();
     this.pass1Material.dispose();
     this.diskGas.dispose();
+    this.skyTarget.dispose();
+    this.noiseTexture.dispose();
     this.blitMaterial.dispose();
     this.particleGeometry.dispose();
     this.particleMaterial.dispose();

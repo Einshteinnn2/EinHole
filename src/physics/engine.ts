@@ -41,6 +41,9 @@ export function createSeededRng(seed: number): () => number {
  * - Self-gravitating gas (up to 50,000 parcels): KDK Leapfrog with toggleable Paczynski-Wiita
  *   pseudo-Newtonian potential near black holes (reproducing r_ISCO = 3 R_s and capture at 1.05 R_s).
  */
+/** Mirrored parcel pairs a fully disrupted star breaks into. */
+const DISRUPTION_PAIRS = 1200;
+
 export class PhysicsEngine {
   readonly config: PhysicsConfig;
   readonly bodies: MassiveBody[] = [];
@@ -655,7 +658,7 @@ export class PhysicsEngine {
       const dynamicalTime = Math.sqrt(star.radius ** 3 / (this.config.G * star.mass));
       const overflow = 1 - tide.distance / tide.roche;
       const disrupted = tide.gradient * dynamicalTime ** 2 >= 1;
-      const pairs = Math.min(disrupted ? 128 : 1, Math.floor((p.capacity - p.aliveCount) / 2));
+      const pairs = Math.min(disrupted ? DISRUPTION_PAIRS : 1, Math.floor((p.capacity - p.aliveCount) / 2));
       if (pairs === 0) continue;
       const fraction = disrupted ? 1 : Math.min(1, overflow ** 2 * dt / dynamicalTime);
       const mass = Math.fround(star.mass * fraction / (2 * pairs));

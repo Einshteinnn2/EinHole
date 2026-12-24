@@ -51,8 +51,12 @@ uniform float uNebulaBrightness;
 uniform float uStarBrightness;
 uniform float uAudioCorona;
 uniform float uAudioTurbulence;
+uniform samplerCube uSky;  // baked cocoon wall, see sky.glsl.ts
+uniform sampler2D uNoise;  // tiling noise: coarse, medium, fine
+uniform vec4 uFlash[3];    // xyz = direction on the wall, w = intensity
 
 const float ESCAPE_DIST = 50000.0;
+const float WALL_RADIUS = 170.0;
 
 // --- Fast deterministic hashes & 3D value noise / fBM ---
 float hash13(vec3 p3) {
@@ -125,56 +129,48 @@ vec3 blackbodyRGB(float tempK) {
   return pow(vec3(r, g, b), vec3(2.2));
 }
 
-// --- Procedural Deep-Space Starfield & Galactic Dust ---
-vec3 sampleStarfield(vec3 dir) {
-  vec3 col = vec3(0.0);
-
-  // Galactic plane coordinate (tilted slightly for dramatic lensing arcs)
-  vec3 galUp = normalize(vec3(0.24, 0.88, -0.41));
-  float galLat = dot(dir, galUp);
-  float band = exp(-galLat * galLat * 11.5);
-
-  if (uNebulaBrightness > 0.001) {
-    float n1 = fbm3D(dir * 3.8 + vec3(1.2, 2.4, 0.7));
-    float n2 = fbm3D(dir * 9.5 - vec3(4.1, 1.3, 2.8));
-    float dust = smoothstep(0.38, 0.72, n2);
-
-    vec3 warmCore = vec3(0.16, 0.10, 0.065) * pow(n1, 1.6);
-    vec3 coolArm = vec3(0.045, 0.075, 0.145) * pow(n2, 1.3);
-    vec3 nebula = (warmCore * 1.15 + coolArm) * band * (1.0 - 0.55 * dust);
-
-    // Subtle deep-space background nebula away from galactic band
-    float halo = pow(fbm3D(dir * 2.2 + vec3(5.0)), 2.2);
-    nebula += vec3(0.014, 0.018, 0.032) * halo;
-
-    col += nebula * (0.21 * uNebulaBrightness);
+// --- The cocoon: nebula walls at finite distance, stars far behind them ---
+vec3 sampleSky(vec3 pos, vec3 dir) {
+  // A finite wall gives parallax: the nebulae slide against the stars.
+  float along = dot(pos, dir);
+  float disc = along * along - dot(pos, pos) + WALL_RADIUS * WALL_RADIUS;
+  vec3 wall = disc > 0.0 ? normalize(pos + dir * (sqrt(disc) - along)) : dir;
+  vec4 sky = texture(uSky, wall);
+  // Regions brighten and fade out of phase, so the wall feels alive.
+  float breathe = 1.0 + 0.55 * sin(uTime * 0.55 + sky.a * 31.0) * sin(uTime * 0.21 + sky.a * 13.0);
+  // With no black hole the gas is the subject: the wall steps back.
+  float wallGain = uBhCount == 0 ? 0.3 : 1.0;
+  vec3 col = sky.rgb * breathe * uNebulaBrightness * wallGain;
+  // Lights igniting somewhere inside the clouds.
+  for (int i = 0; i < 3; i++) {
+    float c = max(dot(wall, uFlash[i].xyz), 0.0);
+    float near = pow(c, 18.0);
+    vec3 hue = i == 0 ? vec3(0.35, 0.75, 1.0) : i == 1 ? vec3(1.0, 0.38, 0.72) : vec3(1.0, 0.68, 0.30);
+    col += hue * uFlash[i].w * uNebulaBrightness
+         * (near * (0.05 + sky.rgb * 7.0) + pow(c, 2500.0) * 3.5);
   }
 
-  // Multi-scale crisp pinpoint stars on 3D direction grid
   if (uStarBrightness > 0.001) {
-    for (int layer = 0; layer < 2; layer++) {
-      float scale = (layer == 0) ? 145.0 : 285.0;
+    for (int layer = 0; layer < 3; layer++) {
+      float scale = layer == 0 ? 38.0 : layer == 1 ? 120.0 : 260.0;
       vec3 p = dir * scale;
       vec3 cell = floor(p);
       vec3 local = fract(p) - 0.5;
       vec3 rnd = hash33(cell + float(layer) * 71.3);
-
-      // Sparsity threshold (higher density near galactic plane)
-      float thresh = (layer == 0) ? (0.945 - 0.022 * band) : (0.970 - 0.018 * band);
+      float thresh = layer == 0 ? 0.965 : layer == 1 ? 0.945 : 0.955;
       if (rnd.x > thresh) {
-        vec3 starOffset = (rnd - 0.5) * 0.72;
-        float d = length(local - starOffset);
-        float size = (layer == 0) ? 0.115 : 0.095;
+        float d = length(local - (rnd - 0.5) * 0.6);
+        float size = layer == 0 ? 0.050 : layer == 1 ? 0.095 : 0.11;
         float core = exp(-(d * d) / (size * size));
-        float mag = pow((rnd.x - thresh) / (1.0 - thresh), 2.2);
-        // Spectral temperature 2900K (M-dwarf) to 19000K (B-star)
+        float halo = layer == 0 ? 0.10 * exp(-d * 11.0) : 0.0;
+        float mag = pow((rnd.x - thresh) / (1.0 - thresh), 2.0);
+        float twinkle = 0.75 + 0.25 * sin(uTime * (1.0 + 3.0 * rnd.z) + rnd.y * 40.0);
         float starTemp = mix(2900.0, 19000.0, pow(rnd.y, 1.6));
-        vec3 starColor = blackbodyRGB(starTemp);
-        col += starColor * core * (0.45 + 3.2 * mag) * uStarBrightness;
+        col += blackbodyRGB(starTemp) * (core + halo) * twinkle
+             * (0.35 + (layer == 0 ? 7.0 : 2.6) * mag) * uStarBrightness;
       }
     }
   }
-
   return col;
 }
 
@@ -196,21 +192,20 @@ vec3 photonAcceleration(vec3 pos, vec3 velDir) {
   return acc;
 }
 
-// Orbiting gas. Overlap short-lived patches so radial shear cannot wind
-// the same texture around the hole indefinitely. R in visual Rs. The clock below enforces omega = sqrt(GM/r³).
+// Orbiting gas. Two short-lived copies overlap so differential rotation
+// cannot wind the filaments without limit. omega = sqrt(GM/r^3).
 float gasPatch(float phi, float R, float cycle, float offset, float spinDir) {
   float age = 32.0 * fract(cycle + offset);
-  float birth = floor(cycle + offset) - offset;
-  float angle = phi - spinDir * age * inversesqrt(2.0 * R * R * R);
-  float sourceR = R + age * (0.045 / sqrt(R));
-  vec3 seed = hash33(vec3(birth, 6.13, 1.7)) * 32.0;
-  vec3 p = vec3(vec2(cos(angle), sin(angle)) * (1.9 + sourceR * 0.34), sourceR);
-  p += seed;
-  float eddy = noise3D(p);
-  p.z += (eddy - 0.5) * (0.68 + uAudioTurbulence * 0.25);
-  float clumps = noise3D(p * 2.35);
-  float wisps = noise3D(p * 5.5 + clumps * 0.85);
-  return 0.5 * eddy + 0.32 * clumps + 0.18 * wisps;
+  float birth = floor(cycle + offset);
+  float turn = (phi - spinDir * age * inversesqrt(2.0 * R * R * R)) / 6.2831853;
+  float lr = log(R + age * (0.045 / sqrt(R)));
+  vec2 seed = vec2(0.37, 0.61) * birth + offset;
+  // Few repeats around the orbit and many across it: long thin streaks.
+  float coarse = textureLod(uNoise, vec2(turn + lr * 0.55, lr * 0.9) + seed, 0.0).r;
+  float fine = textureLod(uNoise, vec2(turn * 2.0 - lr * 0.35, lr * 1.9 + coarse * 0.22) + seed, 0.0).g;
+  float thin = textureLod(uNoise, vec2(turn * 3.0 + fine * 0.1, lr * 3.3 + fine * 0.18) + seed, 0.0).b;
+  float turbulent = 1.0 + uAudioTurbulence;
+  return 0.5 + (0.45 * (coarse - 0.5) + 0.75 * (fine - 0.5) + 0.55 * (thin - 0.5)) * turbulent;
 }
 
 // Integral from -1 to x of the normalized profile 15/16 (1 - x²)².
@@ -286,8 +281,9 @@ void sampleAccretionDisk(
     vec2 uv = 0.5 + vec2(dot(planar, t1), dot(planar, t2)) / (2.0 * disk.y);
     clumping = textureLod(uDiskGas, uv, 0.0).r - 0.5;
   }
+  float filament = smoothstep(0.24, 0.78, gas);
   float opticalDepth = density * taper * uDiskDensity * length(segment) / rs
-                     * exp2(3.5 * (gas - 0.5) + 3.0 * clumping);
+                     * exp2(4.0 * (filament - 0.40) + 2.2 * clumping);
   float alpha = 1.0 - exp(-opticalDepth);
   if (alpha < 1e-5) return;
 
@@ -300,9 +296,16 @@ void sampleAccretionDisk(
   float q = disk.x / r;
   // Flares heat the inner flow, leaving the cooler outskirts dim.
   float flare = disk.w * q * q;
-  float heat = pow(q, 0.75) * (0.75 + 0.4 * gas + 0.055 * flare + 0.1 * uAudioCorona);
-  vec3 color = blackbodyRGB(disk.z * uDiskTempScale * heat * g);
-  float light = 2.4 * q * q * g * g * g * (0.4 + gas + 0.14 * flare + 0.3 * uAudioCorona);
+  float heat = pow(q, 0.62) * (0.80 + 0.45 * filament + 0.055 * flare + 0.1 * uAudioCorona);
+  float kelvin = disk.z * uDiskTempScale * heat * g * 0.86;
+  vec3 color = blackbodyRGB(kelvin);
+  // Deepen the cool rim to ember red so dim gas does not read as mud.
+  color *= mix(vec3(1.0, 0.55, 0.32), vec3(1.0), smoothstep(2200.0, 5200.0, kelvin));
+  float beam = g * g * g;
+  beam /= 1.0 + 0.22 * beam;
+  float light = 2.1 * q * sqrt(q) * beam * (0.16 + 2.2 * filament * filament + 0.14 * flare + 0.3 * uAudioCorona);
+  // The white-hot innermost ring.
+  light += 1.5 * beam * exp(-pow((r - disk.x * 1.12) / (0.22 * rs), 2.0)) * (0.5 + filament);
   accumLight += transmittance * color * light * alpha;
   transmittance *= 1.0 - alpha;
 }
@@ -471,7 +474,21 @@ void main() {
   }
 
   // No emissive shell. An unresolved ray also receives no background.
-  if (escaped) accumLight += transmittance * sampleStarfield(normalize(vel));
+  // Sampled outside the branch so the cube map keeps valid mip derivatives.
+  vec3 sky = sampleSky(pos, normalize(vel));
+  if (escaped) accumLight += transmittance * sky;
+  // Stellar corona: light scattered around the photosphere along the view ray.
+  if (traceStar) {
+    vec3 toStar = uStarPosRadius.xyz - uCamPos;
+    float along = dot(toStar, rayDir);
+    float miss = length(toStar - rayDir * along) / uStarPosRadius.w;
+    if (along > 0.0 && along < horizonDist) {
+      float rays = 0.75 + 0.5 * noise3D(normalize(rayDir * along - toStar) * 7.0 + uTime * 0.4);
+      accumLight += blackbodyRGB(uStarVelocityTemp.w * 1.25)
+                  * (1.1 * exp(-max(miss - 1.0, 0.0) * 2.4 * rays) * step(0.9, miss)
+                     + 0.10 / (1.0 + miss * miss * 0.3));
+    }
+  }
   outColor = vec4(max(accumLight, vec3(0.0)), 1.0);
   outDepth = vec4(horizonDist, captured ? 1.0 : 0.0, 1.0 - transmittance, starVisible ? 1.0 : 0.0);
 }

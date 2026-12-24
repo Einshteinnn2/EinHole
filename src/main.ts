@@ -1,7 +1,7 @@
 import './ui/styles.css';
 import { PhysicsEngine } from './physics/engine.ts';
 import { DEFAULT_PARTICLE_COUNT, type MassiveBody } from './physics/types.ts';
-import { loadScenePreset, type ScenePresetId } from './scenes/presets.ts';
+import { loadScenePreset, spawnInfallingStar, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
 import { ZERO_AUDIO_MODULATION, type AudioModulation } from './render/types.ts';
 import { CameraController } from './controls/cameraController.ts';
@@ -13,6 +13,11 @@ import {
   type AudioSignalSource,
 } from './audio/audioSource.ts';
 import { HudController } from './ui/hud.ts';
+
+/** Seconds of quiet in the lab scene before gravity gets the next star. */
+const NEXT_STAR_DELAY = 14;
+/** Stop feeding once debris would start to cost frames on a phone. */
+const NEXT_STAR_PARTICLE_LIMIT = 24_000;
 
 class EinHoleApp {
   private readonly engine = new PhysicsEngine();
@@ -39,6 +44,7 @@ class EinHoleApp {
   private particleCount = DEFAULT_PARTICLE_COUNT;
   private focusedBody: MassiveBody | null = null;
   private paused = false;
+  private starSeenAt = 0;
 
   private rafId = 0;
   private lastTimestamp = 0;
@@ -174,8 +180,19 @@ class EinHoleApp {
     this.focusedBody = null;
     const info = loadScenePreset(this.engine, id, this.particleCount);
     this.renderer.invalidateDiskGas();
+    this.starSeenAt = 0;
     this.hud.setSelectedBody(null);
     this.cameraCtrl.setView(info.defaultCameraPos, info.defaultCameraTarget);
+  }
+
+  private feedBlackHole(): void {
+    if (this.currentSceneId !== 'gargantua') return;
+    const { bodies, particles, simTime } = this.engine;
+    if (bodies.some((b) => b.active && b.kind === 'star')) this.starSeenAt = simTime;
+    else if (simTime - this.starSeenAt > NEXT_STAR_DELAY && particles.aliveCount < NEXT_STAR_PARTICLE_LIMIT) {
+      spawnInfallingStar(this.engine);
+      this.starSeenAt = simTime;
+    }
   }
 
   private readonly loop = (now: number): void => {
@@ -221,6 +238,7 @@ class EinHoleApp {
     // Step physics engine (independent fixedDt accumulator)
     if (!this.paused) {
       this.engine.update(frameDt);
+      this.feedBlackHole();
     }
 
     // Track focused body or system barycenter smoothly
