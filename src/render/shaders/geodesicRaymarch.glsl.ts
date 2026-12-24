@@ -14,7 +14,7 @@ void main() {
  * Pass 1: Multi-BH Adaptive RK4 Geodesic Ray-Marcher (GLSL ES 3.00)
  * Outputs to WebGL2 MRT:
  *  - location 0: Linear HDR Radiance (RGBA16F)
- *  - location 1: Linear distance to event horizon (R32F / RGBA16F; 1e6 if escaped)
+ *  - location 1: Horizon depth, capture flag integrated disk opacity and stellar visibility
  */
 export const GEODESIC_RAYMARCH_FRAG = /* glsl */ `// GLSL ES 3.00 (#version 300 es via THREE.GLSL3)
 precision highp float;
@@ -30,6 +30,12 @@ uniform mat3 uCamBasis; // columns: right, up, forward
 uniform float uTanHalfFov;
 uniform float uAspect;
 uniform float uTime;
+uniform float uLightSpeed;
+uniform float uBhGM[4];
+uniform highp sampler2D uDiskGas; // simulated column density, single hole only
+uniform vec4 uStarPosRadius;     // w = 0 when rendering ordinary body meshes
+uniform vec4 uStarAxisStretch;
+uniform vec4 uStarVelocityTemp;
 
 // Up to 4 black holes simultaneously
 uniform int uBhCount;
@@ -46,16 +52,9 @@ uniform float uStarBrightness;
 uniform float uAudioCorona;
 uniform float uAudioTurbulence;
 
-const float PI = 3.14159265359;
 const float ESCAPE_DIST = 50000.0;
 
 // --- Fast deterministic hashes & 3D value noise / fBM ---
-float hash12(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-
 float hash13(vec3 p3) {
   p3 = fract(p3 * 0.1031);
   p3 += dot(p3, p3.zyx + 31.32);
@@ -148,7 +147,7 @@ vec3 sampleStarfield(vec3 dir) {
     float halo = pow(fbm3D(dir * 2.2 + vec3(5.0)), 2.2);
     nebula += vec3(0.014, 0.018, 0.032) * halo;
 
-    col += nebula * uNebulaBrightness;
+    col += nebula * (0.21 * uNebulaBrightness);
   }
 
   // Multi-scale crisp pinpoint stars on 3D direction grid
@@ -161,11 +160,11 @@ vec3 sampleStarfield(vec3 dir) {
       vec3 rnd = hash33(cell + float(layer) * 71.3);
 
       // Sparsity threshold (higher density near galactic plane)
-      float thresh = (layer == 0) ? (0.985 - 0.012 * band) : (0.990 - 0.010 * band);
+      float thresh = (layer == 0) ? (0.945 - 0.022 * band) : (0.970 - 0.018 * band);
       if (rnd.x > thresh) {
         vec3 starOffset = (rnd - 0.5) * 0.72;
         float d = length(local - starOffset);
-        float size = (layer == 0) ? 0.075 : 0.055;
+        float size = (layer == 0) ? 0.115 : 0.095;
         float core = exp(-(d * d) / (size * size));
         float mag = pow((rnd.x - thresh) / (1.0 - thresh), 2.2);
         // Spectral temperature 2900K (M-dwarf) to 19000K (B-star)
@@ -179,8 +178,8 @@ vec3 sampleStarfield(vec3 dir) {
   return col;
 }
 
-// --- Exact Schwarzschild Multi-BH Photon Geodesic Acceleration ---
-// a_photon = sum_i [ -1.5 * Rs_i * h_i^2 * r_i / |r_i|^5 ], h_i = |r_i x v_hat|
+// --- Schwarzschild acceleration, superposed approximately for multiple holes ---
+// a_photon = sum_i [ -1.5 * Rs_i * h_i^2 * r_i / |r_i|^5 ], h_i = |r_i x v|
 vec3 photonAcceleration(vec3 pos, vec3 velDir) {
   vec3 acc = vec3(0.0);
   for (int i = 0; i < 4; i++) {
@@ -197,100 +196,165 @@ vec3 photonAcceleration(vec3 pos, vec3 velDir) {
   return acc;
 }
 
-// --- Evaluate volumetric accretion disk emission & optical depth ---
+// Orbiting gas. Overlap short-lived patches so radial shear cannot wind
+// the same texture around the hole indefinitely. R in visual Rs. The clock below enforces omega = sqrt(GM/r³).
+float gasPatch(float phi, float R, float cycle, float offset, float spinDir) {
+  float age = 32.0 * fract(cycle + offset);
+  float birth = floor(cycle + offset) - offset;
+  float angle = phi - spinDir * age * inversesqrt(2.0 * R * R * R);
+  float sourceR = R + age * (0.045 / sqrt(R));
+  vec3 seed = hash33(vec3(birth, 6.13, 1.7)) * 32.0;
+  vec3 p = vec3(vec2(cos(angle), sin(angle)) * (1.9 + sourceR * 0.34), sourceR);
+  p += seed;
+  float eddy = noise3D(p);
+  p.z += (eddy - 0.5) * (0.68 + uAudioTurbulence * 0.25);
+  float clumps = noise3D(p * 2.35);
+  float wisps = noise3D(p * 5.5 + clumps * 0.85);
+  return 0.5 * eddy + 0.32 * clumps + 0.18 * wisps;
+}
+
+// Integral from -1 to x of the normalized profile 15/16 (1 - x²)².
+float column(float x) {
+  float x2 = x * x;
+  return 0.5 + x * (0.9375 + x2 * (-0.625 + 0.1875 * x2));
+}
+
+// Convert the Euclidean tangent back to the local static observer's sky.
+vec3 localDirection(vec3 rayDir, vec3 radial, float lapse) {
+  return normalize(rayDir * lapse + radial * dot(rayDir, radial) * (1.0 - lapse));
+}
+
+// Integrate the vertical profile across each ray segment. Evaluate color
+// and density at the centroid of the sampled column, including grazing rays.
 void sampleAccretionDisk(
   int bhIdx,
-  vec3 pos,
-  vec3 rayDir,
-  float stepLen,
+  vec3 startPos,
+  vec3 segment,
+  float cameraLapse,
   inout vec3 accumLight,
   inout float transmittance
 ) {
-  vec3 bhPos = uBhPosRs[bhIdx].xyz;
   float rs = uBhPosRs[bhIdx].w;
   vec3 normal = uBhDiskNormalSpin[bhIdx].xyz;
-  float spin = uBhDiskNormalSpin[bhIdx].w;
-  float rInner = uBhDiskParams[bhIdx].x;
-  float rOuter = uBhDiskParams[bhIdx].y;
-  float baseTemp = uBhDiskParams[bhIdx].z;
-  float flare = uBhDiskParams[bhIdx].w;
+  vec4 disk = uBhDiskParams[bhIdx];
+  vec3 rel = startPos - uBhPosRs[bhIdx].xyz;
+  float h0 = dot(rel, normal);
+  float dh = dot(segment, normal);
+  float nearPlane = abs(h0 + 0.5 * dh) - 0.5 * abs(dh);
+  if (nearPlane > rs * 0.85 * uDiskThickness || disk.y <= disk.x) return;
 
-  vec3 rel = pos - bhPos;
-  float h = dot(rel, normal);
-  vec3 planar = rel - normal * h;
+  float t = abs(dh) > 1e-5 ? clamp(-h0 / dh, 0.0, 1.0) : 0.5;
+  float radial = smoothstep(disk.x, disk.y, length(rel + segment * t));
+  float H = rs * (0.215 + 0.635 * radial) * uDiskThickness;
+  if (nearPlane >= H) return;
+  float x0 = clamp(h0 / H, -1.0, 1.0);
+  float x1 = clamp((h0 + dh) / H, -1.0, 1.0);
+  float mid = 0.5 * (x0 + x1);
+  float weight = 1.0 - mid * mid;
+  float density = weight * weight;
+  t = 0.5;
+  if (abs(dh) > 0.025 * H) {
+    float mass = column(x1) - column(x0);
+    density = (16.0 / 15.0) * mass * H / dh;
+    if (density < 1e-5) return;
+    float a = 1.0 - x0 * x0;
+    float b = 1.0 - x1 * x1;
+    float meanHeight = (5.0 / 32.0) * (a * a * a - b * b * b) / mass;
+    t = clamp((meanHeight * H - h0) / dh, 0.0, 1.0);
+  }
+  rel += t * segment;
+  vec3 planar = rel - normal * dot(rel, normal);
   float r = length(planar);
+  if (r <= disk.x || r >= disk.y || r <= rs) return;
 
-  if (r < rInner * 0.85 || r > rOuter * 1.12) return;
-
-  // Flared thin disk half-height H(r)
-  float radialNorm = clamp((r - rInner) / max(rOuter - rInner, 0.001), 0.0, 1.0);
-  float halfHeight = rs * (0.14 + 0.42 * radialNorm) * uDiskThickness;
-  float absH = abs(h);
-  if (absH > halfHeight * 2.6) return;
-
-  // Orthonormal tangent frame in disk equatorial plane
-  vec3 refAxis = (abs(normal.y) < 0.9) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 refAxis = abs(normal.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0);
   vec3 t1 = normalize(cross(refAxis, normal));
   vec3 t2 = cross(normal, t1);
+  float phi = atan(dot(planar, t2), dot(planar, t1));
+  float spinDir = uBhDiskNormalSpin[bhIdx].w >= 0.0 ? 1.0 : -1.0;
+  float R = r / rs;
+  float cycle = uTime * sqrt(2.0 * uBhGM[bhIdx] / (rs * rs * rs)) / 32.0;
+  float gas = mix(gasPatch(phi, R, cycle, 0.0, spinDir),
+                  gasPatch(phi, R, cycle, 0.5, spinDir),
+                  smoothstep(0.0, 0.5, abs(fract(cycle) - 0.5)));
+  float taper = smoothstep(disk.x, disk.x + 0.6 * rs, r)
+              * (1.0 - smoothstep(0.55 * disk.y, disk.y, r));
+  // Sample the simulated column in disk coordinates. The procedural
+  // patches only supply unresolved structure in the projected gas.
+  float clumping = 0.0;
+  if (uBhCount == 1) {
+    vec2 uv = 0.5 + vec2(dot(planar, t1), dot(planar, t2)) / (2.0 * disk.y);
+    clumping = textureLod(uDiskGas, uv, 0.0).r - 0.5;
+  }
+  float opticalDepth = density * taper * uDiskDensity * length(segment) / rs
+                     * exp2(3.5 * (gas - 0.5) + 3.0 * clumping);
+  float alpha = 1.0 - exp(-opticalDepth);
+  if (alpha < 1e-5) return;
 
-  float uCoord = dot(planar, t1);
-  float vCoord = dot(planar, t2);
-  float phi = atan(vCoord, uCoord);
+  vec3 tangent = cross(normal, planar / r) * spinDir;
+  float beta = min(0.68, sqrt(0.5 / (R - 1.0)));
+  float lapse = sqrt(1.0 - 1.0 / R);
+  vec3 direction = localDirection(segment, normalize(rel), lapse);
+  float doppler = sqrt(1.0 - beta * beta) / (1.0 + beta * dot(tangent, direction));
+  float g = mix(1.0, doppler * lapse / cameraLapse, uDopplerStrength);
+  float q = disk.x / r;
+  // Flares heat the inner flow, leaving the cooler outskirts dim.
+  float flare = disk.w * q * q;
+  float heat = pow(q, 0.75) * (0.75 + 0.4 * gas + 0.055 * flare + 0.1 * uAudioCorona);
+  vec3 color = blackbodyRGB(disk.z * uDiskTempScale * heat * g);
+  float light = 2.4 * q * q * g * g * g * (0.4 + gas + 0.14 * flare + 0.3 * uAudioCorona);
+  accumLight += transmittance * color * light * alpha;
+  transmittance *= 1.0 - alpha;
+}
 
-  // Differential Keplerian angular velocity: omega ~ r^(-1.5)
-  float spinDir = (spin >= 0.0) ? 1.0 : -1.0;
-  float omega = (1.65 * abs(spin) + 0.35) * pow(max(r / rs, 1.5), -1.35) * spinDir;
-  float shearedPhi = phi - uTime * omega + 2.6 * log(max(r / rInner, 0.5));
+// Map the volume-preserving tidal ellipsoid to a sphere. Applying this
+// symmetric inverse twice to a surface offset gives the world normal.
+vec3 inverseTide(vec3 v) {
+  vec3 axis = uStarAxisStretch.xyz;
+  float stretch = uStarAxisStretch.w;
+  float lateral = sqrt(stretch);
+  return v * lateral + axis * dot(axis, v) * (1.0 / stretch - lateral);
+}
 
-  // Turbulent filaments with radial shear
-  float turbBoost = 1.0 + uAudioTurbulence * 0.55;
-  vec3 noiseCoord = vec3(
-    cos(shearedPhi) * (2.2 + radialNorm * 4.5),
-    sin(shearedPhi) * (2.2 + radialNorm * 4.5),
-    (r / rs) * 0.85 - uTime * 0.18 * turbBoost
-  );
-  float n1 = fbm3D(noiseCoord * 0.85);
-  float n2 = fbm3D(noiseCoord * 2.1 + vec3(4.3, 1.7, 2.9));
-  float filaments = mix(n1, n2, 0.42);
+// First intersection as a fraction of this curved ray's short chord.
+// Projecting to the closest point avoids subtracting large squared lengths.
+float starIntersection(vec3 pos, vec3 segment) {
+  vec3 p = inverseTide(pos - uStarPosRadius.xyz);
+  vec3 v = inverseTide(segment);
+  float a = dot(v, v);
+  float closest = -dot(p, v) / a;
+  vec3 nearest = p + clamp(closest, 0.0, 1.0) * v;
+  float radius2 = uStarPosRadius.w * uStarPosRadius.w;
+  if (dot(nearest, nearest) > radius2) return 2.0;
+  vec3 offset = p + closest * v;
+  return max(0.0, closest - sqrt(max(0.0, radius2 - dot(offset, offset)) / a));
+}
 
-  // Concentric shear rings
-  float rings = 0.5 + 0.5 * sin((r / rs) * 5.2 - uTime * 0.65 + n1 * 4.2);
-  float densityProfile = smoothstep(rInner * 0.88, rInner * 1.18, r)
-                       * (1.0 - smoothstep(rOuter * 0.62, rOuter * 1.05, r));
-  float verticalProfile = exp(-(h * h) / max(halfHeight * halfHeight * 0.55, 1e-5));
-
-  float localDensity = densityProfile * verticalProfile * (0.28 + 1.05 * filaments) * (0.65 + 0.35 * rings) * uDiskDensity;
-  if (localDensity < 1e-4) return;
-
-  // --- Relativistic Doppler Beaming + Gravitational Redshift ---
-  // Tangential orbital velocity direction in world space
-  vec3 tangentDir = normalize(cross(normal, planar)) * spinDir;
-  // Orbital speed beta = v/c in Paczynski-Wiita / relativistic regime
-  float beta = clamp(sqrt(0.5 * rs / max(r - rs, 0.35 * rs)), 0.0, 0.68);
-  float gamma = inversesqrt(max(1.0 - beta * beta, 0.05));
-  // rayDir travels FROM camera TO disk, so photon travels from disk to camera along (-rayDir)
-  float cosAngle = dot(tangentDir, -rayDir);
-  float doppler = 1.0 / max(gamma * (1.0 - beta * cosAngle), 0.12);
-  float gravRedshift = sqrt(max(0.02, 1.0 - rs / max(r, rs * 1.02)));
-  float gFactor = mix(1.0, doppler * gravRedshift, uDopplerStrength);
-
-  // Shakura-Sunyaev-like radial temperature profile T(r) ~ r^(-0.75)
-  float tEmit = baseTemp * uDiskTempScale * pow(max(rInner / max(r, rInner * 0.85), 0.05), 0.72);
-  tEmit *= (0.85 + 0.35 * filaments + flare * 0.25 + uAudioCorona * 0.15);
-  float tObs = tEmit * gFactor;
-
-  vec3 emissionColor = blackbodyRGB(tObs);
-  // Relativistic specific intensity I_obs ~ g^3.75 (clamped to prevent extreme fireflies)
-  float beaming = clamp(pow(gFactor, 3.65), 0.06, 9.5);
-
-  // Hot inner photon-edge boost
-  float innerGlow = 1.0 + 1.4 * exp(-max(r - rInner, 0.0) / (rs * 0.85));
-  float opticalStep = localDensity * stepLen * 0.42;
-  float alpha = 1.0 - exp(-opticalStep);
-
-  vec3 radiance = emissionColor * beaming * innerGlow * (1.15 + flare * 0.6 + uAudioCorona * 0.45);
-  accumLight += transmittance * radiance * alpha;
-  transmittance *= (1.0 - alpha * 0.82);
+vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
+  vec3 material = inverseTide(pos - uStarPosRadius.xyz) / uStarPosRadius.w;
+  vec3 normal = inverseTide(material);
+  normal /= max(length(normal), 1e-6);
+  vec3 rel = pos - uBhPosRs[0].xyz;
+  float lapse = sqrt(max(0.0, 1.0 - uBhPosRs[0].w / length(rel)));
+  vec3 radial = normalize(rel);
+  vec3 localDir = localDirection(rayDir, radial, lapse);
+  float mu = clamp(dot(normal, -localDir), 0.0, 1.0);
+  float limb = 0.08 + 0.92 * mu;
+  // The simulation supplies a Newtonian velocity. Bound its use as an
+  // approximate local velocity near the horizon to keep the shift finite.
+  vec3 beta = uStarVelocityTemp.xyz / max(uLightSpeed, 1e-5);
+  beta /= max(1.0, length(beta) / 0.95);
+  float shift = sqrt(1.0 - dot(beta, beta)) / (1.0 + dot(localDir, beta));
+  float g = mix(1.0, lapse * shift / cameraLapse, uDopplerStrength);
+  // Anchor granules to the undeformed stellar surface so the pattern
+  // stretches with the gas. A shallower, cooler layer is seen at the limb.
+  float granules = fbm3D(material * 8.0 + vec3(uTime * 0.18)) - 0.47;
+  float temperature = uStarVelocityTemp.w * g * (0.79 + 0.21 * mu + 0.19 * granules);
+  // Compress the peak of the beaming response before the shared ACES
+  // pass to retain the photosphere's structure during a close approach.
+  float beam = g * g * g;
+  float light = 1.3 * beam / (1.0 + 0.4 * beam);
+  return blackbodyRGB(temperature) * (light * limb * exp2(3.6 * granules));
 }
 
 void main() {
@@ -304,101 +368,111 @@ void main() {
 
   vec3 pos = uCamPos;
   vec3 vel = rayDir;
-
   vec3 accumLight = vec3(0.0);
   float transmittance = 1.0;
-  float traveled = 0.0;
   float horizonDist = ESCAPE_DIST;
-  bool hitHorizon = false;
+  bool captured = false;
+  bool escaped = uBhCount == 0;
+  bool traceStar = uBhCount == 1 && uStarPosRadius.w > 0.0;
+  bool starVisible = false;
+  float cameraLapse = 1.0;
 
-  // Blue-noise-like per-pixel jitter to eliminate radial stepping bands
-  float jitter = hash12(gl_FragCoord.xy + fract(uTime * 13.37) * 64.0);
+  // A static observer measures the local direction. Convert it to spatial
+  // derivatives with respect to the affine parameter at unit energy.
+  if (uBhCount == 1) {
+    vec3 rel = uCamPos - uBhPosRs[0].xyz;
+    float d = length(rel);
+    float rs = uBhPosRs[0].w;
+    if (d <= rs) {
+      outColor = vec4(0, 0, 0, 1);
+      outDepth = vec4(0, 1, 0, 0);
+      return;
+    }
+    cameraLapse = sqrt(max(1e-7, 1.0 - rs / d));
+    vec3 radial = rel / d;
+    float cosine = dot(rayDir, radial);
+    vec3 transverse = (rayDir - radial * cosine) / cameraLapse;
+    vel = radial * cosine + transverse;
+    // The critical impact parameter is 3 sqrt(3) Rs / 2. Inside the
+    // photon sphere only the outward escape cone reaches the sky.
+    bool inCone = dot(transverse, transverse) * d * d < 6.75 * rs * rs;
+    captured = d > 1.5 * rs ? cosine < 0.0 && inCone : cosine <= 0.0 || !inCone;
+    if (captured) horizonDist = d - rs;
+  }
 
-  const int MAX_STEPS = 128;
-
-  for (int stepIdx = 0; stepIdx < MAX_STEPS; stepIdx++) {
-    // Find nearest black hole for adaptive step sizing
-    float minNormDist = 1e6;
-    float minRs = 1.0;
-
-    for (int i = 0; i < 4; i++) {
+  for (int stepIdx = 0; stepIdx < 192; ++stepIdx) {
+    float hStep = 1e6;
+    bool atHorizon = false;
+    bool outgoing = !traceStar || dot(pos - uStarPosRadius.xyz, vel) > 0.0;
+    for (int i = 0; i < 4; ++i) {
       if (i >= uBhCount) break;
       vec3 rel = pos - uBhPosRs[i].xyz;
       float rs = uBhPosRs[i].w;
       float d = length(rel);
-      if (d <= rs * 1.005) {
-        hitHorizon = true;
-        horizonDist = traveled;
+      if (d <= rs) {
+        atHorizon = true;
+        if (uBhCount > 1) {
+          captured = true;
+          horizonDist = length(pos - uCamPos);
+        }
         break;
       }
-      float normD = d / rs;
-      if (normD < minNormDist) {
-        minNormDist = normD;
-        minRs = rs;
+      float outer = uBhDiskParams[i].y;
+      if (dot(rel, vel) <= 0.0 || d < max(30.0 * rs, 1.2 * outer)) outgoing = false;
+      // Resolve lateral structure close to emitting gas. Away from it
+      // the integration step grows with distance, including for tiny holes.
+      float stepSize = 0.05 * rs + 0.13 * (d - rs);
+      if (d < 1.35 * outer) {
+        float height = abs(dot(rel, uBhDiskNormalSpin[i].xyz));
+        float gap = max(height - 0.85 * rs * uDiskThickness, d - outer * 1.1);
+        stepSize = min(stepSize, 0.38 * rs + max(gap, 0.0) * 0.7);
       }
+      hStep = min(hStep, stepSize);
     }
-
-    if (hitHorizon || transmittance < 0.015) break;
-
-    // Escape check when ray is far from all BHs and moving outward
-    if (minNormDist > 85.0 && traveled > 110.0) {
+    if (atHorizon) break;
+    if (captured && !traceStar && length(pos - uBhPosRs[0].xyz) < uBhDiskParams[0].x) break;
+    if (outgoing) {
+      escaped = !captured;
       break;
     }
 
-    // Adaptive step size: tightest near photon sphere (1.5 Rs), larger far away
-    float proximityFactor = clamp(minNormDist - 1.0, 0.04, 45.0);
-    float hStep = minRs * clamp(0.045 + 0.14 * proximityFactor + 0.008 * proximityFactor * proximityFactor, 0.05, 8.5);
-    if (stepIdx == 0) {
-      hStep *= (0.4 + 0.6 * jitter);
+    // Preserve angular momentum in the isolated Schwarzschild problem.
+    // Multiple holes use approximate superposition with unit speed reset.
+    hStep /= max(1.0, length(vel));
+    vec3 k1 = photonAcceleration(pos, vel);
+    vec3 v2 = vel + 0.5 * hStep * k1;
+    vec3 k2 = photonAcceleration(pos + 0.5 * hStep * vel, v2);
+    vec3 v3 = vel + 0.5 * hStep * k2;
+    vec3 k3 = photonAcceleration(pos + 0.5 * hStep * v2, v3);
+    vec3 v4 = vel + hStep * k3;
+    vec3 k4 = photonAcceleration(pos + hStep * v3, v4);
+    vec3 segment = (hStep / 6.0) * (vel + 2.0 * v2 + 2.0 * v3 + v4);
+    vel += (hStep / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+    if (uBhCount > 1) vel = normalize(vel);
+
+    float surface = traceStar ? starIntersection(pos, segment) : 2.0;
+    bool hitStar = surface <= 1.0;
+    if (hitStar) segment *= surface;
+    if (transmittance > 0.001 && uDiskDensity > 0.0 && surface > 0.0) {
+      for (int i = 0; i < 4; ++i) {
+        if (i >= uBhCount) break;
+        sampleAccretionDisk(i, pos, segment, cameraLapse, accumLight, transmittance);
+      }
     }
-
-    // --- Adaptive RK4 step for null geodesic ---
-    vec3 k1p = vel;
-    vec3 k1v = photonAcceleration(pos, vel);
-
-    vec3 p2 = pos + 0.5 * hStep * k1p;
-    vec3 v2 = normalize(vel + 0.5 * hStep * k1v);
-    vec3 k2p = v2;
-    vec3 k2v = photonAcceleration(p2, v2);
-
-    vec3 p3 = pos + 0.5 * hStep * k2p;
-    vec3 v3 = normalize(vel + 0.5 * hStep * k2v);
-    vec3 k3p = v3;
-    vec3 k3v = photonAcceleration(p3, v3);
-
-    vec3 p4 = pos + hStep * k3p;
-    vec3 v4 = normalize(vel + hStep * k3v);
-    vec3 k4p = v4;
-    vec3 k4v = photonAcceleration(p4, v4);
-
-    vec3 nextPos = pos + (hStep / 6.0) * (k1p + 2.0 * k2p + 2.0 * k3p + k4p);
-    vec3 nextVel = normalize(vel + (hStep / 6.0) * (k1v + 2.0 * k2v + 2.0 * k3v + k4v));
-    vec3 midPos = 0.5 * (pos + nextPos);
-
-    // Sample volumetric accretion disks for all active BHs
-    for (int i = 0; i < 4; i++) {
-      if (i >= uBhCount) break;
-      sampleAccretionDisk(i, midPos, vel, hStep, accumLight, transmittance);
+    pos += segment;
+    if (hitStar) {
+      if (length(pos - uBhPosRs[0].xyz) > uBhPosRs[0].w && transmittance > 0.001) {
+        accumLight += transmittance * photosphere(pos, v3, cameraLapse);
+        horizonDist = length(pos - uCamPos);
+        starVisible = true;
+      }
+      break;
     }
-
-    // Subtle photon-sphere gravitational corona glow right outside 1.5 R_s
-    if (minNormDist < 2.25) {
-      float ringBand = exp(-pow((minNormDist - 1.52) / 0.16, 2.0));
-      vec3 ringCol = blackbodyRGB(9500.0 + uAudioCorona * 3500.0);
-      accumLight += transmittance * ringCol * ringBand * (0.045 + 0.06 * uAudioCorona) * (hStep / minRs);
-    }
-
-    pos = nextPos;
-    vel = nextVel;
-    traveled += hStep;
   }
 
-  // If ray escaped without hitting an event horizon, sample lensed background starfield
-  if (!hitHorizon) {
-    accumLight += transmittance * sampleStarfield(vel);
-  }
-
+  // No emissive shell. An unresolved ray also receives no background.
+  if (escaped) accumLight += transmittance * sampleStarfield(normalize(vel));
   outColor = vec4(max(accumLight, vec3(0.0)), 1.0);
-  outDepth = vec4(horizonDist, hitHorizon ? 1.0 : 0.0, 0.0, 1.0);
+  outDepth = vec4(horizonDist, captured ? 1.0 : 0.0, 1.0 - transmittance, starVisible ? 1.0 : 0.0);
 }
 `;

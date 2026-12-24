@@ -1,6 +1,6 @@
 import './ui/styles.css';
 import { PhysicsEngine } from './physics/engine.ts';
-import type { MassiveBody } from './physics/types.ts';
+import { DEFAULT_PARTICLE_COUNT, type MassiveBody } from './physics/types.ts';
 import { loadScenePreset, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
 import { ZERO_AUDIO_MODULATION, type AudioModulation } from './render/types.ts';
@@ -28,13 +28,12 @@ class EinHoleApp {
   private readonly audioMod: AudioModulation = { ...ZERO_AUDIO_MODULATION };
 
   private currentSceneId: ScenePresetId = 'gargantua';
-  private particleCount = 25_000;
+  private particleCount = DEFAULT_PARTICLE_COUNT;
   private focusedBody: MassiveBody | null = null;
   private paused = false;
 
   private rafId = 0;
   private lastTimestamp = 0;
-  private elapsedSec = 0;
   private fpsEma = 60;
   private telemetryTimer = 0;
 
@@ -135,8 +134,9 @@ class EinHoleApp {
   private loadScene(id: ScenePresetId): void {
     this.currentSceneId = id;
     this.focusedBody = null;
-    this.hud.setSelectedBody(null);
     const info = loadScenePreset(this.engine, id, this.particleCount);
+    this.renderer.invalidateDiskGas();
+    this.hud.setSelectedBody(null);
     this.cameraCtrl.setView(info.defaultCameraPos, info.defaultCameraTarget);
   }
 
@@ -181,11 +181,14 @@ class EinHoleApp {
     // Step physics engine (independent fixedDt accumulator)
     if (!this.paused) {
       this.engine.update(frameDt);
-      this.elapsedSec += frameDt * this.engine.config.timeScale;
     }
 
     // Track focused body or system barycenter smoothly
-    if (this.focusedBody && this.focusedBody.active) {
+    if (this.focusedBody && !this.focusedBody.active) {
+      this.focusedBody = null;
+      this.hud.setSelectedBody(null);
+    }
+    if (this.focusedBody) {
       this.cameraCtrl.setTarget(
         this.focusedBody.posX,
         this.focusedBody.posY,
@@ -197,7 +200,7 @@ class EinHoleApp {
     }
 
     this.cameraCtrl.update(frameDt);
-    this.renderer.render(this.engine, this.elapsedSec, this.audioMod);
+    this.renderer.render(this.engine, this.engine.simTime, this.audioMod);
 
     this.telemetryTimer += frameMs;
     if (this.telemetryTimer >= 200) {

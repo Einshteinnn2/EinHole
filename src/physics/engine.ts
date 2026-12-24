@@ -1,15 +1,20 @@
 import {
   DEFAULT_PHYSICS_CONFIG,
+  DEFAULT_PARTICLE_COUNT,
   MAX_MASSIVE_BODIES,
   MAX_PARTICLES,
+  SCENE_RADIUS,
+  RETURN_TARGET_RADIUS,
   circularOrbitalSpeed,
   schwarzschildRadius,
 } from './types.ts';
+import { GasGravity } from './gasGravity.ts';
 import type {
   ImpulseParams,
   MassiveBody,
   PhysicsConfig,
   SystemMetrics,
+  TidalField,
 } from './types.ts';
 import {
   PARTICLE_FLAG_ALIVE,
@@ -33,7 +38,7 @@ export function createSeededRng(seed: number): () => number {
 /**
  * Pure TypeScript, headless-testable gravitational physics engine.
  * - Massive bodies (N <= 16): O(N^2) pairwise Newtonian gravity with symplectic KDK Leapfrog.
- * - Test particles (up to 50,000, flat SoA): KDK Leapfrog with toggleable Paczynski-Wiita
+ * - Self-gravitating gas (up to 50,000 parcels): KDK Leapfrog with toggleable Paczynski-Wiita
  *   pseudo-Newtonian potential near black holes (reproducing r_ISCO = 3 R_s and capture at 1.05 R_s).
  */
 export class PhysicsEngine {
@@ -44,7 +49,7 @@ export class PhysicsEngine {
   simTime = 0;
   stepCount = 0;
   absorbedTotal = 0;
-  targetParticleCount = 25_000;
+  targetParticleCount = DEFAULT_PARTICLE_COUNT;
 
   private accumulator = 0;
   private initialEnergy = 0;
@@ -52,29 +57,33 @@ export class PhysicsEngine {
   private nextBodyId = 1;
   private rng = createSeededRng(42);
 
-  // Pre-allocated flat scratch buffers for zero-allocation particle loop (BHs packed first)
-  private readonly bPosX = new Float64Array(MAX_MASSIVE_BODIES);
-  private readonly bPosY = new Float64Array(MAX_MASSIVE_BODIES);
-  private readonly bPosZ = new Float64Array(MAX_MASSIVE_BODIES);
-  private readonly bMass = new Float64Array(MAX_MASSIVE_BODIES);
-  private readonly bGM = new Float64Array(MAX_MASSIVE_BODIES);
-  private readonly bRs = new Float64Array(MAX_MASSIVE_BODIES);
-  private readonly bMinEff = new Float64Array(MAX_MASSIVE_BODIES);
-  private readonly bAbsorbSq = new Float64Array(MAX_MASSIVE_BODIES);
-  private readonly bIndexMap = new Int32Array(MAX_MASSIVE_BODIES);
-  private cachedBhCount = 0;
+  private readonly holes: MassiveBody[] = [];
+  private readonly tidal: number[] = [];
+  private bulkElapsed = 0;
+  private readonly gas: GasGravity;
+  // The reaction shares the exact same kick interval as the gas.
+  private readonly recoil = new Float64Array(3 * MAX_MASSIVE_BODIES);
+  private pairStride = 1;
+  private gasStride = 1;
+  private gasPhase = 0;
+  /** Mass injected by the external accretion supply since scene reset. */
+  suppliedMass = 0;
 
   constructor(config?: Partial<PhysicsConfig>, particleCapacity: number = MAX_PARTICLES) {
     this.config = { ...DEFAULT_PHYSICS_CONFIG, ...config };
     this.particles = new ParticlePool(particleCapacity);
+    this.gas = new GasGravity(particleCapacity);
   }
 
   reset(seed = 42): void {
     this.bodies.length = 0;
     this.particles.clear();
+    this.bulkElapsed = 0;
+    this.tidal.length = 0;
     this.simTime = 0;
     this.stepCount = 0;
     this.absorbedTotal = 0;
+    this.suppliedMass = 0;
     this.accumulator = 0;
     this.initialEnergy = 0;
     this.energyInitialized = false;
@@ -87,7 +96,9 @@ export class PhysicsEngine {
       radius?: number;
     }
   ): MassiveBody | null {
-    if (this.bodies.length >= MAX_MASSIVE_BODIES) return null;
+    if (!(Math.hypot(partial.posX, partial.posY, partial.posZ) <= SCENE_RADIUS)) return null;
+    const free = this.bodies.findIndex(b => !b.active);
+    if (free < 0 && this.bodies.length >= MAX_MASSIVE_BODIES) return null;
     const radius =
       partial.kind === 'black_hole'
         ? schwarzschildRadius(partial.mass, this.config.G, this.config.c)
@@ -121,7 +132,9 @@ export class PhysicsEngine {
       absorbedCount: 0,
       active: true,
     };
-    this.bodies.push(body);
+    if (free < 0) this.bodies.push(body);
+    else this.bodies[free] = body;
+    this.energyInitialized = false;
     return body;
   }
 
@@ -129,9 +142,23 @@ export class PhysicsEngine {
    * Must be called after scene initialization so initial accelerations and E0 are exact.
    */
   initializeState(): void {
+    this.flushBulkDrift();
+    this.tidal.length = 0;
+    for (let i = 0; i < this.particles.count; i++) {
+      if (this.particles.flags[i] & PARTICLE_FLAG_TIDAL) this.tidal.push(i);
+    }
     this.syncBlackHoleRadii();
     this.computeMassiveAccelerations();
-    this.computeInitialParticleAccelerations();
+    // Resolve massive pairs and tidal drift at 120 Hz. Above 16k parcels,
+    // sample the disk at 20 Hz and its weaker self-field at 4 Hz. Keep
+    // every outer kick aligned with a full inner step.
+    const n = this.particles.count;
+    const disk = this.bodies.length > 0;
+    this.pairStride = !disk || n <= 4096 ? 1 : n <= 16384 ? 4 : 6;
+    this.gasStride = n <= 256 ? 1 : !disk ? 6 : n <= 16384 ? 24 : 30;
+    this.gasPhase = 0;
+    this.computeParticleAccelerations();
+    if (this.particles.count) this.gas.compute(this.particles, this.config.G, this.config.softening);
     const { totalEnergy } = this.computeEnergyRaw();
     this.initialEnergy = totalEnergy;
     this.energyInitialized = true;
@@ -160,7 +187,7 @@ export class PhysicsEngine {
 
     const dt = this.config.fixedDt;
     let steps = 0;
-    const maxSubsteps = 16;
+    const maxSubsteps = this.particles.count > 4096 ? 6 : 16;
 
     while (this.accumulator >= dt && steps < maxSubsteps) {
       this.step(dt);
@@ -177,7 +204,7 @@ export class PhysicsEngine {
    * Single symplectic KDK Leapfrog (Velocity Verlet) step.
    */
   step(dt: number): void {
-    if (!this.energyInitialized && this.bodies.length > 0) {
+    if (!this.energyInitialized) {
       this.initializeState();
     }
 
@@ -185,6 +212,9 @@ export class PhysicsEngine {
     const bodies = this.bodies;
     const nBodies = bodies.length;
 
+    const startPair = this.gasPhase % this.pairStride === 0;
+    const endPair = (this.gasPhase + 1) % this.pairStride === 0;
+    const pairDt = halfDt * this.pairStride;
     // 1. Massive bodies: K1 (half-kick) + D (drift)
     for (let i = 0; i < nBodies; i++) {
       const b = bodies[i];
@@ -193,33 +223,66 @@ export class PhysicsEngine {
       b.velY += b.accY * halfDt;
       b.velZ += b.accZ * halfDt;
 
+      if (startPair && this.pairStride > 1) {
+        b.velX += this.recoil[3 * i] * (pairDt - halfDt);
+        b.velY += this.recoil[3 * i + 1] * (pairDt - halfDt);
+        b.velZ += this.recoil[3 * i + 2] * (pairDt - halfDt);
+      }
       b.posX += b.velX * dt;
       b.posY += b.velY * dt;
       b.posZ += b.velZ * dt;
 
+      const r2 = b.posX ** 2 + b.posY ** 2 + b.posZ ** 2;
+      if (r2 >= SCENE_RADIUS ** 2) {
+        const hit = this.returnInward(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, dt);
+        b.posX = hit.x; b.posY = hit.y; b.posZ = hit.z;
+        b.velX = hit.vx; b.velY = hit.vy; b.velZ = hit.vz;
+      }
       if (b.flareEnergy > 0) {
         b.flareEnergy = Math.max(0, b.flareEnergy - dt * 0.65);
       }
     }
 
-    // 2. Massive bodies: recompute pairwise Newtonian accelerations
-    this.computeMassiveAccelerations();
+    // Nested KDK. The slow gas-gas kick surrounds a group of fast body
+    // steps. Each boundary impulse uses the gas population at that instant.
+    if (this.gasPhase === 0) this.kickGas(halfDt * this.gasStride);
+    this.driftAndCapture(dt, startPair ? pairDt : 0, endPair);
+    for (const b of bodies) {
+      if (!b.active || b.kind === 'black_hole') continue;
+      for (const bh of bodies) {
+        if (!bh.active || bh.kind !== 'black_hole') continue;
+        const d2 = (bh.posX - b.posX) ** 2 + (bh.posY - b.posY) ** 2 + (bh.posZ - b.posZ) ** 2;
+        if (d2 <= bh.radius ** 2) {
+          this.accrete(bh, b.mass, b.velX, b.velY, b.velZ);
+          b.active = false;
+          b.mass = 0;
+          break;
+        }
+      }
+    }
+    if (this.config.enableTidalDisruption && nBodies >= 2) this.processTidalDisruption(dt);
 
-    // 3. Massive bodies: K2 (second half-kick)
+    // Resolve all mass transfers before evaluating either side of each pair.
+    this.computeMassiveAccelerations();
+    if (endPair) this.computeParticleAccelerations(pairDt);
     for (let i = 0; i < nBodies; i++) {
       const b = bodies[i];
+      if (endPair && this.pairStride > 1 && b.active) {
+        b.velX += this.recoil[3 * i] * (pairDt - halfDt);
+        b.velY += this.recoil[3 * i + 1] * (pairDt - halfDt);
+        b.velZ += this.recoil[3 * i + 2] * (pairDt - halfDt);
+      }
       if (!b.active) continue;
       b.velX += b.accX * halfDt;
       b.velY += b.accY * halfDt;
       b.velZ += b.accZ * halfDt;
     }
+    const p = this.particles;
 
-    // 4. Test particles: KDK Leapfrog + Paczynski-Wiita + absorption
-    this.stepParticles(dt, halfDt);
-
-    // 5. Tidal disruption of stars passing within Roche limit of a black hole
-    if (this.config.enableTidalDisruption && nBodies >= 2) {
-      this.processTidalDisruption(dt);
+    if (++this.gasPhase === this.gasStride) {
+      this.gasPhase = 0;
+      if (p.count) this.gas.compute(p, this.config.G, this.config.softening);
+      this.kickGas(halfDt * this.gasStride);
     }
 
     this.simTime += dt;
@@ -270,307 +333,211 @@ export class PhysicsEngine {
     }
   }
 
-  private cacheActiveBodies(): number {
-    const bodies = this.bodies;
-    const n = bodies.length;
-    const G = this.config.G;
-    const absorbMul = this.config.absorptionRadiusMul;
-    let activeCount = 0;
-
-    // Pack black holes first [0..bhCount) for branchless inner loop
-    for (let i = 0; i < n; i++) {
-      const b = bodies[i];
-      if (!b.active || b.kind !== 'black_hole') continue;
-      this.bPosX[activeCount] = b.posX;
-      this.bPosY[activeCount] = b.posY;
-      this.bPosZ[activeCount] = b.posZ;
-      this.bMass[activeCount] = b.mass;
-      this.bGM[activeCount] = G * b.mass;
-      this.bRs[activeCount] = b.radius;
-      this.bMinEff[activeCount] = 0.04 * b.radius;
-      const absR = b.radius * absorbMul;
-      this.bAbsorbSq[activeCount] = absR * absR;
-      this.bIndexMap[activeCount] = i;
-      activeCount++;
+  private kickGas(interval: number): void {
+    const p = this.particles;
+    const gas = this.gas;
+    for (let i = 0; i < p.count; i++) {
+      if (!(p.flags[i] & PARTICLE_FLAG_ALIVE)) continue;
+      p.velX[i] += interval * gas.ax[i];
+      p.velY[i] += interval * gas.ay[i];
+      p.velZ[i] += interval * gas.az[i];
     }
-    this.cachedBhCount = activeCount;
-
-    // Pack stars & planets [bhCount..activeCount)
-    for (let i = 0; i < n; i++) {
-      const b = bodies[i];
-      if (!b.active || b.kind === 'black_hole') continue;
-      this.bPosX[activeCount] = b.posX;
-      this.bPosY[activeCount] = b.posY;
-      this.bPosZ[activeCount] = b.posZ;
-      this.bMass[activeCount] = b.mass;
-      this.bGM[activeCount] = G * b.mass;
-      this.bRs[activeCount] = b.radius;
-      this.bMinEff[activeCount] = 0;
-      this.bAbsorbSq[activeCount] = 0;
-      this.bIndexMap[activeCount] = i;
-      activeCount++;
-    }
-    return activeCount;
   }
 
-  private computeInitialParticleAccelerations(): void {
-    const activeBodies = this.cacheActiveBodies();
-    if (activeBodies === 0) return;
-    const bhCount = this.cachedBhCount;
-
+  /** Fast part of the split force. Evaluate each gas/body pair only once. */
+  private computeParticleAccelerations(halfDt = 0): void {
     const p = this.particles;
-    const count = p.count;
-    const eps2 = this.config.softening * this.config.softening;
-    const usePW = this.config.usePaczynskiWiita;
-
-    const posX = p.posX;
-    const posY = p.posY;
-    const posZ = p.posZ;
-    const accX = p.accX;
-    const accY = p.accY;
-    const accZ = p.accZ;
-    const flags = p.flags;
-
-    const bx = this.bPosX;
-    const by = this.bPosY;
-    const bz = this.bPosZ;
-    const bGM = this.bGM;
-    const brs = this.bRs;
-    const bMinEff = this.bMinEff;
-    const bAbsSq = this.bAbsorbSq;
-
+    if (!p.count) return;
+    const { G, softening, usePaczynskiWiita, absorptionRadiusMul } = this.config;
+    const eps2 = softening * softening;
+    const { count, flags, posX, posY, posZ, accX, accY, accZ, mass, velX, velY, velZ } = p;
+    accX.fill(0, 0, count);
+    accY.fill(0, 0, count);
+    accZ.fill(0, 0, count);
+    for (let j = 0; j < this.bodies.length; j++) {
+      const b = this.bodies[j];
+      if (!b.active) continue;
+      const isBH = b.kind === 'black_hole';
+      const rs = isBH && usePaczynskiWiita ? b.radius : 0;
+      const capture2 = isBH ? (b.radius * absorptionRadiusMul) ** 2 : 0;
+      const surface2 = isBH ? 0 : b.radius * b.radius;
+      const isco2 = 9 * rs * rs;
+      // Match the PW force continuously to a constant magnitude at
+      // 3 Rs. This regularizes the divergent plunge in this Newtonian
+      // integrator. Outside the ISCO the PW acceleration is unchanged.
+      const interior = rs > 0 ? G / (4 * rs * rs) : 0;
+      const x = b.posX, y = b.posY, z = b.posZ, m = b.mass;
+      let ax = 0, ay = 0, az = 0;
+      for (let i = 0; i < count; i++) {
+        if (!(flags[i] & PARTICLE_FLAG_ALIVE)) continue;
+        const dx = x - posX[i], dy = y - posY[i], dz = z - posZ[i];
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 <= capture2) continue;
+        let kernel: number;
+        if (rs > 0) {
+          const r = Math.sqrt(d2);
+          const dr = r - rs;
+          kernel = d2 < isco2 ? interior / r : G / (r * dr * dr);
+        } else {
+          // Uniform-density stellar interior avoids a point singularity.
+          const inv = 1 / Math.sqrt(Math.max(d2, surface2) + eps2);
+          kernel = G * inv * inv * inv;
+        }
+        const pull = m * kernel;
+        accX[i] += dx * pull;
+        accY[i] += dy * pull;
+        accZ[i] += dz * pull;
+        const recoil = mass[i] * kernel;
+        ax -= dx * recoil;
+        ay -= dy * recoil;
+        az -= dz * recoil;
+      }
+      this.recoil[3*j] = ax;
+      this.recoil[3*j+1] = ay;
+      this.recoil[3*j+2] = az;
+      b.accX += ax;
+      b.accY += ay;
+      b.accZ += az;
+    }
+    if (!halfDt) return;
     for (let i = 0; i < count; i++) {
-      if ((flags[i] & PARTICLE_FLAG_ALIVE) === 0) continue;
-      const px = posX[i];
-      const py = posY[i];
-      const pz = posZ[i];
-      let ax = 0;
-      let ay = 0;
-      let az = 0;
-      let insideHorizon = false;
+      velX[i] += accX[i] * halfDt;
+      velY[i] += accY[i] * halfDt;
+      velZ[i] += accZ[i] * halfDt;
+    }
+  }
 
-      for (let j = 0; j < bhCount; j++) {
-        const dx = bx[j] - px;
-        const dy = by[j] - py;
-        const dz = bz[j] - pz;
-        const r2 = dx * dx + dy * dy + dz * dz;
-        if (r2 <= bAbsSq[j]) {
-          insideHorizon = true;
+  /** Boundary impulse only. Aim at a uniformly sampled point in an inner ball. */
+  private returnInward(x: number, y: number, z: number, vx: number, vy: number, vz: number, dt: number) {
+    const speed = Math.hypot(vx, vy, vz);
+    const dot = x * vx + y * vy + z * vz;
+    if (dot <= 0 || !speed) return { x, y, z, vx, vy, vz };
+    const excess = x * x + y * y + z * z - SCENE_RADIUS ** 2;
+    const root = Math.sqrt(Math.max(0, dot * dot - speed * speed * excess));
+    const remaining = Math.min(dt, excess / (dot + root));
+    x -= remaining * vx;
+    y -= remaining * vy;
+    z -= remaining * vz;
+    const r = RETURN_TARGET_RADIUS * Math.cbrt(this.rng());
+    const azimuth = 2 * Math.PI * this.rng();
+    const latitude = 2 * this.rng() - 1;
+    const planar = r * Math.sqrt(1 - latitude * latitude);
+    const dx = planar * Math.cos(azimuth) - x;
+    const dy = r * latitude - y;
+    const dz = planar * Math.sin(azimuth) - z;
+    const scale = speed / Math.hypot(dx, dy, dz);
+    vx = dx * scale;
+    vy = dy * scale;
+    vz = dz * scale;
+    // Limit extreme overshoot to the inward leg of the chord.
+    const t = Math.min(remaining, 0.9 * SCENE_RADIUS / speed);
+    return { x: x + t * vx, y: y + t * vy, z: z + t * vz, vx, vy, vz };
+  }
+
+  private accrete(bh: MassiveBody, mass: number, vx: number, vy: number, vz: number): void {
+    const nextMass = bh.mass + mass;
+    bh.velX = (bh.velX * bh.mass + vx * mass) / nextMass;
+    bh.velY = (bh.velY * bh.mass + vy * mass) / nextMass;
+    bh.velZ = (bh.velZ * bh.mass + vz * mass) / nextMass;
+    bh.mass = nextMass;
+    bh.radius = schwarzschildRadius(nextMass, this.config.G, this.config.c);
+    bh.flareEnergy = Math.min(3, bh.flareEnergy + 80 * mass);
+    bh.absorbedCount++;
+    this.absorbedTotal++;
+  }
+
+  /** Finish pending inertial motion before an input changes the state. */
+  private flushBulkDrift(): void {
+    const dt = this.bulkElapsed;
+    if (!dt) return;
+    const { count, flags, posX, posY, posZ, velX, velY, velZ, age } = this.particles;
+    for (let i = 0; i < count; i++) {
+      if (!(flags[i] & PARTICLE_FLAG_ALIVE) || flags[i] & PARTICLE_FLAG_TIDAL) continue;
+      const x = posX[i] + dt * velX[i], y = posY[i] + dt * velY[i], z = posZ[i] + dt * velZ[i];
+      if (x * x + y * y + z * z >= SCENE_RADIUS ** 2) {
+        const hit = this.returnInward(x, y, z, velX[i], velY[i], velZ[i], dt);
+        posX[i] = hit.x; posY[i] = hit.y; posZ[i] = hit.z;
+        velX[i] = hit.vx; velY[i] = hit.vy; velZ[i] = hit.vz;
+      } else {
+        posX[i] = x; posY[i] = y; posZ[i] = z;
+      }
+      age[i] += dt;
+    }
+    this.bulkElapsed = 0;
+  }
+
+  private driftAndCapture(dt: number, halfDt: number, endPair: boolean): void {
+    const p = this.particles;
+    const { count, flags, posX, posY, posZ, velX, velY, velZ, accX, accY, accZ } = p;
+    const { absorptionRadiusMul, enableAccretionFeed } = this.config;
+    const holes = this.holes;
+    holes.length = 0;
+    for (const b of this.bodies) {
+      if (b.active && b.kind === 'black_hole') holes.push(b);
+    }
+    // Between force samples only the tidal stream needs capture checks.
+    // Bulk velocities are constant while the pair kick is pending. Integrate
+    // the full drift at the next sample or flush it before an external impulse.
+    this.bulkElapsed += dt;
+    if (halfDt) {
+      for (let i = 0; i < count; i++) {
+        velX[i] += accX[i] * halfDt;
+        velY[i] += accY[i] * halfDt;
+        velZ[i] += accZ[i] * halfDt;
+      }
+    }
+    const heat = this.pairStride > 1 ? endPair : ((this.stepCount + 1) & 3) === 0;
+    const blend = Math.min(1, dt * 6 * Math.max(1, this.pairStride / 4));
+    const n = endPair ? count : this.tidal.length;
+    let survivingTides = 0;
+    for (let k = 0; k < n; k++) {
+      const i = endPair ? k : this.tidal[k];
+      if (!(flags[i] & PARTICLE_FLAG_ALIVE)) continue;
+      const isTidal = flags[i] & PARTICLE_FLAG_TIDAL;
+      const drift = isTidal ? dt : this.bulkElapsed;
+      let vx = velX[i];
+      let vy = velY[i];
+      let vz = velZ[i];
+      let x = posX[i] + drift * vx;
+      let y = posY[i] + drift * vy;
+      let z = posZ[i] + drift * vz;
+      const r2 = x * x + y * y + z * z;
+      if (r2 >= SCENE_RADIUS * SCENE_RADIUS) {
+        const hit = this.returnInward(x, y, z, vx, vy, vz, drift);
+        x = hit.x; y = hit.y; z = hit.z;
+        vx = velX[i] = hit.vx; vy = velY[i] = hit.vy; vz = velZ[i] = hit.vz;
+      }
+      posX[i] = x;
+      posY[i] = y;
+      posZ[i] = z;
+      p.age[i] += drift;
+      let proximity = 0;
+      for (let j = 0; j < holes.length; j++) {
+        const bh = holes[j];
+        const dx = x - bh.posX, dy = y - bh.posY, dz = z - bh.posZ;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        const limit = bh.radius * absorptionRadiusMul;
+        if (d2 <= limit * limit) {
+          const pm = p.mass[i];
+          this.accrete(bh, pm, vx, vy, vz);
+          if (enableAccretionFeed && !(flags[i] & PARTICLE_FLAG_TIDAL)) {
+            this.respawnInAccretionStream(i, bh);
+          } else {
+            p.kill(i);
+          }
           break;
         }
-        if (usePW) {
-          const r = Math.sqrt(r2);
-          const dr = r - brs[j];
-          const eff = dr > bMinEff[j] ? dr : bMinEff[j];
-          const factor = bGM[j] / (eff * eff * r);
-          ax += dx * factor;
-          ay += dy * factor;
-          az += dz * factor;
-        } else {
-          const invR = 1 / Math.sqrt(r2 + eps2);
-          const factor = bGM[j] * invR * invR * invR;
-          ax += dx * factor;
-          ay += dy * factor;
-          az += dz * factor;
-        }
+        if (heat) proximity = Math.max(proximity, bh.radius / Math.sqrt(d2));
       }
-
-      if (insideHorizon) {
-        accX[i] = 0;
-        accY[i] = 0;
-        accZ[i] = 0;
-        continue;
-      }
-
-      for (let j = bhCount; j < activeBodies; j++) {
-        const dx = bx[j] - px;
-        const dy = by[j] - py;
-        const dz = bz[j] - pz;
-        const invR = 1 / Math.sqrt(dx * dx + dy * dy + dz * dz + eps2);
-        const factor = bGM[j] * invR * invR * invR;
-        ax += dx * factor;
-        ay += dy * factor;
-        az += dz * factor;
-      }
-
-      accX[i] = ax;
-      accY[i] = ay;
-      accZ[i] = az;
-    }
-  }
-
-  private stepParticles(dt: number, halfDt: number): void {
-    const p = this.particles;
-    const count = p.count;
-    if (count === 0) return;
-
-    const activeBodies = this.cacheActiveBodies();
-    if (activeBodies === 0) return;
-
-    const G = this.config.G;
-    const eps2 = this.config.softening * this.config.softening;
-    const usePW = this.config.usePaczynskiWiita;
-    const feedEnabled = this.config.enableAccretionFeed;
-    const invC2 = 1 / (this.config.c * this.config.c);
-
-    const posX = p.posX;
-    const posY = p.posY;
-    const posZ = p.posZ;
-    const velX = p.velX;
-    const velY = p.velY;
-    const velZ = p.velZ;
-    const accX = p.accX;
-    const accY = p.accY;
-    const accZ = p.accZ;
-    const temp = p.temp;
-    const mass = p.mass;
-    const age = p.age;
-    const flags = p.flags;
-
-    const bhCount = this.cachedBhCount;
-    const bx = this.bPosX;
-    const by = this.bPosY;
-    const bz = this.bPosZ;
-    const bm = this.bMass;
-    const bGM = this.bGM;
-    const brs = this.bRs;
-    const bMinEff = this.bMinEff;
-    const bAbsSq = this.bAbsorbSq;
-    const bMap = this.bIndexMap;
-    const updateTempThisStep = (this.stepCount & 3) === 0;
-    const tempBlend = dt * 6.0 < 1 ? dt * 6.0 : 1;
-
-    for (let i = 0; i < count; i++) {
-      if ((flags[i] & PARTICLE_FLAG_ALIVE) === 0) continue;
-
-      // K1 + D
-      let vx = velX[i] + accX[i] * halfDt;
-      let vy = velY[i] + accY[i] * halfDt;
-      let vz = velZ[i] + accZ[i] * halfDt;
-
-      const px = posX[i] + vx * dt;
-      const py = posY[i] + vy * dt;
-      const pz = posZ[i] + vz * dt;
-
-      let ax = 0;
-      let ay = 0;
-      let az = 0;
-      let absorbedBy = -1;
-      let nearestBHFactor = 0;
-
-      // Tight loop 1: Black holes (horizon capture + Paczynski-Wiita / Newtonian)
-      if (usePW) {
-        for (let j = 0; j < bhCount; j++) {
-          const dx = bx[j] - px;
-          const dy = by[j] - py;
-          const dz = bz[j] - pz;
-          const r2 = dx * dx + dy * dy + dz * dz;
-          if (r2 <= bAbsSq[j]) {
-            absorbedBy = j;
-            break;
-          }
-          const r = Math.sqrt(r2);
-          const rs = brs[j];
-          if (updateTempThisStep) {
-            const prox = rs / r;
-            if (prox > nearestBHFactor) nearestBHFactor = prox;
-          }
-          const dr = r - rs;
-          const eff = dr > bMinEff[j] ? dr : bMinEff[j];
-          const factor = bGM[j] / (eff * eff * r);
-          ax += dx * factor;
-          ay += dy * factor;
-          az += dz * factor;
-        }
-      } else {
-        for (let j = 0; j < bhCount; j++) {
-          const dx = bx[j] - px;
-          const dy = by[j] - py;
-          const dz = bz[j] - pz;
-          const r2 = dx * dx + dy * dy + dz * dz;
-          if (r2 <= bAbsSq[j]) {
-            absorbedBy = j;
-            break;
-          }
-          const invR = 1 / Math.sqrt(r2 + eps2);
-          if (updateTempThisStep) {
-            const prox = brs[j] * invR;
-            if (prox > nearestBHFactor) nearestBHFactor = prox;
-          }
-          const factor = bGM[j] * invR * invR * invR;
-          ax += dx * factor;
-          ay += dy * factor;
-          az += dz * factor;
-        }
-      }
-
-      if (absorbedBy >= 0) {
-        const body = this.bodies[bMap[absorbedBy]];
-        const pm = mass[i];
-        // Conserve total linear momentum of (BH + particle)
-        const newMass = body.mass + pm;
-        const invNewMass = 1 / newMass;
-        body.velX = (body.velX * body.mass + vx * pm) * invNewMass;
-        body.velY = (body.velY * body.mass + vy * pm) * invNewMass;
-        body.velZ = (body.velZ * body.mass + vz * pm) * invNewMass;
-        body.mass = newMass;
-        body.radius = 2 * G * newMass * invC2;
-        body.flareEnergy = Math.min(3.0, body.flareEnergy + 0.008);
-        body.absorbedCount++;
-
-        // Keep cached values coherent for remaining particles in this tick
-        bm[absorbedBy] = newMass;
-        bGM[absorbedBy] = G * newMass;
-        brs[absorbedBy] = body.radius;
-        bMinEff[absorbedBy] = 0.04 * body.radius;
-        const absR = body.radius * this.config.absorptionRadiusMul;
-        bAbsSq[absorbedBy] = absR * absR;
-
-        this.absorbedTotal++;
-
-        if (feedEnabled) {
-          this.respawnInAccretionStream(i, body);
-        } else {
-          p.kill(i);
-        }
-        continue;
-      }
-
-      // Tight loop 2: Stars & planets (Newtonian)
-      for (let j = bhCount; j < activeBodies; j++) {
-        const dx = bx[j] - px;
-        const dy = by[j] - py;
-        const dz = bz[j] - pz;
-        const invR = 1 / Math.sqrt(dx * dx + dy * dy + dz * dz + eps2);
-        const factor = bGM[j] * invR * invR * invR;
-        ax += dx * factor;
-        ay += dy * factor;
-        az += dz * factor;
-      }
-
-      // K2
-      vx += ax * halfDt;
-      vy += ay * halfDt;
-      vz += az * halfDt;
-
-      posX[i] = px;
-      posY[i] = py;
-      posZ[i] = pz;
-      velX[i] = vx;
-      velY[i] = vy;
-      velZ[i] = vz;
-      accX[i] = ax;
-      accY[i] = ay;
-      accZ[i] = az;
-      age[i] += dt;
-
-      if (updateTempThisStep) {
-        const speedSq = vx * vx + vy * vy + vz * vz;
-        const rawTemp = 2800 + nearestBHFactor * 18000 + speedSq * 450;
-        const targetTemp = rawTemp < 22000 ? rawTemp : 22000;
-        temp[i] += (targetTemp - temp[i]) * tempBlend;
+      // A captured slot can be reused for a new tip in this very step.
+      if (isTidal && (flags[i] & PARTICLE_FLAG_ALIVE)) this.tidal[survivingTides++] = i;
+      if (heat && p.age[i] > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) {
+        const target = 2800 + proximity * 18000 + (vx * vx + vy * vy + vz * vz) * 450;
+        p.temp[i] += (Math.min(22000, target) - p.temp[i]) * blend;
       }
     }
+    this.tidal.length = survivingTides;
+    if (endPair) this.bulkElapsed = 0;
   }
 
   private respawnInAccretionStream(index: number, bh: MassiveBody): void {
@@ -619,13 +586,24 @@ export class PhysicsEngine {
     const ty = (-sa * t1y + ca * t2y) * dir;
     const tz = (-sa * t1z + ca * t2z) * dir;
 
+    // At the world wall, try the opposite orbital phase. If the disk is
+    // tangent to the wall, decline the external supply for this capture.
     const p = this.particles;
-    p.posX[index] = bh.posX + rx;
-    p.posY[index] = bh.posY + ry;
-    p.posZ[index] = bh.posZ + rz;
-    p.velX[index] = bh.velX + tx * speed * (0.97 + this.rng() * 0.06);
-    p.velY[index] = bh.velY + ty * speed * (0.97 + this.rng() * 0.06);
-    p.velZ[index] = bh.velZ + tz * speed * (0.97 + this.rng() * 0.06);
+    const fits = (sign: number) => Math.hypot(
+      bh.posX + sign * rx, bh.posY + sign * ry, bh.posZ + sign * rz
+    ) < SCENE_RADIUS - 1e-4;
+    const side = fits(1) ? 1 : -1;
+    if (side < 0 && !fits(side)) {
+      p.kill(index);
+      return;
+    }
+    this.suppliedMass += p.mass[index];
+    p.posX[index] = bh.posX + side * rx;
+    p.posY[index] = bh.posY + side * ry;
+    p.posZ[index] = bh.posZ + side * rz;
+    p.velX[index] = bh.velX + side * tx * speed * (0.97 + this.rng() * 0.06);
+    p.velY[index] = bh.velY + side * ty * speed * (0.97 + this.rng() * 0.06);
+    p.velZ[index] = bh.velZ + side * tz * speed * (0.97 + this.rng() * 0.06);
     p.accX[index] = 0;
     p.accY[index] = 0;
     p.accZ[index] = 0;
@@ -635,66 +613,111 @@ export class PhysicsEngine {
   }
 
   /**
-   * Tidal stripping: when a star passes inside r_Roche = 2.44 * R_star * (M_BH / M_star)^(1/3),
-   * it sheds luminous test particles along the BH-star tidal axis.
+   * Stretch along the strongest radial tide. Compare 2GM/r³ to the star's
+   * restoring frequency squared Gm/R³. This is a bounded equilibrium model,
+   * not a fluid solver. The renderer compresses both short axes by 1/√stretch.
    */
+  tidalField(star: MassiveBody): TidalField | null {
+    if (!this.config.enableTidalDisruption || !star.active || star.kind !== 'star' ||
+        star.mass <= 0 || star.radius <= 0) return null;
+    const G = this.config.G;
+    if (G <= 0) return null;
+    let field: TidalField | null = null;
+    for (const bh of this.bodies) {
+      if (!bh.active || bh.kind !== 'black_hole') continue;
+      const dx = bh.posX - star.posX;
+      const dy = bh.posY - star.posY;
+      const dz = bh.posZ - star.posZ;
+      const distance = Math.hypot(dx, dy, dz);
+      if (distance <= bh.radius || distance === 0) continue;
+      const gradient = 2 * G * bh.mass / distance ** 3;
+      if (field && gradient <= field.gradient) continue;
+      const restoring = G * star.mass / star.radius ** 3;
+      field = {
+        source: bh,
+        x: dx / distance, y: dy / distance, z: dz / distance,
+        stretch: 1 / Math.max(0.4, 1 - gradient / restoring),
+        distance,
+        roche: 2.44 * star.radius * Math.cbrt(bh.mass / star.mass),
+        gradient,
+      };
+    }
+    return field;
+  }
+
   private processTidalDisruption(dt: number): void {
-    const bodies = this.bodies;
-    const n = bodies.length;
-    for (let i = 0; i < n; i++) {
-      const star = bodies[i];
-      if (!star.active || star.kind !== 'star' || star.mass <= 0.05) continue;
-
-      for (let j = 0; j < n; j++) {
-        const bh = bodies[j];
-        if (!bh.active || bh.kind !== 'black_hole') continue;
-
-        const dx = bh.posX - star.posX;
-        const dy = bh.posY - star.posY;
-        const dz = bh.posZ - star.posZ;
-        const r = Math.hypot(dx, dy, dz);
-
-        const roche = 2.44 * star.radius * Math.cbrt(bh.mass / Math.max(star.mass, 0.01));
-        if (r < roche && r > bh.radius * 1.2) {
-          const severity = Math.min(1, (roche - r) / roche);
-          const emitCount = Math.min(14, Math.max(1, Math.floor(severity * 10 * (dt * 60))));
-          const nx = dx / r;
-          const ny = dy / r;
-          const nz = dz / r;
-
-          const particleMass = 1e-4;
-          for (let k = 0; k < emitCount; k++) {
-            const slot = this.particles.acquireSlot(this.targetParticleCount);
-            const sign = k % 2 === 0 ? 1 : -1;
-            const spread = star.radius * (0.8 + this.rng() * 0.6);
-            const jx = (this.rng() - 0.5) * star.radius * 0.5;
-            const jy = (this.rng() - 0.5) * star.radius * 0.5;
-            const jz = (this.rng() - 0.5) * star.radius * 0.5;
-
-            const px = star.posX + nx * sign * spread + jx;
-            const py = star.posY + ny * sign * spread + jy;
-            const pz = star.posZ + nz * sign * spread + jz;
-
-            const kick = 0.25 * severity;
-            const vx = star.velX + nx * sign * kick + (this.rng() - 0.5) * 0.15;
-            const vy = star.velY + ny * sign * kick + (this.rng() - 0.5) * 0.15;
-            const vz = star.velZ + nz * sign * kick + (this.rng() - 0.5) * 0.15;
-
-            this.particles.setParticle(
-              slot,
-              px,
-              py,
-              pz,
-              vx,
-              vy,
-              vz,
-              Math.min(18000, star.colorTemp * 1.35),
-              particleMass,
-              PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL
-            );
-            star.mass = Math.max(0.05, star.mass - particleMass);
-          }
+    const p = this.particles;
+    for (const star of this.bodies) {
+      const tide = this.tidalField(star);
+      if (!tide || tide.distance >= tide.roche) continue;
+      // Approximate overflow on a stellar dynamical time. When the radial
+      // tide exceeds self-gravity no equilibrium remnant remains.
+      const dynamicalTime = Math.sqrt(star.radius ** 3 / (this.config.G * star.mass));
+      const overflow = 1 - tide.distance / tide.roche;
+      const disrupted = tide.gradient * dynamicalTime ** 2 >= 1;
+      const pairs = Math.min(disrupted ? 128 : 1, Math.floor((p.capacity - p.aliveCount) / 2));
+      if (pairs === 0) continue;
+      const fraction = disrupted ? 1 : Math.min(1, overflow ** 2 * dt / dynamicalTime);
+      const mass = Math.fround(star.mass * fraction / (2 * pairs));
+      if (mass <= 0) continue;
+      // The rotating star passes tangential momentum to the two streams.
+      // Approximate partial corotation at half the instantaneous orbital rate.
+      const vx = star.velX - tide.source.velX;
+      const vy = star.velY - tide.source.velY;
+      const vz = star.velZ - tide.source.velZ;
+      const vr = vx * tide.x + vy * tide.y + vz * tide.z;
+      // Keep the mirrored tips inside the wall. Reserve a Float32 rounding
+      // margin when the star itself grazes the boundary.
+      const room = SCENE_RADIUS - 1e-4 - Math.hypot(star.posX, star.posY, star.posZ);
+      if (room <= 0) continue;
+      const length = Math.min(star.radius * tide.stretch, room);
+      // A finite cross-section prevents all of the core mass collapsing
+      // onto a line when the bound star becomes self-gravitating gas.
+      const width = Math.min(star.radius / Math.sqrt(tide.stretch), room);
+      const leg = Math.hypot(tide.x, tide.z);
+      const ux = leg > 0 ? tide.z / leg : 1;
+      const uz = leg > 0 ? -tide.x / leg : 0;
+      let emitted = 0;
+      for (; emitted < pairs; emitted++) {
+        // Pool recycling can suggest a live slot. Never erase its mass.
+        const near = p.acquireSlot(p.capacity);
+        const far = p.acquireSlot(p.capacity);
+        if (near === far || ((p.flags[near] | p.flags[far]) & PARTICLE_FLAG_ALIVE)) break;
+        // Before breakup, shed pairs at the tips. Release the interior in
+        // mirrored layers upon disruption, conserving source momentum.
+        const layer = disrupted ? (emitted + 0.5) / pairs : 1;
+        const tip = length * layer;
+        const kick = tide.gradient * star.radius * dynamicalTime * layer;
+        const angle = disrupted ? this.rng() * 2 * Math.PI : 0;
+        const spread = disrupted ? width * Math.sqrt((1 - layer ** 2) * this.rng()) : 0;
+        const u = spread * Math.cos(angle), v = spread * Math.sin(angle);
+        const sx = tide.x * tip + u * ux + v * tide.y * uz;
+        const sy = tide.y * tip + v * (tide.z * ux - tide.x * uz);
+        const sz = tide.z * tip + u * uz - v * tide.y * ux;
+        const spin = 0.5 * tip / tide.distance;
+        this.tidal.push(near, far);
+        for (const sign of [1, -1]) {
+          p.setParticle(
+            sign === 1 ? near : far,
+            star.posX + sign * sx,
+            star.posY + sign * sy,
+            star.posZ + sign * sz,
+            star.velX + sign * (tide.x * kick - spin * (vx - vr * tide.x)),
+            star.velY + sign * (tide.y * kick - spin * (vy - vr * tide.y)),
+            star.velZ + sign * (tide.z * kick - spin * (vz - vr * tide.z)),
+            Math.min(18000, star.colorTemp * 1.35),
+            mass,
+            PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL
+          );
         }
+      }
+      if (emitted === pairs && disrupted) {
+        star.active = false;
+        star.mass = 0;
+      } else {
+        const lost = 2 * mass * emitted;
+        star.radius *= Math.cbrt(1 - lost / star.mass);
+        star.mass -= lost;
       }
     }
   }
@@ -703,6 +726,7 @@ export class PhysicsEngine {
    * Apply a localized kinetic/gravitational impulse to particles within a radius.
    */
   applyImpulse(params: ImpulseParams): number {
+    this.flushBulkDrift();
     const p = this.particles;
     const count = p.count;
     const r2Max = params.radius * params.radius;
@@ -943,6 +967,15 @@ export class PhysicsEngine {
       x += b.posX * b.mass;
       y += b.posY * b.mass;
       z += b.posZ * b.mass;
+    }
+    const p = this.particles;
+    for (let i = 0; i < p.count; i++) {
+      if (!(p.flags[i] & PARTICLE_FLAG_ALIVE)) continue;
+      const m = p.mass[i];
+      x += p.posX[i] * m;
+      y += p.posY[i] * m;
+      z += p.posZ[i] * m;
+      totalM += m;
     }
     if (totalM <= 0) return [0, 0, 0];
     return [x / totalM, y / totalM, z / totalM];

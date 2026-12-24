@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SCENE_RADIUS } from '../physics/types.ts';
 import { PhysicsEngine } from '../physics/engine.ts';
 import type { BodyKind, ImpulseMode, MassiveBody } from '../physics/types.ts';
 import { RelativisticRenderer } from '../render/pipeline.ts';
@@ -106,12 +107,23 @@ export class InteractionController {
     );
     this.raycaster.setFromCamera(this.ndc, this.renderer.camera);
 
+    const starDistance = this.renderer.tracedStarDistance(this.ndc);
     let best: MassiveBody | null = null;
     let bestDist = Infinity;
     const center = new THREE.Vector3();
 
     for (const b of this.engine.bodies) {
       if (!b.active) continue;
+      if (starDistance !== null) {
+        if (b.kind === 'star') {
+          if (starDistance < bestDist) {
+            best = b;
+            bestDist = starDistance;
+          }
+          continue;
+        }
+        if (b.kind === 'black_hole' && Number.isFinite(starDistance)) continue;
+      }
       center.set(b.posX, b.posY, b.posZ);
       const hitRadius = Math.max(b.kind === 'black_hole' ? b.radius * 2.2 : b.radius * 1.8, 1.3);
       const distToRay = this.raycaster.ray.distanceToPoint(center);
@@ -132,7 +144,7 @@ export class InteractionController {
     this.pointerDownY = e.clientY;
 
     if (this.tool === 'spawn') {
-      if (this.getPlaneHit(e, this.spawnOrigin)) {
+      if (this.getPlaneHit(e, this.spawnOrigin) && this.spawnOrigin.length() <= SCENE_RADIUS) {
         this.isSpawning = true;
         this.spawnCurrent.copy(this.spawnOrigin);
         this.updateTrajectoryPreview();

@@ -1,8 +1,8 @@
 import { PhysicsEngine, createSeededRng } from '../physics/engine.ts';
 import { PARTICLE_FLAG_ALIVE } from '../physics/particlePool.ts';
-import { circularOrbitalSpeed } from '../physics/types.ts';
+import { circularOrbitalSpeed, DEFAULT_PARTICLE_COUNT } from '../physics/types.ts';
 
-export type ScenePresetId = 'gargantua' | 'binary' | 'tidal_collision';
+export type ScenePresetId = 'gargantua' | 'binary' | 'tidal_collision' | 'cloud';
 
 export interface ScenePresetInfo {
   id: ScenePresetId;
@@ -32,6 +32,13 @@ export const SCENE_PRESETS: readonly ScenePresetInfo[] = [
     title: 'Tidal Collision',
     subtitle: 'Гравитационное сближение двух скоплений с формированием приливных хвостов',
     defaultCameraPos: [0, 26, 56],
+    defaultCameraTarget: [0, 0, 0],
+  },
+  {
+    id: 'cloud',
+    title: 'Gas Collapse',
+    subtitle: 'Rotating cold cloud with self-gravity and no central body',
+    defaultCameraPos: [0, 8, 20],
     defaultCameraTarget: [0, 0, 0],
   },
 ];
@@ -79,7 +86,8 @@ function populateDiskParticles(
   thickness: number,
   spinDir: number,
   rng: () => number,
-  baseTemp: number = 6500
+  baseTemp: number,
+  massFraction = 1
 ): void {
   const { t1x, t1y, t1z, t2x, t2y, t2z } = buildBasis(normal[0], normal[1], normal[2]);
   const nLen = Math.hypot(normal[0], normal[1], normal[2]) || 1;
@@ -87,6 +95,8 @@ function populateDiskParticles(
   const ny = normal[1] / nLen;
   const nz = normal[2] / nLen;
 
+  // 25k parcels at the original 1e-4 mass, independent of resolution.
+  const parcelMass = 2.5 * massFraction / count;
   const G = engine.config.G;
   const c = engine.config.c;
   const usePW = engine.config.usePaczynskiWiita;
@@ -134,7 +144,7 @@ function populateDiskParticles(
       vy,
       vz,
       temp,
-      1e-4,
+      parcelMass,
       PARTICLE_FLAG_ALIVE
     );
   }
@@ -143,10 +153,32 @@ function populateDiskParticles(
 export function loadScenePreset(
   engine: PhysicsEngine,
   presetId: ScenePresetId,
-  particleCount: number = 25_000
+  particleCount: number = DEFAULT_PARTICLE_COUNT
 ): ScenePresetInfo {
-  const clampedCount = Math.max(2000, Math.min(50_000, Math.floor(particleCount)));
+  const clampedCount = Math.min(engine.particles.capacity, Math.max(2000, Math.floor(particleCount)));
   engine.targetParticleCount = clampedCount;
+
+  if (presetId === 'cloud') {
+    engine.reset(404);
+    const rng = createSeededRng(404);
+    // A broad rotating envelope and three overdensities. No central attractor,
+    // inward velocity or imposed paths. Only the gas supplies the acceleration.
+    const centers = [[-2.6, 0.5, 0.7], [2.1, -0.8, 1.4], [0.5, 0.3, -2.1]];
+    const cloudMass = 6;
+    const omega = 0.35 * Math.sqrt(engine.config.G * cloudMass / 6 ** 3);
+    for (let i = 0; i < clampedCount; i++) {
+      const core = i % 5 < 3 ? centers[i % 5] : null;
+      const spread = core ? 0.85 : 2.8;
+      const x = (core?.[0] ?? 0) + spread * gaussianRand(rng);
+      const y = (core?.[1] ?? 0) + spread * gaussianRand(rng) * 0.7;
+      const z = (core?.[2] ?? 0) + spread * gaussianRand(rng);
+      engine.particles.setParticle(
+        i, x, y, z, omega * z, 0, -omega * x, 2800, cloudMass / clampedCount
+      );
+    }
+    engine.initializeState();
+    return SCENE_PRESETS[3];
+  }
 
   if (presetId === 'gargantua') {
     engine.reset(101);
@@ -156,29 +188,34 @@ export function loadScenePreset(
     const mStar = 0.55;
     const totalM = mBH + mStar;
 
-    // Elliptical star orbit: apoapsis r_a = 23, periapsis r_p = 7.4 (just grazing Roche limit ~7.2)
-    const rApo = 23.0;
-    const rPeri = 7.4;
-    const a = 0.5 * (rApo + rPeri);
-    const vApoRel = Math.sqrt(engine.config.G * totalM * (2 / rApo - 1 / a));
-
-    // Place in barycentric frame so total momentum = 0
-    const bhX = -(mStar / totalM) * rApo;
-    const starX = (mBH / totalM) * rApo;
-    const bhVz = -(mStar / totalM) * vApoRel;
-    const starVz = (mBH / totalM) * vApoRel;
+    // Inclined Kepler ellipse, starting inbound 120° before pericenter.
+    // The first passage crosses the fluid Roche limit (~7.4) above the disk.
+    const a = 12;
+    const e = 1 - 3.5 / a;
+    const p = a * (1 - e * e);
+    const anomaly = -2 * Math.PI / 3;
+    const cos = Math.cos(anomaly);
+    const sin = Math.sin(anomaly);
+    const r = p / (1 + e * cos);
+    const speed = Math.sqrt(engine.config.G * totalM / p);
+    // Orthonormal periapsis and transverse directions in the orbital plane.
+    const position = (u: number, v: number) => r * (cos * u + sin * v);
+    const velocity = (u: number, v: number) => speed * (-sin * u + (e + cos) * v);
+    const state = (fraction: number) => ({
+      posX: fraction * position(-0.48, -0.8),
+      posY: fraction * position(0.64, -0.6),
+      posZ: fraction * position(0.6, 0),
+      velX: fraction * velocity(-0.48, -0.8),
+      velY: fraction * velocity(0.64, -0.6),
+      velZ: fraction * velocity(0.6, 0),
+    });
 
     const bh = engine.addBody({
       name: 'Gargantua A*',
       kind: 'black_hole',
       mass: mBH,
       radius: 2.0,
-      posX: bhX,
-      posY: 0,
-      posZ: 0,
-      velX: 0,
-      velY: 0,
-      velZ: bhVz,
+      ...state(-mStar / totalM),
       colorTemp: 7200,
       diskNormalX: 0.06,
       diskNormalY: 0.997,
@@ -193,12 +230,7 @@ export function loadScenePreset(
       kind: 'star',
       mass: mStar,
       radius: 0.85,
-      posX: starX,
-      posY: 1.4,
-      posZ: 0,
-      velX: 0,
-      velY: -0.05,
-      velZ: starVz,
+      ...state(mBH / totalM),
       colorTemp: 7600,
       diskNormalX: 0,
       diskNormalY: 1,
@@ -211,7 +243,8 @@ export function loadScenePreset(
     populateDiskParticles(
       engine,
       0,
-      clampedCount,
+      // Retain room for both debris streams even at maximum disk resolution.
+      Math.min(clampedCount, Math.floor(0.96 * engine.particles.capacity)),
       { x: bh.posX, y: bh.posY, z: bh.posZ, vx: bh.velX, vy: bh.velY, vz: bh.velZ, mass: bh.mass, isBH: true },
       [bh.diskNormalX, bh.diskNormalY, bh.diskNormalZ],
       bh.radius * 3.15, // Just outside r_ISCO = 3 R_s
@@ -298,7 +331,7 @@ export function loadScenePreset(
       0.85,
       1,
       rng,
-      6000
+      6000, 0.70
     );
 
     populateDiskParticles(
@@ -312,7 +345,7 @@ export function loadScenePreset(
       0.32,
       1,
       rng,
-      8200
+      8200, 0.18
     );
 
     populateDiskParticles(
@@ -326,7 +359,7 @@ export function loadScenePreset(
       0.28,
       1,
       rng,
-      6800
+      6800, 0.12
     );
 
     engine.initializeState();
@@ -410,7 +443,7 @@ export function loadScenePreset(
     0.5,
     1,
     rng,
-    7800
+    7800, 0.56
   );
 
   populateDiskParticles(
@@ -424,7 +457,7 @@ export function loadScenePreset(
     0.45,
     -1,
     rng,
-    5400
+    5400, 0.44
   );
 
   engine.initializeState();

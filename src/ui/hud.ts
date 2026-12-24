@@ -1,5 +1,5 @@
 import { PhysicsEngine } from '../physics/engine.ts';
-import type { BodyKind, ImpulseMode, MassiveBody } from '../physics/types.ts';
+import { DEFAULT_PARTICLE_COUNT, MAX_PARTICLES, SCENE_RADIUS, type BodyKind, type ImpulseMode, type MassiveBody } from '../physics/types.ts';
 import { RelativisticRenderer } from '../render/pipeline.ts';
 import { SCENE_PRESETS, type ScenePresetId } from '../scenes/presets.ts';
 import { CameraController, type CameraMode } from '../controls/cameraController.ts';
@@ -68,6 +68,8 @@ export class HudController {
   private elParticles!: HTMLElement;
   private elDrift!: HTMLElement;
   private elModel!: HTMLElement;
+  private elDistance!: HTMLElement;
+  private elMass!: HTMLElement;
   private elPauseBtn!: HTMLButtonElement;
   private elInspector!: HTMLElement;
   private elInspectorBody!: HTMLElement;
@@ -136,17 +138,25 @@ export class HudController {
               <span class="metric-label">DRS</span>
               <span class="metric-value" id="tel-drs">100%</span>
             </div>
-            <div class="metric-item" title="Активные тестовые частицы (SoA Float32Array)">
-              <span class="metric-label">Частицы</span>
-              <span class="metric-value" id="tel-particles">25 000</span>
+            <div class="metric-item" title="Активні частинки газу та припливні потоки">
+              <span class="metric-label">Газ</span>
+              <span class="metric-value" id="tel-particles">${DEFAULT_PARTICLE_COUNT.toLocaleString('uk-UA')}</span>
             </div>
-            <div class="metric-item" title="Относительный дрейф полной механической энергии массивных тел |ΔE / E₀|">
-              <span class="metric-label">ΔE / E₀</span>
+            <div class="metric-item" title="Відносна зміна енергії масивних тіл без газу. Під час обміну масою енергія тіл змінюється.">
+              <span class="metric-label">|ΔE/E₀| тіл</span>
               <span class="metric-value good" id="tel-drift">0.00e+0</span>
             </div>
-            <div class="metric-item" title="Текущая гравитационная модель в ближней зоне ЧД">
+            <div class="metric-item" title="Тяжіння газу й тіл у поточній сцені">
               <span class="metric-label">Модель</span>
-              <span class="metric-value" id="tel-model">Пачинский–Виита (ISCO=3Rs)</span>
+              <span class="metric-value" id="tel-model">—</span>
+            </div>
+            <div class="metric-item" title="Маса чорної діри та кількість поглинутих частинок">
+              <span class="metric-label">Маса ЧД · захоплено</span>
+              <span class="metric-value" id="tel-mass">—</span>
+            </div>
+            <div class="metric-item" title="Відстань камери від центра сцени. Радіус сцени дорівнює 500 початковим радіусам Шварцшильда в Gargantua Lab.">
+              <span class="metric-label">Камера · межа</span>
+              <span class="metric-value" id="tel-distance">—</span>
             </div>
           </div>
         </div>
@@ -175,10 +185,10 @@ export class HudController {
 
         <div class="panel-body">
           <div class="control-group">
-            <div class="section-title">Чёрная дыра и диск</div>
+            <div class="section-title" id="gas-title">Чорна діра й диск</div>
 
-            <div class="control-row" title="Масса главной ЧД (влияет на R_s = 2GM/c² и орбитальные скорости)">
-              <div class="control-row-head"><span>Масса главной ЧД</span><span class="control-val" id="val-mass">25.0</span></div>
+            <div class="control-row" title="Маса вибраного тіла або головної чорної діри">
+              <div class="control-row-head"><span id="mass-label">Маса чорної діри</span><span class="control-val" id="val-mass">25.0</span></div>
               <input type="range" id="ctl-mass" min="5" max="60" step="0.5" value="25" />
             </div>
 
@@ -192,9 +202,9 @@ export class HudController {
               <input type="range" id="ctl-density" min="0.2" max="2.5" step="0.05" value="${r.diskDensity}" />
             </div>
 
-            <div class="control-row" title="Число тестовых N-Body частиц (2 000 – 50 000)">
-              <div class="control-row-head"><span>Число частиц</span><span class="control-val" id="val-pcount">25 000</span></div>
-              <input type="range" id="ctl-pcount" min="2000" max="50000" step="1000" value="25000" />
+            <div class="control-row" title="Кількість частинок газу на початку сцени">
+              <div class="control-row-head"><span>Частинки газу</span><span class="control-val" id="val-pcount">${DEFAULT_PARTICLE_COUNT.toLocaleString('uk-UA')}</span></div>
+              <input type="range" id="ctl-pcount" min="2000" max="${MAX_PARTICLES}" step="1000" value="${DEFAULT_PARTICLE_COUNT}" />
             </div>
 
             <div class="control-row" title="Вертикальная толщина аккреционного диска">
@@ -221,7 +231,7 @@ export class HudController {
           <div class="control-group" data-advanced-only="true" style="display:none;">
             <div class="section-title">Физическая модель</div>
             <div class="model-note">
-              Приближение: попарный Ньютон для массивных тел + псевдо-ньютоновский потенциал Пачинского–Вииты для частиц вблизи ЧД (честный r_ISCO = 3 R_s, не точная метрика Керра ОТО).
+              Газ і масивні тіла притягуються взаємно. Біля чорної діри можна змінити закон тяжіння для газу. Радіус сцени — ${SCENE_RADIUS} одиниць. Під час зіткнення з межею тіло або частинка відбивається без зміни модуля швидкості в напрямку випадкової точки в центральній чверті радіуса. Для однакових стартових умов послідовність напрямків відтворюється.
             </div>
 
             <label class="toggle-row" title="Переключает потенциал Пачинского–Вииты a = -GM/(r-Rs)² в ближней зоне ЧД">
@@ -229,8 +239,8 @@ export class HudController {
               <input type="checkbox" id="ctl-pw" ${p.usePaczynskiWiita ? 'checked' : ''} />
             </label>
 
-            <label class="toggle-row" title="Переиспользовать поглощённые частицы во внешних потоках аккреции">
-              <span>Подпитка аккреции</span>
+            <label class="toggle-row" title="Після захоплення додавати новий газ із зовнішнього джерела">
+              <span>Зовнішнє живлення диска</span>
               <input type="checkbox" id="ctl-feed" ${p.enableAccretionFeed ? 'checked' : ''} />
             </label>
 
@@ -265,7 +275,7 @@ export class HudController {
 
             <div class="control-row" title="Скорость свободного полёта камеры (WASD + QE)">
               <div class="control-row-head"><span>Скорость камеры</span><span class="control-val" id="val-camspeed">${this.cameraCtrl.moveSpeed.toFixed(0)}</span></div>
-              <input type="range" id="ctl-camspeed" min="5" max="60" step="1" value="${this.cameraCtrl.moveSpeed}" />
+              <input type="range" id="ctl-camspeed" min="2" max="120" step="1" value="${this.cameraCtrl.moveSpeed}" />
             </div>
 
             <label class="toggle-row" title="Автоматическое масштабирование разрешения Pass 1 (0.5x–1.0x) для удержания 60 FPS">
@@ -334,7 +344,7 @@ export class HudController {
 
         <div class="glass-bar" title="Режимы камеры">
           <button class="btn active" data-cam="orbit" title="Орбитальная камера (ЛКМ вращение, ПКМ сдвиг, колесо зум)">Орбита</button>
-          <button class="btn" data-cam="free" title="Свободный полёт (WASD + QE + мышь)">Полёт</button>
+          <button class="btn" data-cam="free" title="Вільний політ · WASD та Q/E · Shift прискорює вчетверо">Полёт</button>
           <button class="btn" data-cam="static" title="Фиксированная точка с прицелом на объект">Статика</button>
           <button class="btn" data-cam="cinematic" title="Автопилот с пролётом над экватором для линзирования">Автопилот</button>
         </div>
@@ -353,6 +363,8 @@ export class HudController {
     this.elParticles = this.q('#tel-particles');
     this.elDrift = this.q('#tel-drift');
     this.elModel = this.q('#tel-model');
+    this.elDistance = this.q('#tel-distance');
+    this.elMass = this.q('#tel-mass');
     this.elPauseBtn = this.q('#btn-pause') as HTMLButtonElement;
     this.elInspector = this.q('#body-inspector');
     this.elInspectorBody = this.q('#insp-content');
@@ -408,8 +420,9 @@ export class HudController {
     bindRange('#ctl-timescale', '#val-timescale', (v) => `${v.toFixed(2)}x`, (v) => {
       this.engine.config.timeScale = v;
     });
-    bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(1), (v) => {
-      const target = this.selectedBody ?? this.engine.bodies.find((b) => b.kind === 'black_hole');
+    bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(4), (v) => {
+      const target = this.selectedBody?.active ? this.selectedBody
+        : this.engine.bodies.find((b) => b.active && b.kind === 'black_hole');
       if (target) {
         target.mass = v;
         this.engine.syncBlackHoleRadii();
@@ -459,9 +472,14 @@ export class HudController {
       }
     });
 
-    // Toggles
+    // Recompute accelerations before the next half-kick, including manual
+    // stepping from pause. Only do the full solve on committed slider edits.
+    for (const id of ['#ctl-mass', '#ctl-g']) {
+      this.q(id).addEventListener('change', () => this.engine.initializeState());
+    }
     (this.q('#ctl-pw') as HTMLInputElement).addEventListener('change', (e) => {
       this.engine.config.usePaczynskiWiita = (e.target as HTMLInputElement).checked;
+      this.engine.initializeState();
     });
     (this.q('#ctl-feed') as HTMLInputElement).addEventListener('change', (e) => {
       this.engine.config.enableAccretionFeed = (e.target as HTMLInputElement).checked;
@@ -611,9 +629,24 @@ export class HudController {
     this.elInspector.classList.toggle('visible', body !== null);
     if (body) {
       this.q('#insp-title').textContent = `${body.name} (${body.kind})`;
-      const massInput = this.q('#ctl-mass') as HTMLInputElement;
-      massInput.value = String(Math.min(60, Math.max(5, body.mass)));
-      this.q('#val-mass').textContent = body.mass.toFixed(1);
+    }
+    this.syncMatterControls();
+  }
+
+  private syncMatterControls(): void {
+    const hole = this.engine.bodies.find((b) => b.active && b.kind === 'black_hole');
+    const body = this.selectedBody?.active ? this.selectedBody : hole;
+    const mass = this.q('#ctl-mass') as HTMLInputElement;
+    const stellar = body && body.kind !== 'black_hole';
+    this.q('#mass-label').textContent = stellar ? 'Маса вибраного тіла' : 'Маса чорної діри';
+    mass.min = stellar ? '0.01' : '5';
+    mass.step = stellar ? '0.01' : '0.5';
+    mass.value = String(body?.mass ?? 5);
+    this.q('#val-mass').textContent = body?.mass.toFixed(4) ?? '—';
+    mass.closest<HTMLElement>('.control-row')!.style.display = body ? '' : 'none';
+    this.q('#gas-title').textContent = hole ? 'Чорна діра й диск' : 'Самогравітація газу';
+    for (const id of ['horizon', 'density', 'thick', 'temp', 'doppler', 'feed', 'tidal', 'pw']) {
+      this.q('#ctl-' + id).closest<HTMLElement>('.control-row, .toggle-row')!.style.display = hole ? '' : 'none';
     }
   }
 
@@ -622,12 +655,17 @@ export class HudController {
     this.elFps.textContent = `${Math.round(fps)}`;
     this.elFps.className = `metric-value ${fps >= 50 ? 'good' : fps >= 30 ? 'warn' : ''}`;
     this.elDrs.textContent = `${Math.round(this.renderer.drsScale * 100)}%`;
-    this.elParticles.textContent = metrics.activeParticles.toLocaleString('ru-RU');
-    this.elDrift.textContent = metrics.relativeEnergyDrift.toExponential(2);
-    this.elDrift.className = `metric-value ${metrics.relativeEnergyDrift < 1e-3 ? 'good' : 'warn'}`;
-    this.elModel.textContent = this.engine.config.usePaczynskiWiita
-      ? 'Пачинский–Виита (ISCO=3Rs)'
-      : 'Ньютон 1/r²';
+    this.elParticles.textContent = metrics.activeParticles.toLocaleString('uk-UA');
+    const hole = this.selectedBody?.active && this.selectedBody.kind === 'black_hole'
+      ? this.selectedBody : this.engine.bodies.find((b) => b.active && b.kind === 'black_hole');
+    this.elMass.parentElement!.style.display = hole ? '' : 'none';
+    this.elMass.textContent = hole ? `${hole.mass.toFixed(4)} · ${hole.absorbedCount}` : '';
+    this.elDrift.textContent = metrics.initialEnergy ? metrics.relativeEnergyDrift.toExponential(2) : '—';
+    this.elDrift.className = 'metric-value';
+    this.elModel.textContent = !hole ? 'Самогравітація'
+      : this.engine.config.usePaczynskiWiita ? 'Пачинський–Віїта' : 'Ньютон';
+    this.elDistance.textContent = `${this.renderer.camera.position.length().toFixed(1)} / ${SCENE_RADIUS}`;
+    this.q('#val-mass').textContent = (this.selectedBody ?? hole)?.mass.toFixed(4) ?? '—';
 
     if (this.fileAudio.isPlaying()) {
       this.elAudioSeek.value = String(this.fileAudio.getProgress());
@@ -637,7 +675,7 @@ export class HudController {
       const b = this.selectedBody;
       const speed = Math.hypot(b.velX, b.velY, b.velZ);
       this.elInspectorBody.innerHTML = `
-        <div class="inspector-kv"><span>Масса:</span><strong>${b.mass.toFixed(3)}</strong></div>
+        <div class="inspector-kv"><span>Маса</span><strong>${b.mass.toFixed(4)}</strong></div>
         <div class="inspector-kv"><span>${b.kind === 'black_hole' ? 'Радиус R_s:' : 'Радиус:'}</span><strong>${b.radius.toFixed(3)}</strong></div>
         <div class="inspector-kv"><span>Позиция:</span><strong>${b.posX.toFixed(1)}, ${b.posY.toFixed(1)}, ${b.posZ.toFixed(1)}</strong></div>
         <div class="inspector-kv"><span>Скорость |v|:</span><strong>${speed.toFixed(3)} (v/c=${(speed / this.engine.config.c).toFixed(2)})</strong></div>

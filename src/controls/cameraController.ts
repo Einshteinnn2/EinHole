@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SCENE_RADIUS } from '../physics/types.ts';
 
 export type CameraMode = 'orbit' | 'free' | 'static' | 'cinematic';
 
@@ -22,6 +23,8 @@ export class CameraController {
   private yaw = 0;
   private pitch = -0.22;
   private readonly velocity = new THREE.Vector3();
+  private readonly cinematicPosition = new THREE.Vector3();
+  private readonly clearKeys = () => this.keys.clear();
   private readonly keys = new Set<string>();
 
   // Cinematic autopilot state
@@ -64,13 +67,14 @@ export class CameraController {
     domElement.addEventListener('wheel', this.onWheelBound, { passive: false });
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
+    window.addEventListener('blur', this.clearKeys);
     domElement.addEventListener('contextmenu', this.onContextMenuBound);
   }
 
   setView(pos: [number, number, number], target: [number, number, number]): void {
     this.target.set(target[0], target[1], target[2]);
     this.desiredTarget.copy(this.target);
-    this.camera.position.set(pos[0], pos[1], pos[2]);
+    this.camera.position.set(pos[0], pos[1], pos[2]).clampLength(0, SCENE_RADIUS);
 
     const offset = this.camera.position.clone().sub(this.target);
     this.radius = Math.max(4, offset.length());
@@ -87,7 +91,7 @@ export class CameraController {
   }
 
   setTarget(x: number, y: number, z: number): void {
-    this.desiredTarget.set(x, y, z);
+    this.desiredTarget.set(x, y, z).clampLength(0, SCENE_RADIUS);
   }
 
   setMode(mode: CameraMode): void {
@@ -106,6 +110,7 @@ export class CameraController {
       this.desiredPhi = this.phi;
     } else if (mode === 'cinematic') {
       this.cinematicBaseRadius = Math.max(18, this.camera.position.distanceTo(this.target));
+      this.desiredRadius = this.cinematicBaseRadius;
     }
   }
 
@@ -156,11 +161,11 @@ export class CameraController {
     e.preventDefault();
     if (this.mode === 'orbit' || this.mode === 'cinematic') {
       const factor = Math.exp(e.deltaY * 0.0011);
-      this.desiredRadius = THREE.MathUtils.clamp(this.desiredRadius * factor, 4.5, 220);
+      this.desiredRadius = THREE.MathUtils.clamp(this.desiredRadius * factor, 4.5, SCENE_RADIUS + this.target.length());
       this.cinematicBaseRadius = this.desiredRadius;
     } else if (this.mode === 'free') {
       const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-      this.camera.position.addScaledVector(forward, -e.deltaY * 0.02);
+      this.camera.position.addScaledVector(forward, -e.deltaY * 0.02).clampLength(0, SCENE_RADIUS);
     }
   }
 
@@ -178,7 +183,9 @@ export class CameraController {
   update(dt: number): void {
     const safeDt = Math.min(dt, 0.05);
     const damp = 1 - Math.exp(-8.5 * safeDt);
-    this.target.lerp(this.desiredTarget, damp);
+    // Follow fast bodies and focus changes at a bounded speed.
+    const distance = this.target.distanceTo(this.desiredTarget);
+    this.target.lerp(this.desiredTarget, Math.min(damp, 160 * safeDt / Math.max(distance, 1e-6)));
 
     if (this.mode === 'orbit') {
       this.radius += (this.desiredRadius - this.radius) * damp;
@@ -190,7 +197,7 @@ export class CameraController {
         this.target.x + this.radius * sinPhi * Math.sin(this.theta),
         this.target.y + this.radius * Math.cos(this.phi),
         this.target.z + this.radius * sinPhi * Math.cos(this.theta)
-      );
+      ).clampLength(0, SCENE_RADIUS);
       this.camera.lookAt(this.target);
     } else if (this.mode === 'free') {
       const euler = new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ');
@@ -208,13 +215,18 @@ export class CameraController {
       if (this.keys.has('KeyE')) accel.add(up);
       if (this.keys.has('KeyQ')) accel.sub(up);
 
-      const speedMul = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 2.4 : 1.0;
+      const speedMul = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 4.0 : 1.0;
       if (accel.lengthSq() > 0) {
         accel.normalize().multiplyScalar(this.moveSpeed * speedMul);
       }
 
       this.velocity.lerp(accel, 1 - Math.exp(-6.0 * safeDt));
-      this.camera.position.addScaledVector(this.velocity, safeDt);
+      const pos = this.camera.position.addScaledVector(this.velocity, safeDt);
+      if (pos.lengthSq() > SCENE_RADIUS * SCENE_RADIUS) {
+        pos.setLength(SCENE_RADIUS);
+        // Retain tangential flight and remove outward momentum without bounce.
+        this.velocity.addScaledVector(pos, -Math.max(0, pos.dot(this.velocity)) / pos.lengthSq());
+      }
     } else if (this.mode === 'static') {
       this.camera.lookAt(this.target);
     } else if (this.mode === 'cinematic') {
@@ -225,11 +237,12 @@ export class CameraController {
       const r = this.cinematicBaseRadius * (0.9 + 0.14 * Math.cos(this.cinematicTime * 0.19));
 
       const cosE = Math.cos(elev);
-      this.camera.position.set(
+      this.cinematicPosition.set(
         this.target.x + r * cosE * Math.sin(angle),
         this.target.y + r * Math.sin(elev),
         this.target.z + r * cosE * Math.cos(angle)
-      );
+      ).clampLength(0, SCENE_RADIUS);
+      this.camera.position.lerp(this.cinematicPosition, 1 - Math.exp(-3.0 * safeDt));
       this.camera.lookAt(this.target);
     }
   }
@@ -241,6 +254,7 @@ export class CameraController {
     this.domElement.removeEventListener('wheel', this.onWheelBound);
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
+    window.removeEventListener('blur', this.clearKeys);
     this.domElement.removeEventListener('contextmenu', this.onContextMenuBound);
   }
 }
