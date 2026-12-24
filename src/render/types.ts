@@ -55,7 +55,7 @@ export const DEFAULT_RENDER_SETTINGS: RenderSettings = {
   exposure: 1.08,
   fov: 50,
   drsEnabled: true,
-  drsMinScale: 0.5,
+  drsMinScale: 0.4,
   drsMaxScale: 1.0,
   detail: 1,
   particleOpacity: 0.85,

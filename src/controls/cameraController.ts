@@ -63,9 +63,12 @@ export class CameraController {
   private readonly onContextMenuBound: (e: MouseEvent) => void;
   private readonly activeTouches = new Map<number, { x: number; y: number }>();
   private pinchDistance = 0;
+  private pinchAngle = 0;
+  /** Turn of the whole view, set by a two-finger twist or Shift-drag. */
+  private twist = 0;
   /** Horizon tilt: a portrait screen shows the disk along its diagonal. */
   private get roll(): number {
-    return this.camera.aspect < 1 ? -0.52 : -0.09;
+    return (this.camera.aspect < 1 ? -0.52 : -0.09) + this.twist;
   }
 
   private readonly onCancelBound = () => { this.isDragging = false; this.activeTouches.clear(); this.pinchDistance = 0; };
@@ -122,7 +125,7 @@ export class CameraController {
     this.introRadius = this.radius;
     this.introTheta = this.theta;
     this.introPhi = this.phi;
-    this.spinTheta = this.spinPhi = this.idleTime = 0;
+    this.spinTheta = this.spinPhi = this.idleTime = this.twist = 0;
   }
 
   setTarget(x: number, y: number, z: number): void {
@@ -199,6 +202,7 @@ export class CameraController {
       if (this.activeTouches.size === 2) {
         const points = [...this.activeTouches.values()];
         this.pinchDistance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+        this.pinchAngle = Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
         this.isDragging = false;
       }
       if (this.activeTouches.size > 1) return;
@@ -223,6 +227,15 @@ export class CameraController {
           this.desiredRadius = THREE.MathUtils.clamp(this.desiredRadius * this.pinchDistance / Math.max(distance, 1), 4.5, SCENE_RADIUS + this.target.length());
         }
         this.pinchDistance = distance;
+        // Twist turns the picture, moving both fingers tilts the orbit.
+        const angle = Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
+        const turn = angle - this.pinchAngle;
+        this.twist += Math.atan2(Math.sin(turn), Math.cos(turn));
+        this.pinchAngle = angle;
+        if (this.mode === 'orbit') {
+          this.drag(dx / 2, dy / 2);
+          this.spinTheta = this.spinPhi = 0;
+        }
         return;
       }
       if (this.mode === 'orbit' && !this.pointerLockedByTool) {
@@ -240,7 +253,9 @@ export class CameraController {
     this.lastY = e.clientY;
 
     if (this.mode === 'orbit') {
-      if (this.dragButton === 0) {
+      if (this.dragButton === 0 && e.shiftKey) {
+        this.twist += dx * 0.0055;
+      } else if (this.dragButton === 0) {
         this.drag(dx, dy);
       } else if (this.dragButton === 2) {
         // Right-drag pan

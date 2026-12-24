@@ -15,6 +15,7 @@ import {
 import { HudController } from './ui/hud.ts';
 
 const DEFAULT_TIME_SCALE = 0.35;
+const MIN_FRAME_MS = 12;
 /** Seconds of quiet in the lab scene before gravity gets the next star. */
 const NEXT_STAR_DELAY = 14;
 /** Parcels of debris allowed above the chosen count before feeding pauses. */
@@ -108,7 +109,8 @@ class EinHoleApp {
         },
         onParticleCountChange: (count) => {
           this.particleCount = count;
-          this.loadScene(this.currentSceneId);
+          this.engine.resizeGas(count);
+          this.renderer.invalidateDiskGas();
         },
         onFocusBarycenter: () => {
           this.focusedBody = null;
@@ -230,7 +232,8 @@ class EinHoleApp {
 
     if (now <= this.lastTimestamp) return;
     const frameMs = now - this.lastTimestamp;
-    if (frameMs < 1) return;
+    // 120-240 Hz monitors would otherwise double the load for no visible gain.
+    if (frameMs < MIN_FRAME_MS) return;
     this.lastTimestamp = now;
     const frameDt = Math.min(frameMs * 0.001, this.engine.config.maxFrameDt);
 

@@ -34,6 +34,8 @@ const MAX_STARS_PLANETS = 16;
 const GAS_SIZE = 96;
 // Reference mass of the original disk (25,000 parcels at 1e-4 each).
 const FULL_DISK_MASS = 2.5;
+const RAY_PIXEL_BUDGET = 900_000;
+const SCREEN_PIXEL_BUDGET = 3_000_000;
 const RIPPLE_SECONDS = 3.5;
 
 export class RelativisticRenderer {
@@ -407,7 +409,7 @@ export class RelativisticRenderer {
   setDetail(detail: number): void {
     this.settings.detail = detail;
     this.settings.drsMaxScale = detail;
-    this.settings.drsMinScale = Math.min(0.5, detail);
+    this.settings.drsMinScale = Math.min(0.4, detail);
     this.drsScale = this.settings.drsMaxScale;
     this.allocateRenderTargets(this.width, this.height);
   }
@@ -495,7 +497,8 @@ export class RelativisticRenderer {
     this.height = Math.max(1, Math.floor(cssHeight));
     // Keep mobile render targets bounded on high-DPR phones; desktop retains 2x.
     const cap = window.matchMedia('(pointer: coarse)').matches ? 1.5 : 2;
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, cap * Math.min(1.25, Math.max(0.6, this.settings.detail)));
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, cap * Math.min(1.25, Math.max(0.6, this.settings.detail)),
+      Math.max(1, Math.sqrt(SCREEN_PIXEL_BUDGET / (this.width * this.height))));
 
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height, false);
@@ -533,8 +536,12 @@ export class RelativisticRenderer {
     if (this.pass1Mrt) {
       this.pass1Mrt.dispose();
     }
-    const p1W = Math.max(64, Math.floor(fullW * this.drsScale));
-    const p1H = Math.max(64, Math.floor(fullH * this.drsScale));
+    // Ray marching is the whole GPU cost and grows with pixels, so large
+    // screens trace a bounded grid. Particles stay at full resolution.
+    const budget = RAY_PIXEL_BUDGET * this.settings.detail ** 2;
+    const scale = this.drsScale * Math.min(1, Math.sqrt(budget / (fullW * fullH)));
+    const p1W = Math.max(64, Math.floor(fullW * scale));
+    const p1H = Math.max(64, Math.floor(fullH * scale));
     this.pass1Mrt = new THREE.WebGLRenderTarget(p1W, p1H, {
       count: 2,
       type: THREE.HalfFloatType,
@@ -574,8 +581,9 @@ export class RelativisticRenderer {
 
     let nextScale = this.drsScale;
     if (this.smoothFrameMs > 18.8) {
-      // Below ~53 FPS -> drop Pass 1 scale smoothly
-      nextScale = Math.max(this.settings.drsMinScale, this.drsScale - 0.05);
+      // Below ~53 FPS: cost follows the pixel count, so jump toward 60 FPS.
+      const fit = Math.max(0.7, Math.sqrt(16.7 / this.smoothFrameMs));
+      nextScale = Math.max(this.settings.drsMinScale, Math.min(this.drsScale - 0.05, this.drsScale * fit));
     } else if (this.headroomMs > 3000) {
       // Holding 60 FPS (the refresh cap on most phones) -> raise Pass 1 scale
       nextScale = Math.min(this.settings.drsMaxScale, this.drsScale + 0.03);
@@ -619,6 +627,7 @@ export class RelativisticRenderer {
       this.trajectoryLine.visible = false;
       return;
     }
+    this.trajectoryGeometry.dispose();
     this.trajectoryGeometry.setAttribute(
       'position',
       new THREE.BufferAttribute(points, 3)

@@ -669,4 +669,53 @@ describe('black holes act on each other and on the gas', () => {
     for (let s = 0; s < 1800 && planet.active; s++) engine.step(engine.config.fixedDt);
     expect(planet.active).toBe(false);
   }, 60_000);
+
+  it('touching black holes whirl in with inertia before they merge', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'binary', 2000);
+    engine.particles.clear();
+    const [a, b] = engine.bodies;
+    const touch = a.radius + b.radius;
+    const set = (h: typeof a, x: number, vz: number) => { h.posX = x; h.posY = 0; h.posZ = 0; h.velX = 0; h.velY = 0; h.velZ = vz; };
+    set(a, -0.4 * touch, -0.6); set(b, 0.55 * touch, 0.9);
+    engine.initializeState();
+    const before = engine.computeMetrics();
+    let steps = 0, turned = 0, last = 0;
+    while (engine.mergers === 0 && steps < 1200) {
+      engine.step(engine.config.fixedDt);
+      steps++;
+      if (engine.mergers) break;
+      const angle = Math.atan2(b.posZ - a.posZ, b.posX - a.posX);
+      turned += Math.abs(angle - last);
+      last = angle;
+    }
+    expect(steps * engine.config.fixedDt).toBeGreaterThan(1);
+    expect(turned).toBeGreaterThan(1);
+    const after = engine.computeMetrics();
+    expect(Math.hypot(after.momentumX - before.momentumX, after.momentumZ - before.momentumZ)).toBeLessThan(2);
+  }, 60_000);
+
+  it('changes the parcel count without restarting the scene', () => {
+    const engine = new PhysicsEngine();
+    for (const id of ['gargantua', 'binary', 'cloud'] as const) {
+      loadScenePreset(engine, id, 4000);
+      for (let s = 0; s < 60; s++) engine.step(engine.config.fixedDt);
+      const p = engine.particles;
+      const gas = () => {
+        let n = 0, mass = 0;
+        for (let i = 0; i < p.count; i++) if (p.flags[i]) { n++; mass += p.mass[i]; }
+        return { n, mass };
+      };
+      const before = gas(), time = engine.simTime;
+      const bodies = engine.bodies.map((b) => [b.posX, b.velX]);
+      for (const target of [9000, 2500]) {
+        engine.resizeGas(target);
+        expect(gas().n).toBe(target);
+        expect(gas().mass).toBeCloseTo(before.mass, 3);
+      }
+      expect(engine.simTime).toBe(time);
+      expect(engine.bodies.map((b) => [b.posX, b.velX])).toEqual(bodies);
+      for (let s = 0; s < 60; s++) engine.step(engine.config.fixedDt);
+    }
+  }, 60_000);
 });

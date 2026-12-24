@@ -506,6 +506,7 @@ void main() {
       hStep = min(hStep, stepSize);
     }
     if (atHorizon) break;
+    if (uBhCount == 1 && !traceStar && transmittance < 0.01) break;
     if (captured && !traceStar && length(pos - uBhPosRs[0].xyz) < uBhDiskParams[0].x) break;
     if (outgoing) {
       escaped = !captured;

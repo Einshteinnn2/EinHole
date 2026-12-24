@@ -44,6 +44,10 @@ export function createSeededRng(seed: number): () => number {
  */
 /** Mirrored parcel pairs a fully disrupted star breaks into. */
 const DISRUPTION_PAIRS = 1200;
+/** Seconds for the separation of touching horizons to fall by a factor e. */
+const PLUNGE_TIME = 1.2;
+/** Merge once the separation is this fraction of the two radii. */
+const MERGE_AT = 0.3;
 
 export class PhysicsEngine {
   readonly config: PhysicsConfig;
@@ -316,8 +320,13 @@ export class PhysicsEngine {
         const x = a.posX - b.posX, y = a.posY - b.posY, z = a.posZ - b.posZ;
         const r = Math.hypot(x, y, z);
         const M = a.mass + b.mass;
-        if (r <= a.radius + b.radius) {
+        const touch = a.radius + b.radius;
+        if (r <= MERGE_AT * touch) {
           this.merge(a.mass >= b.mass ? a : b, a.mass >= b.mass ? b : a);
+          continue;
+        }
+        if (r <= touch) {
+          this.plunge(a, b, dt);
           continue;
         }
         if (!enableGravitationalWaves) continue;
@@ -337,6 +346,26 @@ export class PhysicsEngine {
         b.velX -= kx * wb; b.velY -= ky * wb; b.velZ -= kz * wb;
       }
     }
+  }
+
+  /**
+   * Touching horizons do not glue together. The pair keeps its angular
+   * momentum, so it whirls faster while the separation shrinks, then merges.
+   */
+  private plunge(a: MassiveBody, b: MassiveBody, dt: number): void {
+    const x = a.posX - b.posX, y = a.posY - b.posY, z = a.posZ - b.posZ;
+    const r = Math.hypot(x, y, z);
+    const vx = a.velX - b.velX, vy = a.velY - b.velY, vz = a.velZ - b.velZ;
+    const radial = (x * vx + y * vy + z * vz) / (r * r);
+    let tx = vx - radial * x, ty = vy - radial * y, tz = vz - radial * z;
+    const spinUp = Math.min(1 + dt / PLUNGE_TIME, (0.6 * this.config.c) / Math.max(Math.hypot(tx, ty, tz), 1e-9));
+    tx *= spinUp; ty *= spinUp; tz *= spinUp;
+    const inward = -1 / PLUNGE_TIME;
+    const dx = inward * x + tx - vx, dy = inward * y + ty - vy, dz = inward * z + tz - vz;
+    // Equal and opposite in momentum: the centre of mass keeps its course.
+    const M = a.mass + b.mass;
+    a.velX += (dx * b.mass) / M; a.velY += (dy * b.mass) / M; a.velZ += (dz * b.mass) / M;
+    b.velX -= (dx * a.mass) / M; b.velY -= (dy * a.mass) / M; b.velZ -= (dz * a.mass) / M;
   }
 
   private merge(keep: MassiveBody, gone: MassiveBody): void {
@@ -672,6 +701,82 @@ export class PhysicsEngine {
     const { count, mass } = this.particles;
     if (!(factor > 0) || factor === 1) return;
     for (let i = 0; i < count; i++) mass[i] *= factor;
+  }
+
+  /**
+   * Change the gas resolution of the running scene. The total gas mass stays.
+   * A new parcel copies an existing one at another phase of the same orbit, so
+   * the disk keeps its shape and nothing restarts.
+   */
+  resizeGas(target: number): void {
+    this.flushBulkDrift();
+    const p = this.particles;
+    const goal = Math.max(1, Math.min(p.capacity, Math.floor(target)));
+    this.targetParticleCount = goal;
+    const gas: number[] = [];
+    for (let i = 0; i < p.count; i++) {
+      if (p.flags[i] === PARTICLE_FLAG_ALIVE) gas.push(i);
+    }
+    const n = gas.length;
+    if (!n || goal === n) return;
+    if (goal < n) {
+      for (let k = 0; k < n; k++) {
+        if (Math.floor(((k + 1) * goal) / n) > Math.floor((k * goal) / n)) p.mass[gas[k]] *= n / goal;
+        else p.kill(gas[k]);
+      }
+    } else {
+      const add = Math.min(goal - n, p.capacity - p.aliveCount);
+      for (const i of gas) p.mass[i] *= n / (n + add);
+      for (let k = 0; k < add; k++) {
+        const slot = p.acquireSlot(p.capacity);
+        if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
+        this.copyAlongOrbit(gas[k % n], slot);
+      }
+    }
+    this.initializeState();
+  }
+
+  /** Rotate a parcel about the axis it orbits and put the copy into `slot`. */
+  private copyAlongOrbit(from: number, slot: number): void {
+    const p = this.particles;
+    const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
+    const c = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, nx: 0, ny: 1, nz: 0 };
+    let owner: MassiveBody | null = null;
+    let pull = 0;
+    for (const h of holes) {
+      const d2 = (p.posX[from] - h.posX) ** 2 + (p.posY[from] - h.posY) ** 2 + (p.posZ[from] - h.posZ) ** 2;
+      if (h.mass / d2 > pull) { pull = h.mass / d2; owner = h; }
+    }
+    // Gas outside every Hill sphere orbits the pair, not one hole.
+    const own = owner !== null && holes.every((h) => h === owner ||
+      Math.hypot(p.posX[from] - owner!.posX, p.posY[from] - owner!.posY, p.posZ[from] - owner!.posZ)
+        < 0.5 * Math.hypot(h.posX - owner!.posX, h.posY - owner!.posY, h.posZ - owner!.posZ));
+    if (own && owner) {
+      Object.assign(c, { x: owner.posX, y: owner.posY, z: owner.posZ, vx: owner.velX, vy: owner.velY,
+        vz: owner.velZ, nx: owner.diskNormalX, ny: owner.diskNormalY, nz: owner.diskNormalZ });
+    } else {
+      const M = holes.reduce((sum, h) => sum + h.mass, 0);
+      for (const h of holes) {
+        const w = h.mass / M;
+        c.x += w * h.posX; c.y += w * h.posY; c.z += w * h.posZ;
+        c.vx += w * h.velX; c.vy += w * h.velY; c.vz += w * h.velZ;
+      }
+    }
+    const angle = this.rng() * 2 * Math.PI;
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const turn = (x: number, y: number, z: number): [number, number, number] => {
+      const dot = (x * c.nx + y * c.ny + z * c.nz) * (1 - cos);
+      return [
+        x * cos + (c.ny * z - c.nz * y) * sin + c.nx * dot,
+        y * cos + (c.nz * x - c.nx * z) * sin + c.ny * dot,
+        z * cos + (c.nx * y - c.ny * x) * sin + c.nz * dot,
+      ];
+    };
+    const [x, y, z] = turn(p.posX[from] - c.x, p.posY[from] - c.y, p.posZ[from] - c.z);
+    const [vx, vy, vz] = turn(p.velX[from] - c.vx, p.velY[from] - c.vy, p.velZ[from] - c.vz);
+    p.setParticle(slot, c.x + x, c.y + y, c.z + z, c.vx + vx, c.vy + vy, c.vz + vz,
+      p.temp[from], p.mass[from]);
+    p.age[slot] = p.age[from];
   }
 
   private respawnInAccretionStream(index: number, bh: MassiveBody): void {

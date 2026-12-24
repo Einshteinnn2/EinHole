@@ -224,7 +224,7 @@ export class HudController {
               <div class="control-row-head"><span id="mass-label">Маса чорної діри</span><span class="control-val" id="val-mass">25.0</span></div>
               <input type="range" id="ctl-mass" min="5" max="60" step="0.5" value="25" />
             </div>
-            <div class="control-row" title="Скільки пилу, уламків і газу рахувати (перезапускає сцену)">
+            <div class="control-row" title="Скільки пилу, уламків і газу рахувати; сцена не перезапускається">
               <div class="control-row-head"><span>Мікрообʼєкти</span><span class="control-val" id="val-pcount">${DEFAULT_PARTICLE_COUNT.toLocaleString('uk-UA')}</span></div>
               <input type="range" id="ctl-pcount" min="2000" max="${MAX_PARTICLES}" step="1000" value="${DEFAULT_PARTICLE_COUNT}" />
             </div>
