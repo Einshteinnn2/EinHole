@@ -162,18 +162,18 @@ void main() {
     spread *= vKind == 1 ? 3.6 : vKind == 2 ? 2.6 : vKind == 3 ? 1.5 : 1.0;
   }
   // Heavy clumps look bigger than light ones.
-  float heft = clamp(pow(aGas.y / uMeanMass, 0.35), 0.75, 2.2);
+  float heft = clamp(pow(aGas.y / uMeanMass, 0.25), 0.8, 1.8);
   if (vTidal < 0.5 && uBhCount > 0 && (vKind == 0 || vKind == 4)) spread *= heft;
   float maxSize = uBhCount == 0 || vTidal > 0.5 ? 64.0 : 20.0;
   gl_PointSize = clamp(uPointSize * atten * spread * uPixelRatio, 1.25, maxSize);
   if (uHalo > 0.5) {
-    if (uBhCount == 0 || vKind != 0 || gl_VertexID % 5 != 0) {
+    if (uBhCount == 0 || vKind != 0 || (gl_VertexID / int(vWeight)) % 5 != 0) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       gl_PointSize = 0.0;
       return;
     }
     vStreak = vec2(1.0, 0.0);
-    gl_PointSize = clamp(uPointSize * atten * 7.0 * uPixelRatio, 4.0, 26.0 * uPixelRatio);
+    gl_PointSize = clamp(uPointSize * atten * (uBhCount > 1 ? 10.0 : 7.0) * uPixelRatio, 4.0, 30.0 * uPixelRatio);
   }
 }
 `;
@@ -185,6 +185,7 @@ uniform sampler2D uHorizonDepth;
 uniform vec2 uResolution;
 uniform float uOpacity;
 uniform highp int uBhCount;
+uniform float uDebrisLife;
 
 flat in int vKind;
 in float vWeight;
@@ -231,10 +232,11 @@ void main() {
   if (r2 > 0.25) discard;
 
   if (vHalo > 0.5) {
-    float soft = exp(-r2 * 14.0) * 0.022 * vShift * uOpacity;
+    float soft = exp(-r2 * 14.0) * 0.022 * vShift * vWeight * uOpacity;
+    if (vTidal > 0.5) soft *= 1.0 - smoothstep(0.7, 1.0, vAge / uDebrisLife);
     vec3 gas = vTidal > 0.5 ? mix(vec3(0.55, 0.68, 1.0), vec3(1.0, 0.5, 0.18), clamp(vAge / 9.0, 0.0, 1.0))
                             : blackbodyRGB(vTemp);
-    outColor = vec4(gas * soft * (vTidal > 0.5 ? 5.0 : uBhCount > 1 ? 2.0 : 1.0), 0.0);
+    outColor = vec4(gas * soft * (vTidal > 0.5 ? 5.0 : uBhCount > 1 ? 3.0 : 1.0), 0.0);
     return;
   }
 

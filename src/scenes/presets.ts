@@ -508,7 +508,7 @@ export function spawnInfallingStar(
     name: planet ? 'Infalling planet' : 'Infalling star',
     kind,
     mass: planet ? 0.12 + 0.08 * random() : 0.45 + 0.3 * random(),
-    radius: planet ? 0.5 + 0.1 * random() : 1.3 + 0.5 * random(),
+    radius: planet ? 0.5 + 0.1 * random() : 0.9 + 0.3 * random(),
     posX: bh.posX + at(pu, pv, 0), posY: bh.posY + at(pu, pv, 1), posZ: bh.posZ + at(pu, pv, 2),
     velX: bh.velX + at(vu, vv, 0), velY: bh.velY + at(vu, vv, 1), velZ: bh.velZ + at(vu, vv, 2),
     colorTemp: planet ? 2600 + 900 * random() : 5200 + 6000 * random(),

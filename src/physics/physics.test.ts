@@ -762,6 +762,18 @@ describe('black holes act on each other and on the gas', () => {
     expect(Math.max(...p.temp.subarray(0, 40))).toBeGreaterThan(4000);
   });
 
+  it('collisions leave a smooth shearing flow alone', () => {
+    const p = new ParticlePool(64);
+    const rng = createSeededRng(9);
+    for (let i = 0; i < 30; i++) {
+      const x = 0.05 + 0.8 * rng(), y = 0.05 + 0.8 * rng(), z = 0.05 + 0.8 * rng();
+      p.setParticle(i, x, y, z, 1 - 2 * y, 0.5 * x, 0.3 * z, 4000, 1e-4);
+    }
+    const before = [...p.velX.subarray(0, 30)];
+    new GasCollisions(64).apply(p, 1);
+    before.forEach((v, i) => expect(p.velX[i]).toBeCloseTo(v, 3));
+  });
+
   it('disk parcels have their own masses with the same total', () => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'gargantua', 20_000);

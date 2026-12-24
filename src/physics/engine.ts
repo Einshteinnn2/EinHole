@@ -1052,26 +1052,35 @@ export class PhysicsEngine {
   }
 
   /**
+   * Velocity of a thrown body. The drag sets speed in units of the circular
+   * orbit: a drag half as long as the distance gives an orbit. Far outside a
+   * pair of holes the orbit is around both.
+   */
+  launchVelocity(x: number, y: number, z: number, dx: number, dy: number, dz: number): [number, number, number] {
+    const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
+    if (!holes.length) return [dx * 0.22, dy * 0.22, dz * 0.22];
+    const gap = (h: MassiveBody) => Math.hypot(h.posX - x, h.posY - y, h.posZ - z);
+    const owner = holes.reduce((a, h) => (h.mass / gap(h) ** 2 > a.mass / gap(a) ** 2 ? h : a));
+    const local = holes.every((h) => h === owner || gap(owner) <
+      0.5 * Math.hypot(h.posX - owner.posX, h.posY - owner.posY, h.posZ - owner.posZ));
+    let mass = owner.mass;
+    let c = [owner.posX, owner.posY, owner.posZ, owner.velX, owner.velY, owner.velZ];
+    if (!local) {
+      mass = holes.reduce((sum, h) => sum + h.mass, 0);
+      c = [0, 1, 2, 3, 4, 5].map((k) => holes.reduce((sum, h) =>
+        sum + h.mass / mass * [h.posX, h.posY, h.posZ, h.velX, h.velY, h.velZ][k], 0));
+    }
+    const r = Math.max(Math.hypot(c[0] - x, c[1] - y, c[2] - z), 1e-3);
+    const drag = Math.hypot(dx, dy, dz);
+    const circular = circularOrbitalSpeed(mass, r, this.config.G, this.config.c, false, true);
+    const k = drag > 0 ? circular * Math.min(1.8, (2 * drag) / r) / drag : 0;
+    return [c[3] + dx * k, c[4] + dy * k, c[5] + dz * k];
+  }
+
+  /**
    * Integrates a candidate new body forward in time alongside existing massive bodies
    * to generate a live 3D trajectory preview without mutating engine state.
    */
-  launchVelocity(x: number, y: number, z: number, dx: number, dy: number, dz: number): [number, number, number] {
-    let hole: MassiveBody | null = null;
-    let pull = 0;
-    for (const b of this.bodies) {
-      if (!b.active || b.kind !== 'black_hole') continue;
-      const d2 = (b.posX - x) ** 2 + (b.posY - y) ** 2 + (b.posZ - z) ** 2;
-      if (b.mass / d2 > pull) { pull = b.mass / d2; hole = b; }
-    }
-    const drag = Math.hypot(dx, dy, dz);
-    if (!hole) return [dx * 0.1, dy * 0.1, dz * 0.1];
-    const r = Math.hypot(hole.posX - x, hole.posY - y, hole.posZ - z);
-    const circular = circularOrbitalSpeed(hole.mass, r, this.config.G, this.config.c, this.config.usePaczynskiWiita, true);
-    const speed = drag > 0 ? circular * Math.min(1.8, (2 * drag) / Math.max(r, 1e-3)) : 0;
-    const k = drag > 0 ? speed / drag : 0;
-    return [hole.velX + dx * k, hole.velY + dy * k, hole.velZ + dz * k];
-  }
-
   predictTrajectory(
     candidate: { posX: number; posY: number; posZ: number; velX: number; velY: number; velZ: number; mass: number },
     steps: number = 220,

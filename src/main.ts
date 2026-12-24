@@ -39,6 +39,8 @@ class EinHoleApp {
   private readonly audioConfig = { ...DEFAULT_AUDIO_CONFIG };
   private readonly fileAudio = new FileAudioSource();
   private readonly micAudio = new MicrophoneAudioSource();
+  /** Once the music runs or the user picks a source, gestures no longer start it. */
+  private soundChosen = false;
   private activeAudio: AudioSignalSource | null = null;
   private readonly audioMod: AudioModulation = { ...ZERO_AUDIO_MODULATION };
 
@@ -123,7 +125,9 @@ class EinHoleApp {
           this.cameraCtrl.glideTo(info.defaultCameraPos, hole ? [hole.posX, hole.posY, hole.posZ] : [0, 0, 0]);
         },
         onResetSettings: () => this.resetSettings(),
+        onSoundPaused: () => { this.soundChosen = true; },
         onAudioSourceChange: async (source) => {
+          if (source !== 'file') this.soundChosen = true;
           this.fileAudio.stop();
           this.micAudio.stop();
           this.activeAudio = null;
@@ -144,9 +148,9 @@ class EinHoleApp {
     // A gesture on the sound controls themselves is left to those controls.
     const startMusic = (event: Event) => {
       if (event.target instanceof Element && event.target.closest('[data-audio]')) return;
-      window.removeEventListener('pointerup', startMusic, true);
-      window.removeEventListener('keydown', startMusic, true);
-      void this.hud.startMusic();
+      if (this.soundChosen) return;
+      // A key that is no user gesture leaves play() rejected: try again next time.
+      void this.hud.startMusic().then((playing) => { if (playing) this.soundChosen = true; });
     };
     window.addEventListener('pointerup', startMusic, { capture: true, signal: this.touchEventAbort.signal });
     window.addEventListener('keydown', startMusic, { capture: true, signal: this.touchEventAbort.signal });

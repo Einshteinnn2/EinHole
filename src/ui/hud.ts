@@ -40,6 +40,7 @@ export interface HudCallbacks {
   onFocusBarycenter: () => void;
   onFocusBlackHole: () => void;
   onResetSettings: () => void;
+  onSoundPaused: () => void;
   onAudioSourceChange: (source: 'none' | 'file' | 'mic') => Promise<void>;
 }
 
@@ -702,6 +703,7 @@ export class HudController {
     });
     this.q('#btn-audio-play').addEventListener('click', async () => {
       if (this.fileAudio.isPlaying()) {
+        this.cb.onSoundPaused();
         this.fileAudio.stop();
         this.elAudioStatus.textContent = 'Файл на паузі';
         this.syncAudioControls();
@@ -731,8 +733,9 @@ export class HudController {
   }
 
   /** Background music: the default track, without touching the picture. */
-  async startMusic(): Promise<void> {
+  async startMusic(): Promise<boolean> {
     if (!this.fileAudio.isPlaying()) await this.setAudioSource('file');
+    return this.fileAudio.isPlaying();
   }
 
   private prepareAudioReactivity(): void {
