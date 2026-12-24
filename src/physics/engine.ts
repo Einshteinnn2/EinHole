@@ -1,6 +1,7 @@
 import {
   DEFAULT_PHYSICS_CONFIG,
   DEFAULT_PARTICLE_COUNT,
+  DISK_ASPECT,
   MAX_MASSIVE_BODIES,
   MAX_PARTICLES,
   SCENE_RADIUS,
@@ -347,8 +348,12 @@ export class PhysicsEngine {
     keep.velX = mix(keep.velX, gone.velX);
     keep.velY = mix(keep.velY, gone.velY);
     keep.velZ = mix(keep.velZ, gone.velZ);
-    keep.mass = M;
-    keep.radius = schwarzschildRadius(M, this.config.G, this.config.c);
+    // Gravitational waves radiate mass away (non-spinning fit, 4.8% at equal mass).
+    // The sudden loss loosens every orbit, so the gas around it rings.
+    const eta = (keep.mass * gone.mass) / (M * M);
+    const remnant = M * (1 - 0.0572 * eta - 0.544 * eta * eta);
+    keep.mass = remnant;
+    keep.radius = schwarzschildRadius(remnant, this.config.G, this.config.c);
     keep.flareEnergy = 3;
     keep.diskOuterMul = Math.min(keep.diskOuterMul, 5);
     keep.absorbedCount += gone.absorbedCount;
@@ -580,6 +585,8 @@ export class PhysicsEngine {
     const blend = Math.min(1, dt * 6 * Math.max(1, this.pairStride / 4));
     const n = endPair ? count : this.tidal.length;
     let survivingTides = 0;
+    const viscosity = this.config.viscosityAlpha;
+    const dragDt = dt * (this.pairStride > 1 ? this.pairStride : 4);
     for (let k = 0; k < n; k++) {
       const i = endPair ? k : this.tidal[k];
       if (!(flags[i] & PARTICLE_FLAG_ALIVE)) continue;
@@ -602,10 +609,13 @@ export class PhysicsEngine {
       posZ[i] = z;
       p.age[i] += drift;
       let proximity = 0;
+      let owner: MassiveBody | null = null;
+      let pull = 0;
       for (let j = 0; j < holes.length; j++) {
         const bh = holes[j];
         const dx = x - bh.posX, dy = y - bh.posY, dz = z - bh.posZ;
         const d2 = dx * dx + dy * dy + dz * dz;
+        if (heat && bh.mass / d2 > pull) { pull = bh.mass / d2; owner = bh; }
         const limit = bh.radius * absorptionRadiusMul;
         if (d2 <= limit * limit) {
           const pm = p.mass[i];
@@ -619,6 +629,7 @@ export class PhysicsEngine {
         }
         if (heat) proximity = Math.max(proximity, bh.radius / Math.sqrt(d2));
       }
+      if (owner && viscosity > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) this.viscousDrag(i, owner, holes, dragDt);
       // A captured slot can be reused for a new tip in this very step.
       if (isTidal && (flags[i] & PARTICLE_FLAG_ALIVE)) this.tidal[survivingTides++] = i;
       if (heat && p.age[i] > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) {
@@ -628,6 +639,39 @@ export class PhysicsEngine {
     }
     this.tidal.length = survivingTides;
     if (endPair) this.bulkElapsed = 0;
+  }
+
+  /**
+   * α-viscosity: torques remove angular momentum, so gas drifts inward at
+   * v_r = 1.5 α (H/r)² v_K. Only gas inside its hole's Hill sphere is disk gas.
+   */
+  private viscousDrag(i: number, bh: MassiveBody, holes: MassiveBody[], dt: number): void {
+    const p = this.particles;
+    const rx = p.posX[i] - bh.posX, ry = p.posY[i] - bh.posY, rz = p.posZ[i] - bh.posZ;
+    const r = Math.hypot(rx, ry, rz);
+    for (const other of holes) {
+      if (other !== bh && r > 0.5 * Math.hypot(other.posX - bh.posX, other.posY - bh.posY, other.posZ - bh.posZ)) return;
+    }
+    const vx = p.velX[i] - bh.velX, vy = p.velY[i] - bh.velY, vz = p.velZ[i] - bh.velZ;
+    const radial = (vx * rx + vy * ry + vz * rz) / (r * r);
+    const tx = vx - radial * rx, ty = vy - radial * ry, tz = vz - radial * rz;
+    // dl/dt = l v_r / (2r) for a Keplerian orbit.
+    const k = Math.min(0.02, (0.75 * this.config.viscosityAlpha * DISK_ASPECT ** 2 * Math.hypot(tx, ty, tz) * dt) / r);
+    p.velX[i] -= k * tx;
+    p.velY[i] -= k * ty;
+    p.velZ[i] -= k * tz;
+    // The hole takes the reaction, so linear momentum is conserved.
+    const share = (k * p.mass[i]) / bh.mass;
+    bh.velX += share * tx;
+    bh.velY += share * ty;
+    bh.velZ += share * tz;
+  }
+
+  /** Change the total gas mass. Self-gravity and capture follow from it. */
+  scaleGasMass(factor: number): void {
+    const { count, mass } = this.particles;
+    if (!(factor > 0) || factor === 1) return;
+    for (let i = 0; i < count; i++) mass[i] *= factor;
   }
 
   private respawnInAccretionStream(index: number, bh: MassiveBody): void {
@@ -708,7 +752,7 @@ export class PhysicsEngine {
    * not a fluid solver. The renderer compresses both short axes by 1/√stretch.
    */
   tidalField(star: MassiveBody): TidalField | null {
-    if (!this.config.enableTidalDisruption || !star.active || star.kind !== 'star' ||
+    if (!this.config.enableTidalDisruption || !star.active || star.kind === 'black_hole' ||
         star.mass <= 0 || star.radius <= 0) return null;
     const G = this.config.G;
     if (G <= 0) return null;

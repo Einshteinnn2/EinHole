@@ -63,6 +63,8 @@ export interface PhysicsConfig {
   enableTidalDisruption: boolean;
   /** 2.5PN radiation reaction: black hole pairs lose orbital energy and spiral in. */
   enableGravitationalWaves: boolean;
+  /** Shakura–Sunyaev α. Gas drifts inward at v_r = 1.5 α (H/r)² v_K. 0 = no viscosity. */
+  viscosityAlpha: number;
   /** Fixed integration timestep for symplectic KDK Leapfrog */
   fixedDt: number;
   /** Maximum frame delta time to prevent spiral of death on tab switch */
@@ -116,6 +118,7 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
   enableAccretionFeed: false,
   enableTidalDisruption: true,
   enableGravitationalWaves: false,
+  viscosityAlpha: 0,
   fixedDt: 1 / 120,
   maxFrameDt: 0.05,
   timeScale: 1.0,
@@ -127,6 +130,8 @@ export const RETURN_TARGET_RADIUS = 0.25 * SCENE_RADIUS;
 export const MAX_MASSIVE_BODIES = 16;
 /** Seconds a torn-off parcel stays visible before it has circularized into the hole. */
 export const DEBRIS_LIFE = 22;
+/** Aspect ratio H/r of a hot, thick accretion flow. */
+export const DISK_ASPECT = 0.3;
 export const MAX_PARTICLES = 50_000;
 export const DEFAULT_PARTICLE_COUNT = 25_000;
 

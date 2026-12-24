@@ -54,6 +54,7 @@ uniform float uAudioTurbulence;
 uniform highp samplerCube uSky;  // baked cocoon wall, see sky.glsl.ts
 uniform sampler2D uNoise;  // tiling noise: coarse, medium, fine
 uniform vec4 uFlash[3];    // xyz = direction on the wall, w = intensity
+uniform float uJet[4];     // jet power of each hole, follows its accretion
 
 const float ESCAPE_DIST = 50000.0;
 const float WALL_RADIUS = 170.0;
@@ -139,18 +140,20 @@ vec3 sampleSky(vec3 pos, vec3 dir, float bend) {
   vec3 wall = normalize(pos + dir * (sqrt(max(disc, 0.0)) - along));
   vec4 sky = texture(uSky, wall);
   // Regions brighten and fade out of phase, so the wall feels alive.
-  float breathe = 1.0 + 0.55 * sin(uTime * 0.55 + sky.a * 31.0) * sin(uTime * 0.21 + sky.a * 13.0);
+  float breathe = 1.0 + 0.2 * sin(uTime * 0.55 + sky.a * 31.0) * sin(uTime * 0.21 + sky.a * 13.0);
   // With no black hole the gas is the subject: the wall steps back.
   float wallGain = uBhCount == 0 ? 0.3 : 1.0;
   // Strongly lensed images of the wall stay dim so the shadow keeps contrast.
   wallGain *= mix(0.35, 1.0, smoothstep(0.90, 0.999, bend));
-  vec3 col = sky.rgb * breathe * uNebulaBrightness * wallGain;
+  // Natural interstellar gas is muted: most of its colour is washed out.
+  vec3 gas = mix(vec3(dot(sky.rgb, vec3(0.3, 0.6, 0.1))), sky.rgb, 0.45);
+  vec3 col = gas * breathe * uNebulaBrightness * wallGain;
   // Lights igniting somewhere inside the clouds.
   for (int i = 0; i < 3; i++) {
     float c = max(dot(wall, uFlash[i].xyz), 0.0);
     float near = pow(c, 18.0);
     vec3 hue = i == 0 ? vec3(0.35, 0.75, 1.0) : i == 1 ? vec3(1.0, 0.38, 0.72) : vec3(1.0, 0.68, 0.30);
-    col += hue * uFlash[i].w * uNebulaBrightness
+    col += hue * uFlash[i].w * uNebulaBrightness * 0.5
          * (near * (0.05 + sky.rgb * 7.0) + pow(c, 2500.0) * 3.5);
   }
 
@@ -364,6 +367,72 @@ vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
   return blackbodyRGB(temperature) * (2.4 * light * limb * exp2(2.6 * granules));
 }
 
+// Polar jets. Magnetic fields fling a share of the accreting plasma out at
+// 0.9 c. The column is parabolic (width ~ z^0.57, as measured in M87), its
+// knots travel outward, and relativistic beaming brightens the near side.
+// Integrated analytically at the closest approach of the view ray to the axis.
+vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
+  vec3 light = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    if (i >= uBhCount) break;
+    vec3 n = uBhDiskNormalSpin[i].xyz;
+    float rs = uBhPosRs[i].w;
+    vec3 w0 = uCamPos - uBhPosRs[i].xyz;
+    float b = dot(rayDir, n);
+    float d = dot(rayDir, w0);
+    float e = dot(n, w0);
+    float denom = max(1.0 - b * b, 0.02);
+    float s = (b * e - d) / denom;
+    float z = (e - b * d) / denom;
+    float az = abs(z) / rs;
+    if (s <= 0.0 || s >= horizonDist || az < 1.2 || az > 70.0) continue;
+    float side = sign(z);
+    float grow = pow(az, 0.57);
+    float width = 0.34 * rs * grow;
+    float lateral = dot(w0 + s * rayDir - z * n, normalize(cross(n, rayDir) + 1e-6));
+    // The twisted field makes the column wander.
+    float q = (lateral - 0.5 * width * sin(az * 0.55 - uTime * 2.4 + side * 1.7)) / width;
+    if (abs(q) > 3.0) continue;
+    float knot = textureLod(uNoise, vec2(az * 0.035 - uTime * 0.2, 0.31 * float(i) + 0.19 * side), 0.0).r;
+    float delta = 0.436 / (1.0 - 0.9 * dot(n * side, -rayDir));
+    float beam = pow(delta, 1.2);
+    beam /= 1.0 + 0.3 * beam;
+    float column = (0.75 * exp(-3.0 * q * q) + 0.25 * exp(-0.7 * q * q))
+                 / ((0.5 * grow + 0.6) * max(sqrt(denom), 0.25));
+    float fade = smoothstep(1.2, 5.0, az) * exp(-az / 24.0);
+    vec3 color = mix(vec3(0.80, 0.90, 1.0), vec3(0.16, 0.36, 1.0), smoothstep(2.0, 20.0, az));
+    vec3 glow = color * column * fade * beam * (0.25 + 1.9 * smoothstep(0.42, 0.8, knot)) * uJet[i] * 2.2;
+    // Gas in the disk plane dims what lies beyond it.
+    float plane = abs(b) > 1e-4 ? -e / b : -1.0;
+    if (plane > 0.0 && s > plane) glow *= mix(1.0, transmittance, 0.85);
+    light += glow;
+  }
+  return light;
+}
+
+// Light that circled the hole before leaving: a thin, very hot ring just
+// outside the critical impact parameter 3 sqrt(3) Rs / 2.
+vec3 photonRing(vec3 rayDir) {
+  vec3 light = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    if (i >= uBhCount) break;
+    vec3 toHole = uBhPosRs[i].xyz - uCamPos;
+    float dist = length(toHole);
+    vec3 radial = toHole / dist;
+    float rs = uBhPosRs[i].w;
+    if (dot(rayDir, radial) <= 0.0 || dist <= 1.5 * rs) continue;
+    float critical = 2.598 * rs * sqrt(1.0 - rs / dist) / dist;
+    float x = (length(cross(radial, rayDir)) / critical - 1.025) / 0.018;
+    if (abs(x) > 4.0) continue;
+    vec3 outward = normalize(rayDir - radial * dot(rayDir, radial));
+    float spinDir = uBhDiskNormalSpin[i].w >= 0.0 ? 1.0 : -1.0;
+    float approach = dot(cross(uBhDiskNormalSpin[i].xyz, outward) * spinDir, -radial);
+    light += blackbodyRGB(uBhDiskParams[i].z * uDiskTempScale * 1.5)
+           * exp(-x * x) * max(0.15, 1.0 + 1.2 * approach * uDopplerStrength) * min(uDiskDensity, 1.0) * 1.3;
+  }
+  return light;
+}
+
 void main() {
   // Construct primary world-space ray from camera
   vec2 ndc = vUv * 2.0 - 1.0;
@@ -493,6 +562,8 @@ void main() {
                      + 0.10 / (1.0 + miss * miss * 0.3));
     }
   }
+  if (!captured) accumLight += transmittance * photonRing(rayDir);
+  accumLight += jetLight(rayDir, horizonDist, transmittance);
   outColor = vec4(max(accumLight, vec3(0.0)), 1.0);
   outDepth = vec4(horizonDist, captured ? 1.0 : 0.0, 1.0 - transmittance, starVisible ? 1.0 : 0.0);
 }

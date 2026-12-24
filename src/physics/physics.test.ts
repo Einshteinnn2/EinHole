@@ -614,7 +614,9 @@ describe('black holes act on each other and on the gas', () => {
     for (let i = 0; i < 60 * 180 && !engine.mergers; i++) engine.update(1 / 60);
     expect(engine.mergers).toBe(1);
     expect(holes(engine)).toHaveLength(1);
-    expect(holes(engine)[0].mass).toBeGreaterThanOrEqual(mass - 1e-6);
+    // Gravitational waves carry a few percent of the mass away.
+    expect(holes(engine)[0].mass).toBeGreaterThan(0.94 * mass);
+    expect(holes(engine)[0].mass).toBeLessThan(mass + 2.5);
   }, 120_000);
 
   it('a passing hole drags the other disk into a tail', () => {
@@ -636,4 +638,35 @@ describe('black holes act on each other and on the gas', () => {
     for (let i = 0; i < 60 * 40; i++) engine.update(1 / 60);
     expect(spread()).toBeGreaterThan(0.05);
   }, 120_000);
+
+  it('viscosity makes disk gas drift inward and conserves momentum', () => {
+    const drift = (alpha: number) => {
+      const engine = new PhysicsEngine();
+      loadScenePreset(engine, 'gargantua', 2000);
+      engine.bodies[1].active = false;
+      engine.config.viscosityAlpha = alpha;
+      const before = engine.computeMetrics();
+      for (let s = 0; s < 1200; s++) engine.step(engine.config.fixedDt);
+      const p = engine.particles, bh = engine.bodies[0];
+      let sum = 0;
+      for (let i = 0; i < p.count; i++) {
+        if (p.flags[i]) sum += Math.hypot(p.posX[i] - bh.posX, p.posY[i] - bh.posY, p.posZ[i] - bh.posZ);
+      }
+      const after = engine.computeMetrics();
+      return { r: sum / p.aliveCount, dp: Math.abs(after.momentumMag - before.momentumMag) };
+    };
+    const viscous = drift(0.5);
+    expect(viscous.r).toBeLessThan(drift(0).r - 0.1);
+    expect(viscous.dp).toBeLessThan(1e-3);
+  }, 60_000);
+
+  it('a planet inside its Roche limit is torn into debris', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', 2000);
+    engine.bodies[1].active = false;
+    expect(spawnInfallingStar(engine, () => 0.5, 'planet')).toBe(true);
+    const planet = engine.bodies.find((b) => b.active && b.kind === 'planet')!;
+    for (let s = 0; s < 1800 && planet.active; s++) engine.step(engine.config.fixedDt);
+    expect(planet.active).toBe(false);
+  }, 60_000);
 });

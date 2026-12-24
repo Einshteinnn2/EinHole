@@ -105,6 +105,7 @@ export class RelativisticRenderer {
   private gasDensity = 0;
   private diskMassFactor = 0;
   private readonly bhGM = new Float32Array(MAX_RENDER_BHS);
+  private readonly jetPower = [0, 0, 0, 0];
   private readonly bhPosRs: THREE.Vector4[] = Array.from(
     { length: MAX_RENDER_BHS },
     () => new THREE.Vector4()
@@ -207,6 +208,7 @@ export class RelativisticRenderer {
         uSky: { value: null },
         uNoise: { value: this.noiseTexture },
         uFlash: { value: this.flashes.map((f) => f.uniform) },
+        uJet: { value: this.jetPower },
       },
     });
 
@@ -254,8 +256,13 @@ export class RelativisticRenderer {
       transparent: true,
       depthTest: false,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      // Premultiplied: glowing gas outputs alpha 0 and adds, dust absorbs.
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
       uniforms: {
+        uTempScale: { value: 1 },
+        uLodStride: { value: 1 },
         uCamPos: { value: new THREE.Vector3() },
         uBhCount: { value: 0 },
         uBhPosRs: { value: this.bhPosRs },
@@ -396,6 +403,15 @@ export class RelativisticRenderer {
     canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound, false);
   }
 
+  /** Resolution budget: ray grid, sharpness and how early far gas is summed. */
+  setDetail(detail: number): void {
+    this.settings.detail = detail;
+    this.settings.drsMaxScale = Math.min(1, detail);
+    this.settings.drsMinScale = Math.min(0.5, detail);
+    this.drsScale = this.settings.drsMaxScale;
+    this.allocateRenderTargets(this.width, this.height);
+  }
+
   /** Screen-space gravitational wave ripple after a merger. */
   private updateRipple(engine: PhysicsEngine): void {
     const ripple = this.acesMaterial.uniforms.uRipple.value as THREE.Vector4;
@@ -478,7 +494,8 @@ export class RelativisticRenderer {
     this.width = Math.max(1, Math.floor(cssWidth));
     this.height = Math.max(1, Math.floor(cssHeight));
     // Keep mobile render targets bounded on high-DPR phones; desktop retains 2x.
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, window.matchMedia('(pointer: coarse)').matches ? 1.5 : 2);
+    const cap = window.matchMedia('(pointer: coarse)').matches ? 1.5 : 2;
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, cap * Math.min(1.25, Math.max(0.6, this.settings.detail)));
 
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height, false);
@@ -764,6 +781,9 @@ export class RelativisticRenderer {
             b.colorTemp,
             b.flareEnergy
           );
+          // Jet power follows the accretion that feeds it.
+          this.jetPower[bhCount] = (0.3 + 1.8 * engine.config.viscosityAlpha) * this.settings.diskDensity
+            + 0.5 * b.flareEnergy;
           bhCount++;
         }
       } else if (bodyMeshIdx < MAX_STARS_PLANETS) {
@@ -813,7 +833,10 @@ export class RelativisticRenderer {
     p1u.uBhCount.value = bhCount;
     if (bhCount === 1) this.updateDiskGas(engine);
     else this.invalidateDiskGas();
-    p1u.uDiskThickness.value = this.settings.diskThickness;
+    // Pressure holds a disk up: H / r = c_s / v_K, and c_s grows as sqrt(T).
+    p1u.uDiskThickness.value = this.settings.diskThickness * Math.sqrt(this.settings.diskTemperature);
+    if (bhCount === 1) this.jetPower[0] *= this.diskMassFactor;
+    for (let i = bhCount; i < MAX_RENDER_BHS; i++) this.jetPower[i] = 0;
     p1u.uDiskTempScale.value = this.settings.diskTemperature;
     p1u.uDiskDensity.value = this.settings.diskDensity * (bhCount === 1 ? this.diskMassFactor : 1);
     p1u.uDopplerStrength.value = this.settings.dopplerStrength;
@@ -869,6 +892,12 @@ export class RelativisticRenderer {
     const p2u = this.particleMaterial.uniforms;
     p2u.uCamPos.value.copy(this.camera.position);
     p2u.uBhCount.value = bhCount;
+    p2u.uTempScale.value = this.settings.diskTemperature;
+    // Once several parcels share a pixel, draw one of them with their summed light.
+    const pixelsPerUnit = fullH / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5))
+      * Math.max(1, this.camera.position.length()));
+    const pixelsPerParcel = (Math.PI * (25 * pixelsPerUnit) ** 2) / Math.max(1, p.aliveCount);
+    p2u.uLodStride.value = Math.min(8, Math.max(1, Math.ceil(2 / (this.settings.detail * pixelsPerParcel))));
     p2u.uPointSize.value = this.settings.particleSize;
     p2u.uPixelRatio.value = this.pixelRatio;
     p2u.uAspect.value = this.camera.aspect;

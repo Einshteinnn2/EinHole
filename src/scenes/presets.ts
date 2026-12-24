@@ -17,7 +17,7 @@ export const SCENE_PRESETS: readonly ScenePresetInfo[] = [
     id: 'gargantua',
     title: 'Gargantua Lab',
     subtitle: 'Одиночная сверхмассивная ЧД, релятивистский диск и звезда у предела Роша',
-    defaultCameraPos: [0, 8.5, 34],
+    defaultCameraPos: [0, 16, 66],
     defaultCameraTarget: [0, 0, 0],
   },
   {
@@ -469,7 +469,12 @@ export function loadScenePreset(
  * Send one more star inbound on an eccentric ellipse whose pericentre lies
  * inside the Roche limit, so gravity alone tears it apart. Orbit plane is random.
  */
-export function spawnInfallingStar(engine: PhysicsEngine, random: () => number = Math.random): boolean {
+export function spawnInfallingStar(
+  engine: PhysicsEngine,
+  random: () => number = Math.random,
+  kind: 'star' | 'planet' = 'star'
+): boolean {
+  const planet = kind === 'planet';
   const bh = engine.bodies.find((b) => b.active && b.kind === 'black_hole');
   if (!bh) return false;
   const a = 13;
@@ -487,13 +492,13 @@ export function spawnInfallingStar(engine: PhysicsEngine, random: () => number =
   const pu = r * Math.cos(anomaly), pv = r * Math.sin(anomaly);
   const vu = -speed * Math.sin(anomaly), vv = speed * (e + Math.cos(anomaly));
   return engine.addBody({
-    name: 'Infalling star',
-    kind: 'star',
-    mass: 0.45 + 0.3 * random(),
-    radius: 0.7 + 0.3 * random(),
+    name: planet ? 'Infalling planet' : 'Infalling star',
+    kind,
+    mass: planet ? 0.12 + 0.08 * random() : 0.45 + 0.3 * random(),
+    radius: planet ? 0.5 + 0.1 * random() : 0.7 + 0.3 * random(),
     posX: bh.posX + at(pu, pv, 0), posY: bh.posY + at(pu, pv, 1), posZ: bh.posZ + at(pu, pv, 2),
     velX: bh.velX + at(vu, vv, 0), velY: bh.velY + at(vu, vv, 1), velZ: bh.velZ + at(vu, vv, 2),
-    colorTemp: 5200 + 6000 * random(),
+    colorTemp: planet ? 2600 + 900 * random() : 5200 + 6000 * random(),
     diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0,
     diskInnerMul: 0, diskOuterMul: 0, spin: 0,
   }) !== null;

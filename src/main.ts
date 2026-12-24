@@ -16,8 +16,8 @@ import { HudController } from './ui/hud.ts';
 
 /** Seconds of quiet in the lab scene before gravity gets the next star. */
 const NEXT_STAR_DELAY = 14;
-/** Stop feeding once debris would start to cost frames on a phone. */
-const NEXT_STAR_PARTICLE_LIMIT = 24_000;
+/** Parcels of debris allowed above the chosen count before feeding pauses. */
+const DEBRIS_HEADROOM = 3000;
 
 class EinHoleApp {
   private readonly engine = new PhysicsEngine();
@@ -45,6 +45,7 @@ class EinHoleApp {
   private focusedBody: MassiveBody | null = null;
   private paused = false;
   private starSeenAt = 0;
+  private nextIsPlanet = true;
 
   private rafId = 0;
   private lastTimestamp = 0;
@@ -179,8 +180,16 @@ class EinHoleApp {
     this.currentSceneId = id;
     this.focusedBody = null;
     const info = loadScenePreset(this.engine, id, this.particleCount);
+    // Accretion: the lab disk drains through viscosity and is replenished from
+    // outside, so gas really piles up toward the horizon.
+    this.engine.config.viscosityAlpha = id === 'gargantua' ? 0.25 : id === 'cloud' ? 0 : 0.08;
+    this.engine.config.enableAccretionFeed = id === 'gargantua';
+    this.engine.scaleGasMass(this.renderer.settings.diskDensity);
+    this.engine.initializeState();
     this.renderer.invalidateDiskGas();
     this.starSeenAt = 0;
+    this.nextIsPlanet = true;
+    this.hud.syncPhysicsControls();
     this.hud.setSelectedBody(null);
     this.cameraCtrl.setView(info.defaultCameraPos, info.defaultCameraTarget);
   }
@@ -189,9 +198,11 @@ class EinHoleApp {
     this.engine.retireDebris(DEBRIS_LIFE);
     if (this.currentSceneId !== 'gargantua') return;
     const { bodies, particles, simTime } = this.engine;
-    if (bodies.some((b) => b.active && b.kind === 'star')) this.starSeenAt = simTime;
-    else if (simTime - this.starSeenAt > NEXT_STAR_DELAY && particles.aliveCount < NEXT_STAR_PARTICLE_LIMIT) {
-      spawnInfallingStar(this.engine);
+    if (bodies.some((b) => b.active && b.kind !== 'black_hole')) this.starSeenAt = simTime;
+    else if (simTime - this.starSeenAt > NEXT_STAR_DELAY && particles.aliveCount < this.particleCount + DEBRIS_HEADROOM) {
+      // Stars and rocky planets take turns.
+      spawnInfallingStar(this.engine, Math.random, this.nextIsPlanet ? 'planet' : 'star');
+      this.nextIsPlanet = !this.nextIsPlanet;
       this.starSeenAt = simTime;
     }
   }

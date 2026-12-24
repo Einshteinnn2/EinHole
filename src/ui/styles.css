@@ -14,6 +14,9 @@
   --edge-left: max(12px, env(safe-area-inset-left));
   --edge-right: max(12px, env(safe-area-inset-right));
   --dock-height: 56px;
+  --time-height: 40px;
+  /* The sheets stand on the dock and the time bar. */
+  --dock-stack: calc(var(--dock-height) + var(--time-height) + 8px);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -100,7 +103,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   gap: 6px;
 }
 
-.scene-status, .hud-actions, .hud-bottom-dock, .hud-sheet, .placement-banner, .hud-reveal-pill {
+.scene-status, .hud-actions, .hud-bottom-dock, .hud-timebar, .hud-sheet, .placement-banner, .hud-reveal-pill {
   pointer-events: auto;
   border: 1px solid var(--border);
   background: var(--surface-soft);
@@ -122,7 +125,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 .status-dot { height: 5px; width: 5px; border-radius: 50%; background: var(--accent); }
 .playback-button { color: var(--accent); border-left-color: var(--border); }
 
-.hud-bottom-dock, .dock-sheet, .placement-banner {
+.hud-bottom-dock, .hud-timebar, .dock-sheet, .placement-banner {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
@@ -162,9 +165,23 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   overflow: hidden;
 }
 
+.hud-timebar {
+  bottom: calc(var(--edge-bottom) + var(--dock-height) + 8px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(400px, calc(100% - var(--edge-left) - var(--edge-right)));
+  height: var(--time-height);
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.hud-timebar input { flex: 1; min-width: 0; }
+.hud-timebar .control-val { min-width: 44px; text-align: right; }
+
 .sheet-top { right: var(--edge-right); top: calc(var(--edge-top) + 62px); }
 .dock-sheet, .settings-sheet, .hud-inspector {
-  bottom: calc(var(--edge-bottom) + var(--dock-height) + 10px);
+  bottom: calc(var(--edge-bottom) + var(--dock-stack) + 10px);
 }
 
 .settings-sheet { right: var(--edge-right); width: min(390px, calc(100% - var(--edge-left) - var(--edge-right))); }
@@ -239,7 +256,7 @@ input[type='range'] { display: block; margin: 0; width: 100%; height: 28px; acce
 .inspector-kv strong { text-align: right; }
 
 .placement-banner {
-  bottom: calc(var(--edge-bottom) + var(--dock-height) + 10px);
+  bottom: calc(var(--edge-bottom) + var(--dock-stack) + 10px);
   width: 440px;
   padding: 8px 10px 8px 14px;
   display: flex;
@@ -259,7 +276,7 @@ input[type='range'] { display: block; margin: 0; width: 100%; height: 28px; acce
   .settings-sheet, .hud-inspector { left: 50%; right: auto; transform: translateX(-50%); }
   .hud-sheet {
     width: min(400px, calc(100% - var(--edge-left) - var(--edge-right)));
-    max-height: min(52dvh, calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-height) - 74px));
+    max-height: min(52dvh, calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-stack) - 74px));
   }
   .mode-tab, .choice, .toggle-row { min-height: 44px; }
   .ui-select, .ui-input { font-size: 16px; }
@@ -272,6 +289,6 @@ input[type='range'] { display: block; margin: 0; width: 100%; height: 28px; acce
 }
 
 @media (max-height: 400px) {
-  .hud-sheet { max-height: calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-height) - 70px); }
+  .hud-sheet { max-height: calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-stack) - 70px); }
   .sheet-header { padding-block: 0; }
 }

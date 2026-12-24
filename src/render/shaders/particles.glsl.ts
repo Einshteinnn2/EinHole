@@ -19,7 +19,11 @@ uniform float uPointSize;
 uniform float uPixelRatio;
 uniform float uAspect;
 uniform float uDebrisLife;
+uniform float uTempScale;
+uniform int uLodStride; // far parcels are summed: one sprite stands for this many
 
+flat out int vKind; // 0 gas, 1 dust, 2 H II knot, 3 young star, 4 rock
+out float vWeight;
 out float vTemp;
 out float vCamDist;
 out float vAlive;
@@ -33,8 +37,10 @@ void main() {
   vAge = aGas.z;
   vAlive = mod(aFlags, 2.0);
   vTidal = step(1.5, aFlags);
-  vTemp = aGas.x;
+  vTemp = aGas.x * uTempScale;
   vEmission = 1.0;
+  vKind = 0;
+  vWeight = 1.0;
 
   if (vAlive < 0.5) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -73,6 +79,33 @@ void main() {
     }
   }
 
+  // Distance to the nearest hole in Schwarzschild radii.
+  float near = 1e6;
+  vec3 toHole = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    if (i >= uBhCount) break;
+    float q = distance(worldPos, uBhPosRs[i].xyz) / uBhPosRs[i].w;
+    if (q < near) { near = q; toHole = uBhPosRs[i].xyz - worldPos; }
+  }
+  // Level of detail: full detail at the horizon and in debris streams.
+  if (uLodStride > 1 && vTidal < 0.5 && near > 8.0) {
+    if (gl_VertexID % uLodStride != 0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      vCamDist = 1e6;
+      return;
+    }
+    vWeight = float(uLodStride);
+  }
+  // Composition. Solids survive only where they stay below sublimation.
+  if (vTidal < 0.5 && uBhCount > 0 && near > 6.0) {
+    float h = float((uint(gl_VertexID) * 2654435761u) >> 16) / 65535.0;
+    if (near > 9.0 && h < 0.24) vKind = 1;
+    else if (near > 9.0 && h > 0.993) vKind = 2;
+    else if (near > 9.0 && h > 0.988) vKind = 3;
+    else if (h > 0.40 && h < 0.45) vKind = 4;
+  }
+
   vec3 displacedPos = worldPos + lensedOffset;
   vec4 mvPos = modelViewMatrix * vec4(displacedPos, 1.0);
   vCamDist = length(worldPos - uCamPos);
@@ -101,7 +134,20 @@ void main() {
     vec2 flow = (ahead.xy / ahead.w - gl_Position.xy / gl_Position.w) * vec2(uAspect, 1.0);
     float speed = length(flow);
     if (speed > 1e-4) vStreak = flow / speed * (1.0 + min(speed * 30.0, 2.0));
+    // Spaghettification: the tide grows as 1/r^3 and draws matter toward the hole.
+    if (near < 8.0) {
+      vec4 inward = projectionMatrix * modelViewMatrix * vec4(displacedPos + toHole * 0.1, 1.0);
+      vec2 radial = (inward.xy / inward.w - gl_Position.xy / gl_Position.w) * vec2(uAspect, 1.0);
+      float tide = min(1.0, pow(3.0 / max(near, 1.2), 3.0));
+      if (length(radial) > 1e-5) {
+        vec2 dir = normalize(radial);
+        vec2 along = normalize(vStreak);
+        if (dot(dir, along) < 0.0) dir = -dir;
+        vStreak = normalize(mix(along, dir, tide)) * (length(vStreak) + 2.5 * tide);
+      }
+    }
     spread = (uBhCount > 1 ? 1.6 : 1.15) * length(vStreak);
+    spread *= vKind == 1 ? 3.6 : vKind == 2 ? 2.6 : vKind == 3 ? 1.5 : 1.0;
   }
   float maxSize = uBhCount == 0 || vTidal > 0.5 ? 64.0 : 16.0;
   gl_PointSize = clamp(uPointSize * atten * spread * uPixelRatio, 1.25, maxSize);
@@ -116,6 +162,8 @@ uniform vec2 uResolution;
 uniform float uOpacity;
 uniform highp int uBhCount;
 
+flat in int vKind;
+in float vWeight;
 in float vTemp;
 in float vCamDist;
 in float vAlive;
@@ -170,7 +218,7 @@ void main() {
     vec3 glow = mix(vec3(0.20, 0.55, 1.0), vec3(1.0, 0.16, 0.55), smoothstep(0.0, 0.5, cool));
     glow = mix(glow, vec3(1.0, 0.36, 0.05), smoothstep(0.45, 1.0, cool));
     vec3 plasma = vec3(1.0, 0.95, 0.9) * exp(-60.0 * e2) * (1.0 - 0.6 * cool) + glow * exp(-13.0 * e2);
-    outColor = vec4(plasma * vEmission, fade * uOpacity);
+    outColor = vec4(plasma * vEmission * fade * uOpacity, 0.0);
     return;
   }
 
@@ -178,11 +226,32 @@ void main() {
     float hot = smoothstep(2800.0, 11000.0, vTemp);
     vec3 gasColor = mix(vec3(0.25, 0.51, 1.0), vec3(1.0, 0.64, 0.32), hot);
     float weight = exp(-r2 * 18.0) * uOpacity;
-    outColor = vec4(gasColor * vEmission, weight);
+    outColor = vec4(gasColor * vEmission * weight, 0.0);
     return;
   }
 
   // Every parcel here is simulated: what you see is what gravity moved.
+  if (vKind == 1) {
+    // Cold dust: it blocks the light behind it and forms dark lanes.
+    float a = exp(-r2 * 11.0) * 0.38 * uOpacity;
+    outColor = vec4(vec3(0.030, 0.016, 0.011) * a, a);
+    return;
+  }
+  if (vKind == 4) {
+    // Asteroid and planet fragments: solid grains lit by the disk.
+    float a = exp(-r2 * 40.0) * 0.8 * uOpacity;
+    outColor = vec4(vec3(0.22, 0.17, 0.13) * a, a);
+    return;
+  }
+  if (vKind == 2) {
+    // Ionised hydrogen glows at 656 nm.
+    outColor = vec4(vec3(0.75, 0.12, 0.24) * exp(-r2 * 16.0) * 0.22 * vWeight * uOpacity, 0.0);
+    return;
+  }
+  if (vKind == 3) {
+    outColor = vec4(vec3(0.55, 0.70, 1.0) * exp(-r2 * 70.0) * 2.2 * uOpacity, 0.0);
+    return;
+  }
   float stretch = length(vStreak);
   vec2 along = vStreak / stretch;
   vec2 q = vec2(d.x, -d.y);
@@ -195,8 +264,8 @@ void main() {
   // Hot gas near a hole glows, cold outskirts stay faint but readable.
   float hdrGain = 0.22 + 0.6 * clamp((vTemp - 3000.0) / 14000.0, 0.0, 1.0);
   // The single-hole lab already has a glowing disk underneath.
-  hdrGain *= uBhCount == 1 ? 0.7 : 1.5;
-  outColor = vec4(col * hdrGain, intensity);
+  hdrGain *= uBhCount == 1 ? 0.7 : 1.1;
+  outColor = vec4(col * hdrGain * intensity * vWeight, 0.0);
 }
 `;
 
