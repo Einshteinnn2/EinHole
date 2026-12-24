@@ -128,6 +128,21 @@ export class CameraController {
     this.spinTheta = this.spinPhi = this.idleTime = this.twist = 0;
   }
 
+  /** Glide back to a framing around `target`, without the fly-in. */
+  glideTo(offset: [number, number, number], target: [number, number, number]): void {
+    this.takeControl();
+    const fit = Math.max(1, 0.98 / Math.max(this.camera.aspect, 0.01));
+    const radius = Math.hypot(...offset) * fit;
+    this.desiredTarget.set(...target);
+    this.desiredRadius = radius;
+    this.cinematicBaseRadius = radius;
+    const theta = Math.atan2(offset[0], offset[2]);
+    // The short way round.
+    this.desiredTheta = this.theta + Math.atan2(Math.sin(theta - this.theta), Math.cos(theta - this.theta));
+    this.desiredPhi = Math.acos(THREE.MathUtils.clamp(offset[1] / Math.hypot(...offset), -0.99, 0.99));
+    this.twist = 0;
+  }
+
   setTarget(x: number, y: number, z: number): void {
     this.desiredTarget.set(x, y, z).clampLength(0, SCENE_RADIUS);
   }

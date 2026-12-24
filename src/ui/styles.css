@@ -178,6 +178,8 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 }
 .hud-timebar input { flex: 1; min-width: 0; }
 .hud-timebar .control-val { min-width: 44px; text-align: right; }
+.hud-timebar .btn { flex: none; min-height: 32px; min-width: 36px; padding: 0; color: var(--accent); }
+#btn-defaults { margin: 0 12px 10px; width: auto; flex: none; }
 
 .sheet-top { right: var(--edge-right); top: calc(var(--edge-top) + 62px); }
 .dock-sheet, .settings-sheet, .hud-inspector {

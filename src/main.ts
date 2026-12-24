@@ -1,9 +1,9 @@
 import './ui/styles.css';
 import { PhysicsEngine } from './physics/engine.ts';
-import { DEBRIS_LIFE, DEFAULT_PARTICLE_COUNT, type MassiveBody } from './physics/types.ts';
-import { loadScenePreset, spawnInfallingStar, type ScenePresetId } from './scenes/presets.ts';
+import { DEBRIS_LIFE, DEFAULT_PARTICLE_COUNT, DEFAULT_PHYSICS_CONFIG, type MassiveBody } from './physics/types.ts';
+import { loadScenePreset, spawnInfallingStar, SCENE_PRESETS, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
-import { ZERO_AUDIO_MODULATION, type AudioModulation } from './render/types.ts';
+import { DEFAULT_RENDER_SETTINGS, ZERO_AUDIO_MODULATION, type AudioModulation } from './render/types.ts';
 import { CameraController } from './controls/cameraController.ts';
 import { InteractionController } from './controls/interactionController.ts';
 import {
@@ -115,6 +115,14 @@ class EinHoleApp {
         onFocusBarycenter: () => {
           this.focusedBody = null;
         },
+        onFocusBlackHole: () => {
+          const hole = this.engine.bodies.find((b) => b.active && b.kind === 'black_hole') ?? null;
+          this.focusedBody = hole;
+          const info = SCENE_PRESETS.find((scene) => scene.id === this.currentSceneId)!;
+          this.cameraCtrl.setMode('orbit');
+          this.cameraCtrl.glideTo(info.defaultCameraPos, hole ? [hole.posX, hole.posY, hole.posZ] : [0, 0, 0]);
+        },
+        onResetSettings: () => this.resetSettings(),
         onAudioSourceChange: async (source) => {
           this.fileAudio.stop();
           this.micAudio.stop();
@@ -192,11 +200,7 @@ class EinHoleApp {
     if (sameScene) {
       config.enableGravitationalWaves = gravitationalWaves;
     } else {
-      // Accretion: the lab disk drains through viscosity and is replenished from
-      // outside, so gas really piles up toward the horizon.
-      config.viscosityAlpha = id === 'gargantua' ? 0.25 : id === 'cloud' ? 0 : 0.08;
-      config.enableAccretionFeed = id === 'gargantua';
-      this.regimeScene = id;
+      this.applyRegime(id);
     }
     if (id !== 'cloud') this.engine.scaleGasMass(this.renderer.settings.diskDensity);
     this.engine.initializeState();
@@ -206,6 +210,31 @@ class EinHoleApp {
     this.hud.syncPhysicsControls();
     this.hud.setSelectedBody(null);
     this.cameraCtrl.setView(info.defaultCameraPos, info.defaultCameraTarget);
+  }
+
+  /** Every setting back to its default, on the running scene. */
+  private resetSettings(): void {
+    const { config } = this.engine;
+    this.engine.scaleGasMass(1 / this.renderer.settings.diskDensity);
+    Object.assign(this.renderer.settings, DEFAULT_RENDER_SETTINGS);
+    this.renderer.setDetail(DEFAULT_RENDER_SETTINGS.detail);
+    Object.assign(config, DEFAULT_PHYSICS_CONFIG, { timeScale: DEFAULT_TIME_SCALE, enableGravitationalWaves: true });
+    this.applyRegime(this.currentSceneId);
+    this.particleCount = DEFAULT_PARTICLE_COUNT;
+    this.engine.syncBlackHoleRadii();
+    this.engine.resizeGas(this.particleCount);
+    this.engine.initializeState();
+    this.renderer.invalidateDiskGas();
+  }
+
+  /**
+   * Accretion: the lab disk drains through viscosity and is replenished from
+   * outside, so gas really piles up toward the horizon.
+   */
+  private applyRegime(id: ScenePresetId): void {
+    this.engine.config.viscosityAlpha = id === 'gargantua' ? 0.25 : id === 'cloud' ? 0 : 0.08;
+    this.engine.config.enableAccretionFeed = id === 'gargantua';
+    this.regimeScene = id;
   }
 
   private feedBlackHole(): void {

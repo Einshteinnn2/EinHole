@@ -10,6 +10,7 @@ import {
   MicrophoneAudioSource,
 } from '../audio/audioSource.ts';
 
+const DEFAULT_CAMERA_SPEED = 18;
 const STORAGE_KEY = 'einhole_user_presets_v1';
 const PLAYLIST_KEY = 'einhole_youtube_playlist_v1';
 
@@ -36,6 +37,8 @@ export interface HudCallbacks {
   onStepForward: () => void;
   onParticleCountChange: (count: number) => void;
   onFocusBarycenter: () => void;
+  onFocusBlackHole: () => void;
+  onResetSettings: () => void;
   onAudioSourceChange: (source: 'none' | 'file' | 'mic') => Promise<void>;
 }
 
@@ -98,6 +101,8 @@ export class HudController {
   private sheetTrigger: HTMLButtonElement | null = null;
   private revealTimer = 0;
   private micActive = false;
+  /** Masses before the user moved the slider, for the defaults button. */
+  private readonly editedMasses = new Map<MassiveBody, number>();
   private microphonePermission: PermissionStatus | null = null;
   private readonly permissionEvents = new AbortController();
 
@@ -364,6 +369,7 @@ export class HudController {
             </div>
           </div>
         </div>
+        <button class="btn choice" type="button" id="btn-defaults">${ICONS.reset} Скинути налаштування</button>
       </aside>
 
       <section class="hud-inspector hud-sheet" id="body-inspector" aria-labelledby="insp-title" hidden>
@@ -426,6 +432,7 @@ export class HudController {
         <label for="ctl-timescale">Час</label>
         <input type="range" id="ctl-timescale" min="0.05" max="10" step="0.05" value="${p.timeScale}" />
         <span class="control-val" id="val-timescale">${p.timeScale.toFixed(2)}×</span>
+        <button class="btn icon-only" type="button" id="btn-focus-hole" aria-label="До чорної діри №1" title="До чорної діри №1">${ICONS.brand}</button>
       </div>
       <nav class="hud-bottom-dock" aria-label="Керування сценою">
         <button class="btn dock-button" data-open="scenes" aria-controls="sheet-scenes">${ICONS.scenes}<span>Сцени</span></button>
@@ -494,6 +501,22 @@ export class HudController {
     this.elPauseBtn.addEventListener('click', () => this.setPaused(this.cb.onTogglePause()));
     this.q('#btn-step').addEventListener('click', () => this.cb.onStepForward());
     this.q('#btn-reset').addEventListener('click', () => this.cb.onResetScene());
+    this.q('#btn-focus-hole').addEventListener('click', () => {
+      this.setTool('inspect');
+      this.setSelectedBody(null);
+      this.setActiveChoice('[data-cam]', (option) => option.dataset.cam === 'orbit');
+      this.cb.onFocusBlackHole();
+    });
+    this.q('#btn-defaults').addEventListener('click', () => {
+      for (const [body, mass] of this.editedMasses) if (body.active) body.mass = mass;
+      this.editedMasses.clear();
+      this.cb.onResetSettings();
+      this.cameraCtrl.moveSpeed = DEFAULT_CAMERA_SPEED;
+      (this.q('#ctl-camspeed') as HTMLInputElement).value = String(DEFAULT_CAMERA_SPEED);
+      this.q('#val-camspeed').textContent = String(DEFAULT_CAMERA_SPEED);
+      this.syncPhysicsControls();
+      this.syncMatterControls();
+    });
 
     const bindRange = (id: string, valId: string, format: (v: number) => string, apply: (v: number) => void) => {
       const inp = this.q(id) as HTMLInputElement;
@@ -505,13 +528,14 @@ export class HudController {
       });
     };
 
-    bindRange('#ctl-timescale', '#val-timescale', (v) => `${v.toFixed(2)}x`, (v) => {
+    bindRange('#ctl-timescale', '#val-timescale', (v) => `${v.toFixed(2)}×`, (v) => {
       this.engine.config.timeScale = v;
     });
     bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(4), (v) => {
       const target = this.selectedBody?.active ? this.selectedBody
         : this.engine.bodies.find((b) => b.active && b.kind === 'black_hole');
       if (target) {
+        if (!this.editedMasses.has(target)) this.editedMasses.set(target, target.mass);
         target.mass = v;
         this.engine.syncBlackHoleRadii();
       }
