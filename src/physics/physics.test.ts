@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from './engine.ts';
-import { PARTICLE_FLAG_ALIVE } from './particlePool.ts';
+import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
 import { loadScenePreset } from '../scenes/presets.ts';
-import { schwarzschildRadius } from './types.ts';
+import { circularOrbitalSpeed, RETURN_TARGET_RADIUS, SCENE_RADIUS, schwarzschildRadius } from './types.ts';
 
 describe('EinHole Physics Core — Gate 1 Numerical Verification', () => {
   it('1. Binary orbit (2 massive bodies, 10,000 steps): |dE/E0| < 1e-4, |dP| < 1e-10, stable orbit', () => {
@@ -166,8 +166,8 @@ describe('EinHole Physics Core — Gate 1 Numerical Verification', () => {
     const p1x = bh.mass * bh.velX;
     const p1y = bh.mass * bh.velY;
     const p1z = bh.mass * bh.velZ;
-    // Note: particle is accelerated by BH during the brief infall before capture (test particle doesn't pull BH back),
-    // so test direct capture momentum transfer when starting inside 1.05 R_s:
+    // Body recoil must balance infall, even before the inelastic capture.
+    expect(Math.hypot(p1x - p0x, p1y - p0y, p1z - p0z)).toBeLessThan(1e-6);
     const engineDirect = new PhysicsEngine({
       G: 1.0,
       c: 5.0,
@@ -298,9 +298,9 @@ describe('EinHole Physics Core — Gate 1 Numerical Verification', () => {
     expect(elapsedMs).toBeLessThan(4.0);
   });
 
-  it('4. All 3 analytical presets initialize cleanly without NaN or instant collapse', () => {
+  it('4. All presets initialize cleanly without NaN or instant collapse', () => {
     const engine = new PhysicsEngine();
-    for (const id of ['gargantua', 'binary', 'tidal_collision'] as const) {
+    for (const id of ['gargantua', 'binary', 'tidal_collision', 'cloud'] as const) {
       loadScenePreset(engine, id, 4000);
       for (let s = 0; s < 60; s++) {
         engine.step(1 / 120);
@@ -310,5 +310,268 @@ describe('EinHole Physics Core — Gate 1 Numerical Verification', () => {
       expect(Number.isFinite(metrics.momentumMag)).toBe(true);
       expect(metrics.activeParticles).toBeGreaterThan(3500);
     }
+  });
+});
+
+describe('Gargantua close passage', () => {
+  function binaryWithNoDisk() {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', 2000);
+    engine.particles.clear();
+    engine.initializeState();
+    return engine;
+  }
+
+  it('accelerates inbound, stretches along the tidal axis and launches both tips', () => {
+    const engine = binaryWithNoDisk();
+    const [bh, star] = engine.bodies;
+    const p = engine.particles;
+    const speed = () => Math.hypot(star.velX, star.velY, star.velZ);
+    const acceleration = () => Math.hypot(star.accX, star.accY, star.accZ);
+    const initialSpeed = speed();
+    const initialAcceleration = acceleration();
+    const initialTide = engine.tidalField(star)!;
+    const initialMass = bh.mass + star.mass;
+    expect(initialTide.distance).toBeGreaterThan(initialTide.roche);
+
+    for (let i = 0; i < 600 && !p.count; i++) engine.step(engine.config.fixedDt);
+    expect(p.count).toBe(2);
+    const tide = engine.tidalField(star)!;
+    expect(tide.distance).toBeLessThan(tide.roche);
+    expect(p.mass[0]).toBe(p.mass[1]);
+    for (const i of [0, 1]) {
+      expect(p.flags[i] & PARTICLE_FLAG_TIDAL).toBeTruthy();
+      const sign = i === 0 ? 1 : -1;
+      const tip = sign * star.radius * tide.stretch;
+      expect(p.posX[i] - star.posX).toBeCloseTo(tip * tide.x, 5);
+      expect(p.posY[i] - star.posY).toBeCloseTo(tip * tide.y, 5);
+      expect(p.posZ[i] - star.posZ).toBeCloseTo(tip * tide.z, 5);
+    }
+
+    const separation = () => Math.hypot(p.posX[0] - p.posX[1], p.posY[0] - p.posY[1], p.posZ[0] - p.posZ[1]);
+    const released = separation();
+    for (let i = 0; i < 12; i++) engine.step(engine.config.fixedDt);
+    expect(separation()).toBeGreaterThan(released);
+    expect(Math.hypot(p.accX[0], p.accY[0], p.accZ[0])).toBeGreaterThan(0);
+
+    while (engine.simTime < 3.8) engine.step(engine.config.fixedDt);
+    const peak = engine.tidalField(star)!;
+    expect(speed()).toBeGreaterThan(1.7 * initialSpeed);
+    expect(acceleration()).toBeGreaterThan(5 * initialAcceleration);
+    expect(peak.gradient).toBeCloseTo(2 * engine.config.G * bh.mass / peak.distance ** 3, 9);
+    expect(peak.stretch).toBeGreaterThan(2);
+    expect(peak.stretch).toBeLessThanOrEqual(2.5);
+    expect(engine.absorbedTotal).toBeGreaterThan(0);
+    while (engine.simTime < 4.5) engine.step(engine.config.fixedDt);
+    expect(star.active).toBe(false);
+    expect(star.mass).toBe(0);
+    expect(p.aliveCount).toBeGreaterThan(100);
+    expect(engine.computeMetrics().momentumMag).toBeLessThan(1e-5);
+    let total = bh.mass + star.mass;
+    for (let i = 0; i < p.count; i++) {
+      if (p.flags[i] & PARTICLE_FLAG_ALIVE) total += p.mass[i];
+    }
+    expect(total).toBeCloseTo(initialMass, 6);
+  });
+
+  it('keeps the regularized plunge and breakup below light speed in the live disk', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', 5000);
+    const p = engine.particles;
+    const before = engine.computeMetrics();
+    const { G, c, fixedDt } = engine.config;
+    const bh = engine.bodies[0];
+    for (const r of [1.1, 2, 3, 4]) {
+      const radius = r * bh.radius;
+      const v = circularOrbitalSpeed(bh.mass, radius, G, c, true, true);
+      expect(v * v / radius).toBeCloseTo(G * bh.mass / Math.max(2 * bh.radius, radius - bh.radius) ** 2, 9);
+    }
+    let maxSpeed2 = 0;
+    for (let s = 0; s < 960; s++) {
+      engine.step(fixedDt);
+      for (let i = 0; i < p.count; i++) {
+        if (p.flags[i] & PARTICLE_FLAG_ALIVE) {
+          maxSpeed2 = Math.max(maxSpeed2, p.velX[i] ** 2 + p.velY[i] ** 2 + p.velZ[i] ** 2);
+        }
+      }
+    }
+    const after = engine.computeMetrics();
+    expect(Math.sqrt(maxSpeed2)).toBeLessThan(c);
+    expect(bh.mass).toBeGreaterThan(25);
+    expect(engine.bodies[1].active).toBe(false);
+    expect(Math.hypot(after.momentumX - before.momentumX, after.momentumY - before.momentumY,
+      after.momentumZ - before.momentumZ)).toBeLessThan(1e-5);
+  });
+
+  it('respects disabled tides and does not overwrite a full pool on stripping', () => {
+    const engine = binaryWithNoDisk();
+    const star = engine.bodies[1];
+    const mass = star.mass;
+    engine.config.enableTidalDisruption = false;
+    while (engine.simTime < 3.8) engine.step(engine.config.fixedDt);
+    expect(engine.tidalField(star)).toBeNull();
+    expect(star.mass).toBe(mass);
+    expect(engine.particles.count).toBe(0);
+
+    engine.config.enableTidalDisruption = true;
+    expect(engine.tidalField(star)!.stretch).toBeGreaterThan(2);
+    const p = engine.particles;
+    for (let i = 0; i < p.capacity; i++) {
+      p.setParticle(i, 50, 0, 0, 0, 0, 0, 3000, 1e-4);
+    }
+    engine.step(engine.config.fixedDt);
+    expect(star.mass).toBe(mass);
+    expect(p.aliveCount).toBe(p.capacity);
+    expect(p.flags.every(flag => flag === PARTICLE_FLAG_ALIVE)).toBe(true);
+  });
+});
+
+describe('Gas, recoil and world boundary', () => {
+  it('collapses without a central mass only when gravity is applied', () => {
+    const engine = new PhysicsEngine();
+    function rms() {
+      const p = engine.particles;
+      let sum = 0;
+      for (let i = 0; i < p.count; i++) sum += p.posX[i] ** 2 + p.posY[i] ** 2 + p.posZ[i] ** 2;
+      return Math.sqrt(sum / p.count);
+    }
+    for (const gravity of [0, 1]) {
+      engine.config.G = 1;
+      loadScenePreset(engine, 'cloud', 2000);
+      engine.config.G = gravity;
+      engine.initializeState();
+      expect(engine.bodies).toHaveLength(0);
+      const initial = rms();
+      const momentum = engine.computeMetrics().momentumMag;
+      for (let i = 0; i < 480; i++) engine.step(engine.config.fixedDt);
+      if (gravity) expect(rms()).toBeLessThan(0.8 * initial);
+      else expect(rms()).toBeGreaterThan(initial);
+      expect(engine.computeMetrics().momentumMag).toBeCloseTo(momentum, 5);
+    }
+  });
+
+  it('represents the same amount of gas at different resolutions', () => {
+    const engine = new PhysicsEngine();
+    for (const id of ['gargantua', 'binary', 'tidal_collision', 'cloud'] as const) {
+      for (const n of [2000, 5001]) {
+        loadScenePreset(engine, id, n);
+        const p = engine.particles;
+        const total = p.mass.subarray(0, p.count).reduce((a, b) => a + b, 0);
+        expect(total).toBeCloseTo(id === 'cloud' ? 6 : 2.5, 5);
+      }
+    }
+  });
+
+  it('exchanges momentum before capture and grows only by captured mass', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', 2000);
+    const [bh, star] = engine.bodies;
+    star.active = false;
+    const p = engine.particles;
+    p.clear();
+    p.setParticle(0, bh.posX + 3, bh.posY, bh.posZ, -1, 0, 0, 4200, 0.01);
+    engine.initializeState();
+    const initial = engine.computeMetrics();
+    const mass = bh.mass;
+    expect(bh.accX).toBeGreaterThan(0);
+    expect(bh.accX * mass + p.accX[0] * p.mass[0]).toBeCloseTo(0, 6);
+    for (let i = 0; i < 100 && p.aliveCount; i++) {
+      expect(bh.mass).toBe(mass);
+      engine.step(engine.config.fixedDt);
+    }
+    expect(p.aliveCount).toBe(0);
+    expect(engine.suppliedMass).toBe(0);
+    expect(bh.mass).toBeCloseTo(mass + 0.01, 7);
+    expect(bh.radius).toBeCloseTo(schwarzschildRadius(bh.mass, 1, 5), 8);
+    expect(engine.computeMetrics().momentumX).toBeCloseTo(initial.momentumX, 6);
+  });
+
+  it('captures an intact star once even with tidal stripping disabled', () => {
+    const engine = new PhysicsEngine({ enableTidalDisruption: false });
+    loadScenePreset(engine, 'gargantua', 2000);
+    engine.particles.clear();
+    const [bh, star] = engine.bodies;
+    star.posX = bh.posX + 1;
+    star.posY = bh.posY;
+    star.posZ = bh.posZ;
+    engine.initializeState();
+    const initial = engine.computeMetrics();
+    engine.step(engine.config.fixedDt);
+    engine.step(engine.config.fixedDt);
+    expect(star.active).toBe(false);
+    expect(bh.mass).toBeCloseTo(25.55);
+    expect(engine.absorbedTotal).toBe(1);
+    expect(engine.computeMetrics().momentumX).toBeCloseTo(initial.momentumX, 9);
+  });
+
+  it('keeps externally supplied gas and new tidal tips inside the wall', () => {
+    const engine = new PhysicsEngine({ enableAccretionFeed: true }, 20);
+    const p = engine.particles;
+    const verifyWall = () => {
+      for (let i = 0; i < p.count; i++) {
+        if (p.flags[i] & PARTICLE_FLAG_ALIVE) {
+          expect(Math.hypot(p.posX[i], p.posY[i], p.posZ[i])).toBeLessThanOrEqual(SCENE_RADIUS);
+        }
+      }
+    };
+    loadScenePreset(engine, 'gargantua', 20);
+    const [bh, star] = engine.bodies;
+    star.active = false;
+    bh.posX = SCENE_RADIUS - 1;
+    bh.posY = bh.posZ = bh.velX = bh.velY = bh.velZ = 0;
+    p.clear();
+    for (let i = 0; i < 10; i++) p.setParticle(i, bh.posX, 0, 0, 0, 0, 0, 3500, 0.01);
+    engine.initializeState();
+    engine.step(engine.config.fixedDt);
+    expect(engine.absorbedTotal).toBe(10);
+    expect(p.aliveCount).toBeGreaterThan(0);
+    expect(engine.suppliedMass).toBeCloseTo(p.aliveCount * 0.01, 6);
+    verifyWall();
+
+    p.clear();
+    star.active = true;
+    star.posX = SCENE_RADIUS - 0.1;
+    star.posY = star.posZ = star.velX = star.velY = star.velZ = 0;
+    bh.posX = star.posX - 4;
+    engine.initializeState();
+    engine.step(engine.config.fixedDt);
+    expect(p.aliveCount).toBe(2);
+    verifyWall();
+  });
+
+  it('returns bodies and gas with the same speed toward varied seeded inner targets', () => {
+    const engine = new PhysicsEngine({ G: 0 });
+    const run = (seed: number) => {
+      loadScenePreset(engine, 'gargantua', 2000);
+      const star = engine.bodies[1];
+      engine.reset(seed);
+      const body = engine.addBody({ ...star, posX: SCENE_RADIUS - 0.1, posY: 0, posZ: 0,
+        velX: 3, velY: 4, velZ: 0 })!;
+      const p = engine.particles;
+      p.setParticle(0, SCENE_RADIUS - 0.1, 0, 0, 3, 4, 0, 3500, 0.01);
+      p.setParticle(1, SCENE_RADIUS, 0, 0, -5, 0, 0, 3500, 0.02);
+      engine.step(0.1);
+      expect(p.velX[1]).toBe(-5);
+      expect(p.aliveCount).toBe(2);
+      expect(body.active).toBe(true);
+      expect(body.mass).toBe(star.mass);
+      expect(p.mass[0]).toBeCloseTo(0.01);
+      expect(engine.absorbedTotal).toBe(0);
+      for (const [x, y, z, vx, vy, vz] of [
+        [body.posX, body.posY, body.posZ, body.velX, body.velY, body.velZ],
+        [p.posX[0], p.posY[0], p.posZ[0], p.velX[0], p.velY[0], p.velZ[0]],
+      ]) {
+        expect(Math.hypot(vx, vy, vz)).toBeCloseTo(5, 5);
+        expect(Math.hypot(x, y, z)).toBeLessThan(SCENE_RADIUS);
+        expect(x).toBeGreaterThan(SCENE_RADIUS - 1);
+        expect(x * vx + y * vy + z * vz).toBeLessThan(0);
+        const miss = Math.hypot(y * vz - z * vy, z * vx - x * vz, x * vy - y * vx) / 5;
+        expect(miss).toBeLessThanOrEqual(RETURN_TARGET_RADIUS);
+        expect(miss).toBeGreaterThan(0);
+      }
+      return [body.velY, p.velY[0]];
+    };
+    expect(run(17)).toEqual(run(17));
+    expect(run(17)).not.toEqual(run(18));
   });
 });

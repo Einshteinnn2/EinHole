@@ -29,9 +29,21 @@ export interface MassiveBody {
   spin: number;
   /** Transient flare energy boosted by particle absorption */
   flareEnergy: number;
-  /** Count of absorbed test particles */
+  /** Count of absorbed gas parcels */
   absorbedCount: number;
   active: boolean;
+}
+
+/** Principal axis toward the dominant hole and quasi-static tidal response. */
+export interface TidalField {
+  source: MassiveBody;
+  x: number;
+  y: number;
+  z: number;
+  stretch: number;
+  distance: number;
+  roche: number;
+  gradient: number;
 }
 
 export interface PhysicsConfig {
@@ -45,7 +57,7 @@ export interface PhysicsConfig {
   usePaczynskiWiita: boolean;
   /** Absorption threshold in multiples of R_s (default 1.05) */
   absorptionRadiusMul: number;
-  /** Recycle absorbed particles into outer accretion streams */
+  /** Supply new gas from an external reservoir after non-tidal capture */
   enableAccretionFeed: boolean;
   /** Enable tidal stripping of stars passing inside the Roche limit of a black hole */
   enableTidalDisruption: boolean;
@@ -82,7 +94,7 @@ export interface SystemMetrics {
   initialEnergy: number;
   /** |E - E0| / max(|E0|, 1e-12) */
   relativeEnergyDrift: number;
-  /** Total linear momentum of massive bodies + active test particles */
+  /** Total linear momentum of massive bodies + active gas parcels */
   momentumX: number;
   momentumY: number;
   momentumZ: number;
@@ -99,16 +111,19 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
   softening: 0.05,
   usePaczynskiWiita: true,
   absorptionRadiusMul: 1.05,
-  enableAccretionFeed: true,
+  enableAccretionFeed: false,
   enableTidalDisruption: true,
   fixedDt: 1 / 120,
   maxFrameDt: 0.05,
   timeScale: 1.0,
 };
 
+/** Recycling boundary in world units, independent of the decorative sky. */
+export const SCENE_RADIUS = 1000;
+export const RETURN_TARGET_RADIUS = 0.25 * SCENE_RADIUS;
 export const MAX_MASSIVE_BODIES = 16;
 export const MAX_PARTICLES = 50_000;
-export const DEFAULT_PARTICLE_COUNT = 25_000;
+export const DEFAULT_PARTICLE_COUNT = 10_000;
 
 export function schwarzschildRadius(mass: number, G: number, c: number): number {
   return (2 * G * mass) / (c * c);
@@ -117,6 +132,7 @@ export function schwarzschildRadius(mass: number, G: number, c: number): number 
 /**
  * Analytical circular orbital speed around mass M at radius r.
  * Under Paczynski-Wiita: a = GM / (r - Rs)^2 = v^2 / r => v = sqrt(GM * r) / (r - Rs)
+ * Below 3 Rs the gas force stays at the ISCO value GM / (2 Rs)^2.
  * Under Newtonian: v = sqrt(GM / r)
  */
 export function circularOrbitalSpeed(
@@ -129,7 +145,8 @@ export function circularOrbitalSpeed(
 ): number {
   if (usePaczynskiWiita && isBlackHole) {
     const rs = schwarzschildRadius(centralMass, G, c);
-    const denom = Math.max(r - rs, 0.25 * rs);
+    if (rs <= 0) return 0;
+    const denom = Math.max(r - rs, 2 * rs);
     return Math.sqrt(G * centralMass * r) / denom;
   }
   return Math.sqrt((G * centralMass) / Math.max(r, 1e-4));

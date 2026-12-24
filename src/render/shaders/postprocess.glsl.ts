@@ -81,6 +81,7 @@ precision highp float;
 in vec2 vUv;
 uniform sampler2D uSceneHdr;
 uniform sampler2D uBloomHdr;
+uniform sampler2D uHorizonDepth;
 uniform float uBloomIntensity;
 uniform float uExposure;
 
@@ -100,7 +101,11 @@ void main() {
   vec3 hdr = texture(uSceneHdr, vUv).rgb;
   vec3 bloom = texture(uBloomHdr, vUv).rgb;
 
-  vec3 col = (hdr + bloom * uBloomIntensity) * uExposure;
+  // Preserve foreground plasma and bodies, but don't light empty captured rays.
+  float captured = texture(uHorizonDepth, vUv).g;
+  float localLight = max(hdr.r, max(hdr.g, hdr.b));
+  float glow = mix(1.0, smoothstep(0.0, 0.08, localLight), captured);
+  vec3 col = (hdr + bloom * (uBloomIntensity * glow)) * uExposure;
   col = acesFilm(col);
 
   // Subtle physical lens vignette

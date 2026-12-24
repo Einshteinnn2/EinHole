@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SCENE_RADIUS } from '../physics/types.ts';
 import { PhysicsEngine } from '../physics/engine.ts';
 import type { BodyKind, ImpulseMode, MassiveBody } from '../physics/types.ts';
 import { RelativisticRenderer } from '../render/pipeline.ts';
@@ -42,10 +43,14 @@ export class InteractionController {
 
   private pointerDownX = 0;
   private pointerDownY = 0;
+  private readonly touchPointers = new Set<number>();
+  private touchGestureCancelled = false;
 
   private readonly onPointerDownBound: (e: PointerEvent) => void;
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
   private readonly onPointerUpBound: (e: PointerEvent) => void;
+  private readonly onPointerCancelBound: (e: PointerEvent) => void;
+  private readonly onBlurBound: () => void;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -65,10 +70,18 @@ export class InteractionController {
     this.onPointerDownBound = this.onPointerDown.bind(this);
     this.onPointerMoveBound = this.onPointerMove.bind(this);
     this.onPointerUpBound = this.onPointerUp.bind(this);
+    this.onPointerCancelBound = this.onPointerCancel.bind(this);
+    this.onBlurBound = () => {
+      this.touchPointers.clear();
+      this.touchGestureCancelled = false;
+      this.cancelGesture();
+    };
 
     canvas.addEventListener('pointerdown', this.onPointerDownBound);
     window.addEventListener('pointermove', this.onPointerMoveBound);
     window.addEventListener('pointerup', this.onPointerUpBound);
+    window.addEventListener('pointercancel', this.onPointerCancelBound);
+    window.addEventListener('blur', this.onBlurBound);
   }
 
   setTool(tool: InteractionTool): void {
@@ -106,12 +119,23 @@ export class InteractionController {
     );
     this.raycaster.setFromCamera(this.ndc, this.renderer.camera);
 
+    const starDistance = this.renderer.tracedStarDistance(this.ndc);
     let best: MassiveBody | null = null;
     let bestDist = Infinity;
     const center = new THREE.Vector3();
 
     for (const b of this.engine.bodies) {
       if (!b.active) continue;
+      if (starDistance !== null) {
+        if (b.kind === 'star') {
+          if (starDistance < bestDist) {
+            best = b;
+            bestDist = starDistance;
+          }
+          continue;
+        }
+        if (b.kind === 'black_hole' && Number.isFinite(starDistance)) continue;
+      }
       center.set(b.posX, b.posY, b.posZ);
       const hitRadius = Math.max(b.kind === 'black_hole' ? b.radius * 2.2 : b.radius * 1.8, 1.3);
       const distToRay = this.raycaster.ray.distanceToPoint(center);
@@ -127,12 +151,21 @@ export class InteractionController {
   }
 
   private onPointerDown(e: PointerEvent): void {
+    if (e.pointerType === 'touch') {
+      this.touchPointers.add(e.pointerId);
+      if (this.touchPointers.size > 1) {
+        this.touchGestureCancelled = true;
+        this.cancelGesture();
+        return;
+      }
+      this.touchGestureCancelled = false;
+    }
     if (e.button !== 0) return;
     this.pointerDownX = e.clientX;
     this.pointerDownY = e.clientY;
 
     if (this.tool === 'spawn') {
-      if (this.getPlaneHit(e, this.spawnOrigin)) {
+      if (this.getPlaneHit(e, this.spawnOrigin) && this.spawnOrigin.length() <= SCENE_RADIUS) {
         this.isSpawning = true;
         this.spawnCurrent.copy(this.spawnOrigin);
         this.updateTrajectoryPreview();
@@ -146,6 +179,7 @@ export class InteractionController {
   }
 
   private onPointerMove(e: PointerEvent): void {
+    if (this.touchGestureCancelled) return;
     if (this.tool === 'spawn' && this.isSpawning) {
       if (this.getPlaneHit(e, this.spawnCurrent)) {
         this.updateTrajectoryPreview();
@@ -167,6 +201,11 @@ export class InteractionController {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    if (e.pointerType === 'touch') this.touchPointers.delete(e.pointerId);
+    if (this.touchGestureCancelled) {
+      if (this.touchPointers.size === 0) this.touchGestureCancelled = false;
+      return;
+    }
     if (e.button !== 0) return;
 
     if (this.tool === 'inspect') {
@@ -206,11 +245,19 @@ export class InteractionController {
         spin: 0.8,
       });
       if (body) {
+        this.setTool('inspect');
         this.onBodySpawned(body);
       }
     } else if (this.tool === 'impulse') {
       this.isImpulsing = false;
     }
+  }
+
+  private cancelGesture(): void {
+    this.isSpawning = false;
+    this.isImpulsing = false;
+    this.renderer.setTrajectoryPreview(null);
+    this.renderer.setImpulseIndicator(null, 1, 0xf59e0b);
   }
 
   private updateTrajectoryPreview(): void {
@@ -248,5 +295,13 @@ export class InteractionController {
     this.canvas.removeEventListener('pointerdown', this.onPointerDownBound);
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerup', this.onPointerUpBound);
+    window.removeEventListener('pointercancel', this.onPointerCancelBound);
+    window.removeEventListener('blur', this.onBlurBound);
+  }
+
+  private onPointerCancel(e: PointerEvent): void {
+    if (e.pointerType === 'touch') this.touchPointers.delete(e.pointerId);
+    this.touchGestureCancelled = this.touchGestureCancelled || e.pointerType === 'touch';
+    this.cancelGesture();
   }
 }

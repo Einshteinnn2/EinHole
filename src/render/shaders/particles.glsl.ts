@@ -6,7 +6,7 @@ export const PARTICLES_VERT = /* glsl */ `// GLSL ES 3.00 (#version 300 es via T
 precision highp float;
 
 in vec3 position;
-in float aTemp;
+in vec3 aGas; // temperature, mass and age
 in float aFlags;
 
 uniform mat4 modelViewMatrix;
@@ -21,11 +21,13 @@ out float vTemp;
 out float vCamDist;
 out float vAlive;
 out float vTidal;
+out float vEmission;
 
 void main() {
   vAlive = mod(aFlags, 2.0);
   vTidal = step(1.5, aFlags);
-  vTemp = aTemp;
+  vTemp = aGas.x;
+  vEmission = 1.0;
 
   if (vAlive < 0.5) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -70,8 +72,20 @@ void main() {
 
   gl_Position = projectionMatrix * mvPos;
   float atten = 115.0 / max(-mvPos.z, 1.5);
-  float tidalBoost = mix(1.0, 1.45, vTidal);
-  gl_PointSize = clamp(uPointSize * atten * tidalBoost * uPixelRatio, 1.25, 16.0);
+  float spread = uBhCount == 1 ? 1.8 : 1.0;
+  if (vTidal > 0.5) {
+    // Older parcels disperse over a larger area and lose surface brightness.
+    float expansion = 1.0 + 0.48 * aGas.z;
+    spread = 3.1 * expansion;
+    float column = aGas.y / (expansion * expansion);
+    vEmission = 0.15 * column / (column + 0.0005);
+  } else if (uBhCount == 0) {
+    // Broad Gaussian footprints reconstruct a cloud from its mass samples.
+    spread = 3.8;
+    vEmission = min(0.06, 24.0 * aGas.y);
+  }
+  float maxSize = uBhCount == 0 || vTidal > 0.5 ? 64.0 : 16.0;
+  gl_PointSize = clamp(uPointSize * atten * spread * uPixelRatio, 1.25, maxSize);
 }
 `;
 
@@ -81,11 +95,13 @@ precision highp float;
 uniform sampler2D uHorizonDepth;
 uniform vec2 uResolution;
 uniform float uOpacity;
+uniform highp int uBhCount;
 
 in float vTemp;
 in float vCamDist;
 in float vAlive;
 in float vTidal;
+in float vEmission;
 
 out vec4 outColor;
 
@@ -109,8 +125,8 @@ void main() {
 
   // Occlusion check against Pass 1 MRT event-horizon depth buffer
   vec2 screenUv = gl_FragCoord.xy / uResolution;
-  vec2 horizonSample = texture(uHorizonDepth, screenUv).rg;
-  if (horizonSample.g > 0.5 && vCamDist > horizonSample.r) {
+  vec4 horizonSample = texture(uHorizonDepth, screenUv);
+  if (max(horizonSample.g, horizonSample.a) > 0.5 && vCamDist > horizonSample.r) {
     discard;
   }
 
@@ -119,12 +135,41 @@ void main() {
   float r2 = dot(d, d);
   if (r2 > 0.25) discard;
 
+  if (vTidal > 0.5) {
+    // A hot spine and a cooler diffuse envelope overlap between parcels.
+    vec3 core = blackbodyRGB(vTemp);
+    vec3 edge = blackbodyRGB(vTemp * 0.82);
+    float fade = 1.0 - smoothstep(0.14, 0.25, r2);
+    vec3 plasma = 0.62 * core * exp(-30.0 * r2) + 0.38 * edge * exp(-10.0 * r2);
+    outColor = vec4(plasma * vEmission, fade * uOpacity);
+    return;
+  }
+
+  if (uBhCount == 0) {
+    float hot = smoothstep(2800.0, 11000.0, vTemp);
+    vec3 gasColor = mix(vec3(0.25, 0.51, 1.0), vec3(1.0, 0.64, 0.32), hot);
+    float weight = exp(-r2 * 18.0) * uOpacity;
+    outColor = vec4(gasColor * vEmission, weight);
+    return;
+  }
+
+  // With a single hole, add soft density variations to the emitting disk.
+  // MRT blue holds disk opacity. Retain a faint trace for ejected particles
+  // against the sky. Multi-body streams keep full emission.
+  if (uBhCount == 1) {
+    float gas = horizonSample.b + 0.08 * (1.0 - horizonSample.g);
+    float weight = exp(-r2 * 18.0) * uOpacity;
+    vec3 dust = blackbodyRGB(vTemp) * vec3(1.0, 0.56, 0.28);
+    outColor = vec4(dust * (0.012 * gas), weight);
+    return;
+  }
+
   float core = exp(-r2 * 22.0);
   float halo = exp(-r2 * 7.5) * 0.42;
   float intensity = (core + halo) * uOpacity;
 
   vec3 col = blackbodyRGB(vTemp);
-  float hdrGain = mix(0.32, 0.72, vTidal) * (0.7 + 0.9 * clamp((vTemp - 3000.0) / 14000.0, 0.0, 1.0));
+  float hdrGain = 0.32 * (0.7 + 0.9 * clamp((vTemp - 3000.0) / 14000.0, 0.0, 1.0));
 
   outColor = vec4(col * intensity * hdrGain, intensity);
 }
@@ -140,6 +185,7 @@ in vec3 position;
 in vec3 normal;
 
 uniform mat4 modelMatrix;
+uniform vec4 uTide; // xyz = world-space tidal axis, w = radial stretch
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 uniform vec3 uCamPos;
@@ -149,11 +195,18 @@ out vec3 vWorldPos;
 out float vCamDist;
 
 void main() {
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vWorldPos = wp.xyz;
-  vNormalWorld = normalize(mat3(modelMatrix) * normal);
-  vCamDist = length(wp.xyz - uCamPos);
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  // These unrotated spheres have uniform scale. Stretch along the tidal
+  // field and conserve volume by compressing both transverse directions.
+  vec3 axis = uTide.xyz;
+  float stretch = uTide.w;
+  float squeeze = inversesqrt(stretch);
+  vec3 local = position * squeeze + axis * dot(position, axis) * (stretch - squeeze);
+  // Normals transform by the inverse transpose of the same deformation.
+  vec3 n = normal / squeeze + axis * dot(normal, axis) * (1.0 / stretch - 1.0 / squeeze);
+  vWorldPos = (modelMatrix * vec4(local, 1.0)).xyz;
+  vNormalWorld = normalize(mat3(modelMatrix) * n);
+  vCamDist = length(vWorldPos - uCamPos);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(local, 1.0);
 }
 `;
 
@@ -190,8 +243,8 @@ vec3 blackbodyRGB(float tempK) {
 
 void main() {
   vec2 screenUv = gl_FragCoord.xy / uResolution;
-  vec2 horizonSample = texture(uHorizonDepth, screenUv).rg;
-  if (horizonSample.g > 0.5 && vCamDist > horizonSample.r) {
+  vec4 horizonSample = texture(uHorizonDepth, screenUv);
+  if (max(horizonSample.g, horizonSample.a) > 0.5 && vCamDist > horizonSample.r) {
     discard;
   }
 
