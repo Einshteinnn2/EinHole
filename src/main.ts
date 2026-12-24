@@ -20,6 +20,14 @@ class EinHoleApp {
   private readonly cameraCtrl: CameraController;
   private readonly interactCtrl: InteractionController;
   private readonly hud: HudController;
+  private touchStart: { id: number; x: number; y: number; inspect: boolean } | null = null;
+  private priorTouchTap = 0;
+  private touchTapCount = 0;
+  private priorTouchX = 0;
+  private priorTouchY = 0;
+  private readonly activeTouchIds = new Set<number>();
+  private touchMultiGesture = false;
+  private readonly touchEventAbort = new AbortController();
 
   private readonly audioConfig = { ...DEFAULT_AUDIO_CONFIG };
   private readonly fileAudio = new FileAudioSource();
@@ -110,6 +118,36 @@ class EinHoleApp {
         },
       }
     );
+    const touchListenerOptions = { signal: this.touchEventAbort.signal };
+    canvas.addEventListener('pointerdown', (event) => {
+      if (event.pointerType !== 'touch') return;
+      this.activeTouchIds.add(event.pointerId);
+      if (this.activeTouchIds.size > 1) { this.touchMultiGesture = true; this.touchStart = null; this.touchTapCount = 0; this.priorTouchTap = 0; return; }
+      if (this.touchMultiGesture) return;
+      this.touchStart = { id: event.pointerId, x: event.clientX, y: event.clientY, inspect: this.interactCtrl.tool === 'inspect' };
+    }, touchListenerOptions);
+    window.addEventListener('pointerup', (event) => {
+      if (event.pointerType === 'touch') this.activeTouchIds.delete(event.pointerId);
+      if (this.touchMultiGesture) { if (!this.activeTouchIds.size) this.touchMultiGesture = false; this.touchStart = null; return; }
+      const start = this.touchStart;
+      if (!start || event.pointerType !== 'touch' || event.pointerId !== start.id) return;
+      this.touchStart = null;
+      if (!start.inspect) return;
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 8) { this.touchTapCount = 0; this.priorTouchTap = 0; return; }
+      const now = performance.now();
+      if (this.touchTapCount === 1 && this.priorTouchTap > 0 && now - this.priorTouchTap < 320 && Math.hypot(event.clientX - this.priorTouchX, event.clientY - this.priorTouchY) <= 32) {
+        this.hud.toggleHud();
+        this.touchTapCount = 0;
+        this.priorTouchTap = 0;
+      } else {
+        this.touchTapCount = 1;
+        this.hud.pulseReveal();
+        this.priorTouchTap = now;
+      }
+      this.priorTouchX = event.clientX;
+      this.priorTouchY = event.clientY;
+    }, touchListenerOptions);
+    window.addEventListener('pointercancel', (event) => { if (event.pointerType === 'touch') this.activeTouchIds.delete(event.pointerId); this.touchStart = null; this.touchTapCount = 0; this.priorTouchTap = 0; this.touchMultiGesture = this.activeTouchIds.size > 0; }, touchListenerOptions);
 
     this.loadScene('gargantua');
 
@@ -149,7 +187,9 @@ class EinHoleApp {
       return;
     }
 
-    const frameMs = Math.max(0.1, now - this.lastTimestamp);
+    if (now <= this.lastTimestamp) return;
+    const frameMs = now - this.lastTimestamp;
+    if (frameMs < 1) return;
     this.lastTimestamp = now;
     const frameDt = Math.min(frameMs * 0.001, this.engine.config.maxFrameDt);
 
@@ -214,6 +254,7 @@ class EinHoleApp {
     window.removeEventListener('resize', this.onResizeBound);
     document.removeEventListener('visibilitychange', this.onVisibilityBound);
     window.removeEventListener('beforeunload', this.onBeforeUnloadBound);
+    this.touchEventAbort.abort();
     this.fileAudio.dispose();
     this.micAudio.dispose();
     this.interactCtrl.dispose();

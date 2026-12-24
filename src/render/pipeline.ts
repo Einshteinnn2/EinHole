@@ -393,7 +393,8 @@ export class RelativisticRenderer {
 
     this.width = Math.max(1, Math.floor(cssWidth));
     this.height = Math.max(1, Math.floor(cssHeight));
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    // Keep mobile render targets bounded on high-DPR phones; desktop retains 2x.
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, window.matchMedia('(pointer: coarse)').matches ? 1.5 : 2);
 
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height, false);

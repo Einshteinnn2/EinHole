@@ -11,6 +11,7 @@ import {
 } from '../audio/audioSource.ts';
 
 const STORAGE_KEY = 'einhole_user_presets_v1';
+const PLAYLIST_KEY = 'einhole_youtube_playlist_v1';
 
 export interface UserPresetPayload {
   name: string;
@@ -37,13 +38,45 @@ export interface HudCallbacks {
 }
 
 const ICONS = {
-  play: '<svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
-  pause: '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>',
-  step: '<svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>',
-  reset: '<svg viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>',
-  sliders: '<svg viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg>',
-  eye: '<svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
+  brand: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><ellipse cx="12" cy="12" rx="11" ry="3.4" transform="rotate(-30 12 12)"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><polygon points="8,5 19,12 8,19"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><rect x="7" y="5" width="3" height="14" rx="1"/><rect x="14" y="5" width="3" height="14" rx="1"/></svg>',
+  step: '<svg viewBox="0 0 24 24"><path d="m6 5 10 7-10 7Zm13 1v12"/></svg>',
+  reset: '<svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 1.5 6M4 5v6h6"/></svg>',
+  sliders: '<svg viewBox="0 0 24 24"><path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>',
+  eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3-6 10-6 10 6 10 6-3 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>',
+  scenes: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="m5 16 5-5 4 4 2-2 3 3"/><path d="M15 9h.01"/></svg>',
+  camera: '<svg viewBox="0 0 24 24"><path d="M3 9V5h4m10 0h4v4m0 6v4h-4M7 19H3v-4"/><circle cx="12" cy="12" r="3"/></svg>',
+  create: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M8.5 12h7M12 8.5v7"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="2.8"/></svg>',
+  close: '<svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg>',
+  planet: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M7 14c3 1 8 1 11-3"/></svg>',
 };
+const BODIES = {
+  black_hole: { label: 'Чорна діра', mass: 12, icon: ICONS.brand },
+  star: { label: 'Зоря', mass: 1.5, icon: ICONS.star },
+  planet: { label: 'Планета', mass: 0.15, icon: ICONS.planet },
+} satisfies Record<BodyKind, { label: string; mass: number; icon: string }>;
+const SCENE_NOTES: Record<ScenePresetId, string> = {
+  gargantua: 'Чорна діра з акреційним диском і близькою зорею',
+  binary: 'Дві чорні діри зі спільним диском',
+  tidal_collision: 'Зближення скупчень і припливні хвости',
+  cloud: 'Стиснення холодної газової хмари під дією власної гравітації',
+};
+const CAMERAS: Record<CameraMode, string> = {
+  orbit: 'Орбіта',
+  free: 'Вільний політ',
+  static: 'Нерухома',
+  cinematic: 'Автопілот',
+};
+type Sheet = 'scenes' | 'camera' | 'create' | 'settings' | 'telemetry' | 'simulation';
+
+function sheetHeader(id: Sheet, title: string): string {
+  return `<div class="sheet-header"><h2 id="title-${id}">${title}</h2>
+    <button class="btn icon-only" type="button" data-close-sheet aria-label="Закрити">${ICONS.close}</button>
+  </div>`;
+}
 
 export class HudController {
   private readonly root: HTMLElement;
@@ -58,9 +91,13 @@ export class HudController {
 
   private activeSceneId: ScenePresetId = 'gargantua';
   private selectedBody: MassiveBody | null = null;
-  private isAdvanced = false;
   private hudHidden = false;
-  private panelCollapsed = false;
+  private openSheet: Sheet | null = null;
+  private sheetTrigger: HTMLButtonElement | null = null;
+  private revealTimer = 0;
+  private micActive = false;
+  private microphonePermission: PermissionStatus | null = null;
+  private readonly permissionEvents = new AbortController();
 
   // Cached telemetry DOM nodes for zero-layout-thrash updates
   private elFps!: HTMLElement;
@@ -102,9 +139,26 @@ export class HudController {
 
     this.buildDom();
     this.bindEvents();
+    this.setPaused(false);
+    void this.watchMicrophonePermission();
+    this.syncAudioControls();
 
     this.onKeyDownBound = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+      if (e.code === 'Escape') {
+        if (this.openSheet) this.toggleSheet(this.openSheet, true);
+        else if (this.interactCtrl.tool !== 'inspect') this.setTool('inspect');
+        else if (this.selectedBody) this.setSelectedBody(null);
+        return;
+      }
+      if (e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyS' || e.code === 'KeyD') {
+        const flight = this.q('[data-cam="free"]') as HTMLButtonElement;
+        if (flight.disabled) {
+          flight.disabled = false;
+          flight.title = '';
+          this.q('#flight-hint').textContent = 'WASD · Q/E · Shift';
+        }
+      }
+      if ((e.code === 'Space' && e.target instanceof HTMLElement && e.target.closest('button, a, summary')) || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
         return;
       }
       if (e.code === 'KeyH') {
@@ -122,69 +176,51 @@ export class HudController {
     const p = this.engine.config;
 
     this.root.innerHTML = `
-      <button class="hud-reveal-pill" id="btn-reveal-hud" title="Показать интерфейс (H)">
-        ${ICONS.eye} HUD (H)
-      </button>
-
+      <button class="btn icon-only hud-reveal-pill" id="btn-reveal-hud" aria-label="Показати інтерфейс" title="Показати інтерфейс (H)">${ICONS.eye}</button>
       <header class="hud-topbar">
-        <div class="glass-bar">
-          <div class="brand-mark">EIN<span>HOLE</span></div>
-          <div class="telemetry-grid">
-            <div class="metric-item" title="Частота кадров рендера">
-              <span class="metric-label">FPS</span>
-              <span class="metric-value" id="tel-fps">60</span>
-            </div>
-            <div class="metric-item" title="Dynamic Resolution Scaling для Pass 1 (реймарчинг)">
-              <span class="metric-label">DRS</span>
-              <span class="metric-value" id="tel-drs">100%</span>
-            </div>
-            <div class="metric-item" title="Активні частинки газу та припливні потоки">
-              <span class="metric-label">Газ</span>
-              <span class="metric-value" id="tel-particles">${DEFAULT_PARTICLE_COUNT.toLocaleString('uk-UA')}</span>
-            </div>
-            <div class="metric-item" title="Відносна зміна енергії масивних тіл без газу. Під час обміну масою енергія тіл змінюється.">
-              <span class="metric-label">|ΔE/E₀| тіл</span>
-              <span class="metric-value good" id="tel-drift">0.00e+0</span>
-            </div>
-            <div class="metric-item" title="Тяжіння газу й тіл у поточній сцені">
-              <span class="metric-label">Модель</span>
-              <span class="metric-value" id="tel-model">—</span>
-            </div>
-            <div class="metric-item" title="Маса чорної діри та кількість поглинутих частинок">
-              <span class="metric-label">Маса ЧД · захоплено</span>
-              <span class="metric-value" id="tel-mass">—</span>
-            </div>
-            <div class="metric-item" title="Відстань камери від центра сцени. Радіус сцени дорівнює 500 початковим радіусам Шварцшильда в Gargantua Lab.">
-              <span class="metric-label">Камера · межа</span>
-              <span class="metric-value" id="tel-distance">—</span>
-            </div>
-          </div>
+        <div class="scene-status">
+          <span class="brand-mark" title="EinHole" aria-label="EinHole">${ICONS.brand}</span>
+          <button class="btn scene-picker" id="scene-name" data-open="scenes" aria-controls="sheet-scenes">${SCENE_PRESETS[0].title}</button>
         </div>
-
-        <div class="glass-bar">
-          <button class="btn icon-only" id="btn-pause" title="Пауза / Продолжить (Space)">${ICONS.pause}</button>
-          <button class="btn icon-only" id="btn-step" title="Один фиксированный шаг интегратора">${ICONS.step}</button>
-          <button class="btn icon-only" id="btn-reset" title="Перезапустить текущую сцену">${ICONS.reset}</button>
-          <div style="display:flex;align-items:center;gap:6px;width:110px;" title="Масштаб времени симуляции (0.05x – 10x)">
-            <input type="range" id="ctl-timescale" min="0.05" max="10" step="0.05" value="${p.timeScale}" />
-            <span class="control-val" id="val-timescale">${p.timeScale.toFixed(2)}x</span>
-          </div>
-          <button class="btn icon-only" id="btn-toggle-panel" title="Свернуть/развернуть панель настроек">${ICONS.sliders}</button>
-          <button class="btn icon-only" id="btn-hide-hud" title="Скрыть HUD (H)">${ICONS.eye}</button>
+        <div class="hud-actions">
+          <button class="btn telemetry-button" type="button" data-open="telemetry" aria-controls="sheet-telemetry" aria-label="Телеметрія">
+            <span class="status-dot"></span><span class="fps-readout"><span class="metric-value" id="tel-fps">—</span> <small>FPS</small></span>
+          </button>
+          <button class="btn icon-only playback-button" id="btn-pause">${ICONS.pause}</button>
+          <button class="btn icon-only" type="button" data-open="simulation" aria-controls="sheet-simulation" aria-label="Керування симуляцією" title="Керування симуляцією">${ICONS.more}</button>
         </div>
       </header>
-
-      <aside class="hud-panel" id="settings-panel">
-        <div class="panel-header">
-          <div class="mode-tabs">
-            <button class="mode-tab active" data-panel-mode="basic">Базовый</button>
-            <button class="mode-tab" data-panel-mode="advanced">Расширенный</button>
-          </div>
-          <span style="font-size:11px;color:var(--text-muted)">WebGL2 MRT</span>
+      <section class="hud-sheet sheet-top" id="sheet-telemetry" data-sheet="telemetry" aria-labelledby="title-telemetry" hidden>
+        ${sheetHeader('telemetry', 'Телеметрія')}
+        <dl class="telemetry-grid">
+          <div class="metric-item"><dt>Масштаб рендерингу</dt><dd id="tel-drs">—</dd></div>
+          <div class="metric-item"><dt>Частинки газу</dt><dd id="tel-particles">—</dd></div>
+          <div class="metric-item" title="Відносна зміна енергії тіл без газу"><dt>|ΔE/E₀| тіл</dt><dd id="tel-drift">—</dd></div>
+          <div class="metric-item"><dt>Модель тяжіння</dt><dd id="tel-model">—</dd></div>
+          <div class="metric-item"><dt>Маса ЧД · захоплено</dt><dd id="tel-mass">—</dd></div>
+          <div class="metric-item"><dt>Відстань · межа</dt><dd id="tel-distance">—</dd></div>
+        </dl>
+      </section>
+      <section class="hud-sheet sheet-top" id="sheet-simulation" data-sheet="simulation" aria-labelledby="title-simulation" hidden>
+        ${sheetHeader('simulation', 'Симуляція')}
+        <div class="sheet-body">
+          <label class="control-row" for="ctl-timescale">
+            <span class="control-row-head"><span>Швидкість часу</span><span class="control-val" id="val-timescale">${p.timeScale.toFixed(2)}×</span></span>
+            <input type="range" id="ctl-timescale" min="0.05" max="10" step="0.05" value="${p.timeScale}" />
+          </label>
+          <button class="btn choice" id="btn-step">${ICONS.step} Призупинити й зробити крок</button>
+          <button class="btn choice" id="btn-reset">${ICONS.reset} Перезапустити сцену</button>
+          <button class="btn choice" id="btn-hide-hud" title="Приховати інтерфейс (H)">${ICONS.eye} Приховати інтерфейс</button>
         </div>
-
+      </section>
+      <aside class="hud-sheet settings-sheet" id="settings-panel" data-sheet="settings" aria-labelledby="title-settings" hidden>
+        ${sheetHeader('settings', 'Налаштування')}
+        <div class="mode-tabs" role="group" aria-label="Рівень налаштувань">
+          <button class="mode-tab active" data-panel-mode="basic" aria-pressed="true">Основні</button>
+          <button class="mode-tab" data-panel-mode="advanced" aria-pressed="false">Розширені</button><button class="mode-tab" data-panel-mode="audio" aria-pressed="false">Звук</button>
+        </div>
         <div class="panel-body">
-          <div class="control-group">
+          <div class="control-group" data-basic>
             <div class="section-title" id="gas-title">Чорна діра й диск</div>
 
             <div class="control-row" title="Маса вибраного тіла або головної чорної діри">
@@ -192,13 +228,13 @@ export class HudController {
               <input type="range" id="ctl-mass" min="5" max="60" step="0.5" value="25" />
             </div>
 
-            <div class="control-row" title="Визуальный масштаб радиуса горизонта событий R_s в реймарчере">
-              <div class="control-row-head"><span>Масштаб горизонта R_s</span><span class="control-val" id="val-horizon">${r.horizonScale.toFixed(2)}x</span></div>
+            <div class="control-row" title="Візуальний масштаб горизонту подій">
+              <div class="control-row-head"><span>Масштаб горизонту Rₛ</span><span class="control-val" id="val-horizon">${r.horizonScale.toFixed(2)}x</span></div>
               <input type="range" id="ctl-horizon" min="0.5" max="2.0" step="0.05" value="${r.horizonScale}" />
             </div>
 
-            <div class="control-row" title="Оптическая плотность объёмного аккреционного диска">
-              <div class="control-row-head"><span>Плотность диска</span><span class="control-val" id="val-density">${r.diskDensity.toFixed(2)}</span></div>
+            <div class="control-row" title="Оптична густина акреційного диска">
+              <div class="control-row-head"><span>Густина диска</span><span class="control-val" id="val-density">${r.diskDensity.toFixed(2)}</span></div>
               <input type="range" id="ctl-density" min="0.2" max="2.5" step="0.05" value="${r.diskDensity}" />
             </div>
 
@@ -207,35 +243,35 @@ export class HudController {
               <input type="range" id="ctl-pcount" min="2000" max="${MAX_PARTICLES}" step="1000" value="${DEFAULT_PARTICLE_COUNT}" />
             </div>
 
-            <div class="control-row" title="Вертикальная толщина аккреционного диска">
-              <div class="control-row-head"><span>Толщина диска</span><span class="control-val" id="val-thick">${r.diskThickness.toFixed(2)}</span></div>
+            <div class="control-row" title="Вертикальна товщина акреційного диска">
+              <div class="control-row-head"><span>Товщина диска</span><span class="control-val" id="val-thick">${r.diskThickness.toFixed(2)}</span></div>
               <input type="range" id="ctl-thick" min="0.3" max="2.5" step="0.05" value="${r.diskThickness}" />
             </div>
 
-            <div class="control-row" title="Базовая температура плазмы (влияет на спектр чёрного тела)">
+            <div class="control-row" title="Базова температура плазми визначає спектр випромінювання">
               <div class="control-row-head"><span>Температура диска</span><span class="control-val" id="val-temp">${Math.round(r.diskTemperature * 100)}%</span></div>
               <input type="range" id="ctl-temp" min="0.5" max="2.0" step="0.05" value="${r.diskTemperature}" />
             </div>
 
-            <div class="control-row" title="Сила релятивистского доплеровского усиления (I ~ g^3.65) и гравитационного красного смещения">
-              <div class="control-row-head"><span>Релятивистский Доплер</span><span class="control-val" id="val-doppler">${Math.round(r.dopplerStrength * 100)}%</span></div>
+            <div class="control-row" title="Сила доплерівського підсилення та гравітаційного червоного зміщення">
+              <div class="control-row-head"><span>Ефект Доплера</span><span class="control-val" id="val-doppler">${Math.round(r.dopplerStrength * 100)}%</span></div>
               <input type="range" id="ctl-doppler" min="0" max="1" step="0.02" value="${r.dopplerStrength}" />
             </div>
 
-            <div class="control-row" title="Интенсивность многоуровневого HDR Dual-Kawase Bloom">
-              <div class="control-row-head"><span>HDR Bloom</span><span class="control-val" id="val-bloom">${r.bloomIntensity.toFixed(2)}</span></div>
+            <div class="control-row" title="Інтенсивність ореолів навколо яскравих ділянок">
+              <div class="control-row-head"><span>HDR-світіння</span><span class="control-val" id="val-bloom">${r.bloomIntensity.toFixed(2)}</span></div>
               <input type="range" id="ctl-bloom" min="0" max="1.5" step="0.02" value="${r.bloomIntensity}" />
             </div>
           </div>
 
-          <div class="control-group" data-advanced-only="true" style="display:none;">
-            <div class="section-title">Физическая модель</div>
+          <div class="control-group" data-advanced-only hidden>
+            <div class="section-title">Фізична модель</div>
             <div class="model-note">
               Газ і масивні тіла притягуються взаємно. Біля чорної діри можна змінити закон тяжіння для газу. Радіус сцени — ${SCENE_RADIUS} одиниць. Під час зіткнення з межею тіло або частинка відбивається без зміни модуля швидкості в напрямку випадкової точки в центральній чверті радіуса. Для однакових стартових умов послідовність напрямків відтворюється.
             </div>
 
-            <label class="toggle-row" title="Переключает потенциал Пачинского–Вииты a = -GM/(r-Rs)² в ближней зоне ЧД">
-              <span>Потенциал Пачинского–Вииты</span>
+            <label class="toggle-row" title="Наближення сили тяжіння поблизу чорної діри">
+              <span>Потенціал Пачинського–Віїти</span>
               <input type="checkbox" id="ctl-pw" ${p.usePaczynskiWiita ? 'checked' : ''} />
             </label>
 
@@ -244,118 +280,158 @@ export class HudController {
               <input type="checkbox" id="ctl-feed" ${p.enableAccretionFeed ? 'checked' : ''} />
             </label>
 
-            <label class="toggle-row" title="Приливное разрушение звёзд при входе внутрь предела Роша">
-              <span>Приливное разрушение</span>
+            <label class="toggle-row" title="Руйнування зір у межах радіуса Роша">
+              <span>Припливне руйнування</span>
               <input type="checkbox" id="ctl-tidal" ${p.enableTidalDisruption ? 'checked' : ''} />
             </label>
 
-            <div class="control-row" title="Гравитационная постоянная G в единицах симуляции">
-              <div class="control-row-head"><span>Константа G</span><span class="control-val" id="val-g">${p.G.toFixed(2)}</span></div>
+            <div class="control-row" title="Гравітаційна стала G в одиницях симуляції">
+              <div class="control-row-head"><span>Стала G</span><span class="control-val" id="val-g">${p.G.toFixed(2)}</span></div>
               <input type="range" id="ctl-g" min="0.2" max="3.0" step="0.05" value="${p.G}" />
             </div>
           </div>
 
-          <div class="control-group" data-advanced-only="true" style="display:none;">
-            <div class="section-title">Оптика, космос и камера</div>
+          <div class="control-group" data-advanced-only hidden>
+            <div class="section-title">Оптика й камера</div>
 
-            <div class="control-row" title="Яркость процедурной галактической пыли и туманности">
-              <div class="control-row-head"><span>Яркость туманности</span><span class="control-val" id="val-nebula">${r.nebulaBrightness.toFixed(2)}</span></div>
+            <div class="control-row" title="Яскравість галактичного пилу й туманності">
+              <div class="control-row-head"><span>Яскравість туманності</span><span class="control-val" id="val-nebula">${r.nebulaBrightness.toFixed(2)}</span></div>
               <input type="range" id="ctl-nebula" min="0" max="2.5" step="0.05" value="${r.nebulaBrightness}" />
             </div>
 
-            <div class="control-row" title="Яркость точечного звёздного поля, искажаемого линзированием">
-              <div class="control-row-head"><span>Яркость звёзд</span><span class="control-val" id="val-stars">${r.starBrightness.toFixed(2)}</span></div>
+            <div class="control-row" title="Яскравість поля зір із гравітаційним лінзуванням">
+              <div class="control-row-head"><span>Яскравість зір</span><span class="control-val" id="val-stars">${r.starBrightness.toFixed(2)}</span></div>
               <input type="range" id="ctl-stars" min="0" max="2.5" step="0.05" value="${r.starBrightness}" />
             </div>
 
-            <div class="control-row" title="Вертикальный угол обзора камеры (градусы)">
-              <div class="control-row-head"><span>FOV камеры</span><span class="control-val" id="val-fov">${r.fov}°</span></div>
+            <div class="control-row" title="Вертикальний кут огляду камери у градусах">
+              <div class="control-row-head"><span>Кут огляду камери</span><span class="control-val" id="val-fov">${r.fov}°</span></div>
               <input type="range" id="ctl-fov" min="30" max="90" step="1" value="${r.fov}" />
             </div>
 
-            <div class="control-row" title="Скорость свободного полёта камеры (WASD + QE)">
-              <div class="control-row-head"><span>Скорость камеры</span><span class="control-val" id="val-camspeed">${this.cameraCtrl.moveSpeed.toFixed(0)}</span></div>
+            <div class="control-row" title="Швидкість вільного польоту камери">
+              <div class="control-row-head"><span>Швидкість камери</span><span class="control-val" id="val-camspeed">${this.cameraCtrl.moveSpeed.toFixed(0)}</span></div>
               <input type="range" id="ctl-camspeed" min="2" max="120" step="1" value="${this.cameraCtrl.moveSpeed}" />
             </div>
 
-            <label class="toggle-row" title="Автоматическое масштабирование разрешения Pass 1 (0.5x–1.0x) для удержания 60 FPS">
-              <span>Dynamic Resolution (DRS)</span>
+            <label class="toggle-row" title="Автоматична зміна роздільності для підтримання 60 FPS">
+              <span>Динамічна роздільність</span>
               <input type="checkbox" id="ctl-drs" ${r.drsEnabled ? 'checked' : ''} />
             </label>
           </div>
 
-          <div class="control-group">
-            <div class="section-title">Аудио-модуляция (изолировано)</div>
-            <div class="control-row" title="0% = режим чистой физики; >0% модулирует свечение короны, турбулентность диска и bloom">
-              <div class="control-row-head"><span>Сила аудио-реакции</span><span class="control-val" id="val-audio-react">0%</span></div>
+          <div class="control-group" data-audio hidden>
+            <div class="section-title">Аудіореакція</div>
+            <div class="control-row" title="Звук змінює світіння та турбулентність диска">
+              <div class="control-row-head"><span>Чутливість до звуку</span><span class="control-val" id="val-audio-react">0%</span></div>
               <input type="range" id="ctl-audio-react" min="0" max="1" step="0.02" value="0" />
             </div>
             <div class="row-inline">
-              <label class="btn" style="cursor:pointer;" title="Загрузить локальный аудиофайл (MP3/WAV/OGG)">
+              <label class="btn file-button" title="Вибрати локальний аудіофайл">
                 Файл
-                <input type="file" id="ctl-audio-file" accept="audio/*" style="display:none;" />
+                <input type="file" id="ctl-audio-file" accept="audio/*" aria-label="Вибрати аудіофайл" />
               </label>
-              <button class="btn" id="btn-audio-play" title="Воспроизвести / Пауза файла">Play</button>
-              <button class="btn" id="btn-audio-mic" title="Подключить микрофон (без падения при отказе)">Микрофон</button>
-              <button class="btn" id="btn-audio-stop" title="Отключить аудиоисточник">Стоп</button>
+              <button class="btn" id="btn-audio-play" title="Відтворити або призупинити аудіофайл">Відтворити</button>
+              <button class="btn" id="btn-audio-mic" title="Підключити мікрофон">Мікрофон</button>
+              <button class="btn" id="btn-audio-stop" title="Вимкнути звук">Стоп</button>
             </div>
-            <input type="range" id="ctl-audio-seek" min="0" max="1" step="0.005" value="0" title="Перемотка локального аудиофайла" />
-            <div class="audio-status" id="audio-status">Режим чистой физики (аудио = 0)</div>
+            <input type="range" id="ctl-audio-seek" aria-label="Позиція відтворення" min="0" max="1" step="0.005" value="0" title="Позиція відтворення" />
+            <div class="audio-status" id="audio-status" role="status">Виберіть аудіофайл або ввімкніть мікрофон</div>
           </div>
 
-          <div class="control-group" data-advanced-only="true" style="display:none;">
-            <div class="section-title">Пресеты (localStorage / JSON)</div>
-            <select class="ui-select" id="preset-select">
-              <option value="">— Сохранённые пресеты —</option>
+          <div class="control-group" data-audio hidden>
+            <div class="section-title">YouTube</div>
+            <label for="ctl-playlist">Посилання на плейлист або його ID</label>
+            <input class="ui-input" id="ctl-playlist" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="playlist-status" />
+            <p class="audio-status" id="playlist-status" role="status"></p>
+            <div class="row-inline">
+              <a class="btn" id="btn-playlist-open" role="link" target="_blank" rel="noopener noreferrer" aria-disabled="true" tabindex="-1">Відкрити в YouTube</a>
+              <button class="btn" id="btn-playlist-clear" disabled>Очистити</button>
+            </div>
+          </div>
+
+          <div class="control-group" data-advanced-only hidden>
+            <div class="section-title">Збережені набори</div>
+            <select class="ui-select" id="preset-select" aria-label="Збережені набори">
+              <option value="">— Збережені набори —</option>
             </select>
             <div class="row-inline">
-              <button class="btn" id="btn-preset-save">Сохранить</button>
-              <button class="btn" id="btn-preset-load">Загрузить</button>
+              <button class="btn" id="btn-preset-save">Зберегти</button>
+              <button class="btn" id="btn-preset-load">Завантажити</button>
             </div>
             <div class="row-inline">
-              <button class="btn" id="btn-preset-export">Экспорт JSON</button>
-              <label class="btn" style="cursor:pointer;">
-                Импорт JSON
-                <input type="file" id="ctl-preset-import" accept=".json,application/json" style="display:none;" />
+              <button class="btn" id="btn-preset-export">Експорт JSON</button>
+              <label class="btn file-button">
+                Імпорт JSON
+                <input type="file" id="ctl-preset-import" accept=".json,application/json" aria-label="Імпортувати JSON" />
               </label>
             </div>
           </div>
         </div>
       </aside>
 
-      <section class="hud-inspector" id="body-inspector">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong id="insp-title">Инспектор тела</strong>
-          <button class="btn" id="btn-insp-close" style="padding:2px 6px;">×</button>
+      <section class="hud-inspector hud-sheet" id="body-inspector" aria-labelledby="insp-title" hidden>
+        <div class="sheet-header">
+          <h2 id="insp-title">Вибране тіло</h2>
+          <button class="btn icon-only" id="btn-insp-close" aria-label="Закрити огляд тіла">${ICONS.close}</button>
         </div>
-        <div id="insp-content"></div>
-        <div class="row-inline" style="margin-top:4px;">
-          <button class="btn" id="btn-insp-bary">Барицентр</button>
+        <div class="sheet-body">
+          <div id="insp-content"></div>
+          <button class="btn choice" id="btn-insp-bary">${ICONS.camera} До центра мас</button>
         </div>
       </section>
-
-      <footer class="hud-bottom-dock">
-        <div class="glass-bar" title="Аналитически сбалансированные стартовые сцены">
-          ${SCENE_PRESETS.map(
-            (s) =>
-              `<button class="btn ${s.id === 'gargantua' ? 'active' : ''}" data-scene="${s.id}" title="${s.subtitle}">${s.title}</button>`
-          ).join('')}
+      <section class="hud-sheet dock-sheet" id="sheet-scenes" data-sheet="scenes" aria-labelledby="title-scenes" hidden>
+        ${sheetHeader('scenes', 'Сцени')}
+        <div class="sheet-body">
+          ${SCENE_PRESETS.map((scene, index) => `
+            <button class="btn choice scene-choice ${index === 0 ? 'active' : ''}" data-scene="${scene.id}" aria-pressed="${index === 0}">
+              <span class="choice-symbol">${ICONS.scenes}</span>
+              <span class="choice-text"><strong>${scene.title}</strong><small>${SCENE_NOTES[scene.id]}</small></span>
+            </button>`).join('')}
         </div>
-
-        <div class="glass-bar" title="Режимы камеры">
-          <button class="btn active" data-cam="orbit" title="Орбитальная камера (ЛКМ вращение, ПКМ сдвиг, колесо зум)">Орбита</button>
-          <button class="btn" data-cam="free" title="Вільний політ · WASD та Q/E · Shift прискорює вчетверо">Полёт</button>
-          <button class="btn" data-cam="static" title="Фиксированная точка с прицелом на объект">Статика</button>
-          <button class="btn" data-cam="cinematic" title="Автопилот с пролётом над экватором для линзирования">Автопилот</button>
+      </section>
+      <section class="hud-sheet dock-sheet" id="sheet-camera" data-sheet="camera" aria-labelledby="title-camera" hidden>
+        ${sheetHeader('camera', 'Камера')}
+        <div class="sheet-body">
+          ${Object.entries(CAMERAS).map(([mode, label]) => `
+            <button class="btn choice ${mode === 'orbit' ? 'active' : ''}" data-cam="${mode}" aria-pressed="${mode === 'orbit'}">
+              ${label}
+              ${mode === 'free' ? '<small id="flight-hint">WASD · Q/E · Shift</small>' : ''}
+            </button>`).join('')}
+          <button class="btn choice" id="btn-cam-bary">${ICONS.camera} До центра мас</button>
         </div>
-
-        <div class="glass-bar" id="tool-bar">
-          <button class="btn active" data-tool="inspect" title="Клик по телу — фокус камеры и инспектор">Выбор</button>
-          <button class="btn" data-tool="spawn" title="Клик + перетаскивание в плоскости — создать тело с превью траектории">Создать</button>
-          <button class="btn" data-tool="impulse" title="Локальный импульс по частицам в радиусе курсора">Импульс</button>
-          <select class="ui-select" id="ctl-tool-sub" style="width:118px;display:none;"></select>
+      </section>
+      <section class="hud-sheet dock-sheet" id="sheet-create" data-sheet="create" aria-labelledby="title-create" hidden>
+        ${sheetHeader('create', 'Створити тіло')}
+        <div class="sheet-body">
+          ${Object.entries(BODIES).map(([kind, body]) => `
+            <button class="btn choice" data-create="${kind}">${body.icon} ${body.label}</button>`).join('')}
+          <details class="tool-details">
+            <summary>Імпульс для газу</summary>
+            <div class="tool-fields">
+              <select class="ui-select" id="ctl-tool-sub" aria-label="Тип імпульсу">
+                <option value="swirl">Закрутити</option>
+                <option value="attract">Притягнути</option>
+                <option value="repel">Відштовхнути</option>
+              </select>
+              <button class="btn" data-tool="impulse">Увімкнути</button>
+            </div>
+          </details>
         </div>
-      </footer>
+      </section>
+      <div class="placement-banner" id="placement-banner" hidden>
+        <div role="status">
+          <strong id="placement-name"></strong>
+          <p id="placement-hint"></p>
+        </div>
+        <button class="btn" id="btn-cancel-placement">Скасувати</button>
+      </div>
+      <nav class="hud-bottom-dock" aria-label="Керування сценою">
+        <button class="btn dock-button" data-open="scenes" aria-controls="sheet-scenes">${ICONS.scenes}<span>Сцени</span></button>
+        <button class="btn dock-button" data-open="camera" aria-controls="sheet-camera">${ICONS.camera}<span>Камера</span></button>
+        <button class="btn dock-button create-button" data-open="create" aria-controls="sheet-create">${ICONS.create}<span>Створити</span></button>
+        <button class="btn dock-button" data-open="settings" aria-controls="settings-panel">${ICONS.sliders}<span>Параметри</span></button>
+      </nav>
     `;
 
     this.elFps = this.q('#tel-fps');
@@ -382,24 +458,34 @@ export class HudController {
   }
 
   private bindEvents(): void {
-    // HUD visibility & panel collapse
     this.q('#btn-hide-hud').addEventListener('click', () => this.toggleHud());
     this.q('#btn-reveal-hud').addEventListener('click', () => this.toggleHud());
-    this.q('#btn-toggle-panel').addEventListener('click', () => {
-      this.panelCollapsed = !this.panelCollapsed;
-      this.q('#settings-panel').classList.toggle('collapsed', this.panelCollapsed);
-    });
-
-    // Basic / Advanced panel tabs
-    this.root.querySelectorAll<HTMLButtonElement>('[data-panel-mode]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.isAdvanced = btn.dataset.panelMode === 'advanced';
-        this.root.querySelectorAll('[data-panel-mode]').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        this.root.querySelectorAll<HTMLElement>('[data-advanced-only]').forEach((el) => {
-          el.style.display = this.isAdvanced ? 'flex' : 'none';
-        });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-open]').forEach((button) => {
+      button.setAttribute('aria-expanded', 'false');
+      button.addEventListener('click', () => {
+        const sheet = button.dataset.open as Sheet;
+        this.toggleSheet(sheet, this.openSheet === sheet, button);
       });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-close-sheet]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (this.openSheet) this.toggleSheet(this.openSheet, true);
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-panel-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const mode = button.dataset.panelMode;
+        this.setActiveChoice('[data-panel-mode]', (option) => option === button);
+        this.root.querySelectorAll<HTMLElement>('[data-basic], [data-audio], [data-advanced-only]').forEach((group) => {
+          group.hidden = mode === 'audio' ? !group.hasAttribute('data-audio')
+            : group.hasAttribute('data-audio') || (mode === 'basic' && group.hasAttribute('data-advanced-only'));
+        });
+        this.q('.panel-body').scrollTop = 0;
+      });
+    });
+    this.root.querySelectorAll<HTMLInputElement>('.control-row input[type="range"]').forEach((input) => {
+      const label = input.closest('.control-row')?.querySelector('.control-row-head span');
+      if (label?.textContent) input.setAttribute('aria-label', label.textContent);
     });
 
     // Time controls
@@ -434,7 +520,7 @@ export class HudController {
     bindRange('#ctl-density', '#val-density', (v) => v.toFixed(2), (v) => {
       this.renderer.settings.diskDensity = v;
     });
-    bindRange('#ctl-pcount', '#val-pcount', (v) => Math.round(v).toLocaleString('ru-RU'), (v) => {
+    bindRange('#ctl-pcount', '#val-pcount', (v) => Math.round(v).toLocaleString('uk-UA'), (v) => {
       this.cb.onParticleCountChange(Math.round(v));
     });
     bindRange('#ctl-thick', '#val-thick', (v) => v.toFixed(2), (v) => {
@@ -468,7 +554,7 @@ export class HudController {
     bindRange('#ctl-audio-react', '#val-audio-react', (v) => `${Math.round(v * 100)}%`, (v) => {
       this.audioConfig.reactivity = v;
       if (v <= 0.001) {
-        this.elAudioStatus.textContent = 'Режим чистой физики (аудио = 0)';
+        this.elAudioStatus.textContent = 'Виберіть аудіофайл або ввімкніть мікрофон';
       }
     });
 
@@ -491,123 +577,90 @@ export class HudController {
       this.renderer.settings.drsEnabled = (e.target as HTMLInputElement).checked;
     });
 
-    // Scene buttons
-    this.root.querySelectorAll<HTMLButtonElement>('[data-scene]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.scene as ScenePresetId;
-        this.activeSceneId = id;
-        this.root.querySelectorAll('[data-scene]').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
+    this.root.querySelectorAll<HTMLButtonElement>('[data-scene]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const id = button.dataset.scene as ScenePresetId;
+        this.setTool('inspect');
+        this.setActiveScene(id);
         this.cb.onSelectScene(id);
+        this.toggleSheet('scenes', true);
       });
     });
 
-    // Camera mode buttons
-    this.root.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mode = btn.dataset.cam as CameraMode;
-        this.root.querySelectorAll('[data-cam]').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        this.cameraCtrl.setMode(mode);
+    if (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches) {
+      const flight = this.q('[data-cam="free"]') as HTMLButtonElement;
+      flight.disabled = true;
+      flight.title = 'Потрібна клавіатура';
+      this.q('#flight-hint').textContent = 'Потрібна клавіатура';
+    }
+    this.root.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((button) => {
+      button.addEventListener('click', () => {
+        this.setTool('inspect');
+        this.cameraCtrl.setMode(button.dataset.cam as CameraMode);
+        this.setActiveChoice('[data-cam]', (option) => option === button);
+        this.toggleSheet('camera', true);
       });
     });
-
-    // Interaction tool buttons
-    const subSelect = this.q('#ctl-tool-sub') as HTMLSelectElement;
-    this.root.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const tool = btn.dataset.tool as InteractionTool;
-        this.root.querySelectorAll('[data-tool]').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        this.interactCtrl.setTool(tool);
-
-        if (tool === 'spawn') {
-          subSelect.style.display = 'block';
-          subSelect.innerHTML = `
-            <option value="star">Звезда (M=1.5)</option>
-            <option value="black_hole">Чёрная дыра (M=12)</option>
-            <option value="planet">Планета (M=0.15)</option>
-          `;
-          subSelect.value = this.interactCtrl.spawnConfig.kind;
-        } else if (tool === 'impulse') {
-          subSelect.style.display = 'block';
-          subSelect.innerHTML = `
-            <option value="swirl">Закрутить</option>
-            <option value="attract">Притянуть</option>
-            <option value="repel">Оттолкнуть</option>
-          `;
-          subSelect.value = this.interactCtrl.impulseConfig.mode;
-        } else {
-          subSelect.style.display = 'none';
-        }
-      });
-    });
-
-    subSelect.addEventListener('change', () => {
-      if (this.interactCtrl.tool === 'spawn') {
-        const kind = subSelect.value as BodyKind;
-        this.interactCtrl.spawnConfig.kind = kind;
-        this.interactCtrl.spawnConfig.mass = kind === 'black_hole' ? 12.0 : kind === 'star' ? 1.5 : 0.15;
-      } else if (this.interactCtrl.tool === 'impulse') {
-        this.interactCtrl.impulseConfig.mode = subSelect.value as ImpulseMode;
-      }
-    });
-
-    // Inspector
-    this.q('#btn-insp-close').addEventListener('click', () => this.setSelectedBody(null));
-    this.q('#btn-insp-bary').addEventListener('click', () => {
+    const centerCamera = () => {
       this.setSelectedBody(null);
       this.cb.onFocusBarycenter();
+    };
+    this.q('#btn-cam-bary').addEventListener('click', () => {
+      this.setTool('inspect');
+      centerCamera();
+      this.toggleSheet('camera', true);
     });
+    this.q('#btn-insp-close').addEventListener('click', () => this.setSelectedBody(null));
+    this.q('#btn-insp-bary').addEventListener('click', centerCamera);
 
-    // Audio controls
-    (this.q('#ctl-audio-file') as HTMLInputElement).addEventListener('change', async (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
+    this.root.querySelectorAll<HTMLButtonElement>('[data-create]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const kind = button.dataset.create as BodyKind;
+        this.interactCtrl.spawnConfig.kind = kind;
+        this.interactCtrl.spawnConfig.mass = BODIES[kind].mass;
+        this.setTool('spawn');
+        this.toggleSheet('create', true);
+      });
+    });
+    const subSelect = this.q('#ctl-tool-sub') as HTMLSelectElement;
+    subSelect.value = this.interactCtrl.impulseConfig.mode;
+    this.q('[data-tool="impulse"]').addEventListener('click', () => {
+      this.interactCtrl.impulseConfig.mode = subSelect.value as ImpulseMode;
+      this.setTool('impulse');
+      this.toggleSheet('create', true);
+    });
+    this.q('#btn-cancel-placement').addEventListener('click', () => this.setTool('inspect'));
+
+    (this.q('#ctl-audio-file') as HTMLInputElement).addEventListener('change', async (event) => {
+      const file = (event.target as HTMLInputElement).files?.[0];
       if (!file) return;
       this.fileAudio.loadFile(file);
-      if (this.audioConfig.reactivity <= 0.01) {
-        this.audioConfig.reactivity = 0.65;
-        (this.q('#ctl-audio-react') as HTMLInputElement).value = '0.65';
-        this.q('#val-audio-react').textContent = '65%';
-      }
-      await this.cb.onAudioSourceChange('file');
-      this.elAudioStatus.textContent = `Файл: ${file.name}`;
+      this.prepareAudioReactivity();
+      await this.setAudioSource('file');
     });
-
     this.q('#btn-audio-play').addEventListener('click', async () => {
       if (this.fileAudio.isPlaying()) {
         this.fileAudio.stop();
-        this.elAudioStatus.textContent = 'Файл на паузе';
-      } else if (this.fileAudio.fileName) {
-        await this.cb.onAudioSourceChange('file');
-        this.elAudioStatus.textContent = `Играет: ${this.fileAudio.fileName}`;
+        this.elAudioStatus.textContent = 'Файл на паузі';
+        this.syncAudioControls();
       } else {
-        this.elAudioStatus.textContent = 'Сначала выберите аудиофайл';
+        await this.setAudioSource('file');
       }
     });
-
     this.q('#btn-audio-mic').addEventListener('click', async () => {
-      if (this.audioConfig.reactivity <= 0.01) {
-        this.audioConfig.reactivity = 0.65;
-        (this.q('#ctl-audio-react') as HTMLInputElement).value = '0.65';
-        this.q('#val-audio-react').textContent = '65%';
-      }
-      await this.cb.onAudioSourceChange('mic');
-      this.elAudioStatus.textContent = this.micAudio.lastError ?? 'Микрофон активен';
+      this.prepareAudioReactivity();
+      await this.setAudioSource('mic');
     });
-
-    this.q('#btn-audio-stop').addEventListener('click', async () => {
-      await this.cb.onAudioSourceChange('none');
-      this.elAudioStatus.textContent = 'Аудио остановлено';
-    });
-
+    this.q('#btn-audio-stop').addEventListener('click', () => void this.setAudioSource('none'));
     this.elAudioSeek.addEventListener('input', () => {
       this.fileAudio.seek(parseFloat(this.elAudioSeek.value));
     });
+    this.bindPlaylist();
 
     // Presets (localStorage + JSON export/import)
     this.q('#btn-preset-save').addEventListener('click', () => this.saveCurrentPreset());
     this.q('#btn-preset-load').addEventListener('click', () => this.loadSelectedPreset());
+    this.elPresetSelect.addEventListener('change', () => this.syncPresetControls());
     this.q('#btn-preset-export').addEventListener('click', () => this.exportJson());
     (this.q('#ctl-preset-import') as HTMLInputElement).addEventListener('change', (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
@@ -615,21 +668,199 @@ export class HudController {
     });
   }
 
+  private prepareAudioReactivity(): void {
+    if (this.audioConfig.reactivity > 0.01) return;
+    this.audioConfig.reactivity = 0.65;
+    (this.q('#ctl-audio-react') as HTMLInputElement).value = '0.65';
+    this.q('#val-audio-react').textContent = '65%';
+  }
+
+  private async setAudioSource(source: 'file' | 'mic' | 'none'): Promise<void> {
+    try {
+      await this.cb.onAudioSourceChange(source);
+      this.micActive = source === 'mic' && !this.micAudio.lastError;
+      if (source === 'mic') {
+        this.elAudioStatus.textContent = this.micAudio.lastError
+          ? 'Не вдалося ввімкнути мікрофон. Перевірте дозвіл у браузері.'
+          : 'Мікрофон активний';
+      } else if (source === 'file') {
+        this.elAudioStatus.textContent = this.fileAudio.isPlaying()
+          ? this.fileAudio.fileName : 'Не вдалося відтворити файл';
+      } else {
+        this.elAudioStatus.textContent = 'Звук вимкнено';
+      }
+    } catch {
+      this.micActive = false;
+      this.elAudioStatus.textContent = 'Не вдалося ввімкнути звук';
+    }
+    this.syncAudioControls();
+  }
+
+  private async watchMicrophonePermission(): Promise<void> {
+    try {
+      const permission = await navigator.permissions?.query({ name: 'microphone' });
+      const { signal } = this.permissionEvents;
+      if (!permission || signal.aborted) return;
+      this.microphonePermission = permission;
+      const sync = () => {
+        this.syncAudioControls();
+        if (permission.state === 'denied') {
+          this.elAudioStatus.textContent = 'Доступ до мікрофона вимкнено в налаштуваннях браузера.';
+        }
+      };
+      permission.addEventListener('change', sync, { signal });
+      sync();
+    } catch {
+      // Some browsers can request microphone access without reporting permission in advance.
+    }
+  }
+
+  private syncAudioControls(): void {
+    const hasFile = Boolean(this.fileAudio.fileName);
+    const playing = this.fileAudio.isPlaying();
+    const play = this.q('#btn-audio-play') as HTMLButtonElement;
+    const mic = this.q('#btn-audio-mic') as HTMLButtonElement;
+    const stop = this.q('#btn-audio-stop') as HTMLButtonElement;
+    play.disabled = !hasFile;
+    play.title = hasFile ? '' : 'Спочатку виберіть аудіофайл';
+    const playLabel = playing ? 'Пауза' : 'Відтворити';
+    if (play.textContent !== playLabel) play.textContent = playLabel;
+    this.elAudioSeek.disabled = !hasFile;
+    const micDenied = this.microphonePermission?.state === 'denied';
+    mic.disabled = !navigator.mediaDevices?.getUserMedia || this.micActive || micDenied;
+    mic.title = !navigator.mediaDevices?.getUserMedia ? 'Мікрофон недоступний у цьому браузері'
+      : micDenied ? 'Надайте доступ до мікрофона в налаштуваннях браузера'
+      : this.micActive ? 'Мікрофон уже активний' : '';
+    stop.disabled = !playing && !this.micActive;
+    stop.title = stop.disabled ? 'Активного джерела звуку немає' : '';
+  }
+
+  private bindPlaylist(): void {
+    const field = this.q('#ctl-playlist') as HTMLInputElement;
+    const link = this.q('#btn-playlist-open') as HTMLAnchorElement;
+    const clear = this.q('#btn-playlist-clear') as HTMLButtonElement;
+    const status = this.q('#playlist-status');
+    try {
+      field.value = localStorage.getItem(PLAYLIST_KEY) ?? '';
+    } catch {
+      // The current session still works when storage is unavailable.
+    }
+
+    const update = () => {
+      const value = field.value.trim();
+      const id = this.playlistId(value);
+      clear.disabled = field.value.length === 0;
+      link.setAttribute('aria-disabled', String(!id));
+      field.setAttribute('aria-invalid', String(Boolean(value) && !id));
+      link.tabIndex = id ? 0 : -1;
+      if (id) link.href = `https://www.youtube.com/playlist?list=${id}`;
+      else link.removeAttribute('href');
+      status.textContent = value && !id ? 'Введіть ID або посилання на плейлист YouTube.' : '';
+      try {
+        if (id) localStorage.setItem(PLAYLIST_KEY, id);
+        else if (!value) localStorage.removeItem(PLAYLIST_KEY);
+      } catch {
+        // The link remains available in this session.
+      }
+    };
+
+    field.addEventListener('input', update);
+    clear.addEventListener('click', () => {
+      field.value = '';
+      update();
+      field.focus();
+    });
+    update();
+  }
+
+  private playlistId(value: string): string | null {
+    const isId = /^[A-Za-z0-9_-]{10,120}$/;
+    if (isId.test(value)) return value;
+    if (!value) return null;
+    try {
+      const url = new URL(value);
+      const hosts = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'];
+      if (url.protocol !== 'https:' || !hosts.includes(url.hostname) || url.username || url.password || url.port) return null;
+      if (url.pathname !== '/playlist' && url.pathname !== '/watch') return null;
+      const id = url.searchParams.get('list');
+      return id && isId.test(id) ? id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private setActiveChoice(selector: string, isActive: (button: HTMLButtonElement) => boolean): void {
+    this.root.querySelectorAll<HTMLButtonElement>(selector).forEach((button) => {
+      const active = isActive(button);
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  private setActiveScene(id: ScenePresetId): void {
+    this.activeSceneId = id;
+    const scene = SCENE_PRESETS.find((preset) => preset.id === id);
+    if (scene) this.q('#scene-name').textContent = scene.title;
+    this.setActiveChoice('[data-scene]', (button) => button.dataset.scene === id);
+  }
+
+  private toggleSheet(sheet: Sheet, close: boolean, trigger?: HTMLButtonElement): void {
+    const previous = this.sheetTrigger;
+    this.openSheet = close ? null : sheet;
+    this.sheetTrigger = close ? null : trigger ?? null;
+    this.root.classList.toggle('sheet-open', !close);
+    this.root.querySelectorAll<HTMLElement>('[data-sheet]').forEach((panel) => {
+      panel.hidden = panel.dataset.sheet !== this.openSheet;
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-open]').forEach((button) => {
+      button.setAttribute('aria-expanded', String(button.dataset.open === this.openSheet));
+    });
+    if (close) previous?.focus();
+    else this.q(`[data-sheet="${sheet}"] [data-close-sheet]`).focus();
+  }
+
+  private setTool(tool: InteractionTool): void {
+    this.interactCtrl.setTool(tool);
+    const isSpawn = tool === 'spawn';
+    const isPointerTool = tool !== 'inspect';
+    this.q('#placement-banner').hidden = !isPointerTool;
+    this.root.classList.toggle('placement-active', isPointerTool);
+    if (isPointerTool) {
+      this.q('#placement-name').textContent = isSpawn ? BODIES[this.interactCtrl.spawnConfig.kind].label : 'Імпульс для газу';
+      this.q('#placement-hint').textContent = isSpawn
+        ? 'Торкніться сцени або потягніть, щоб задати швидкість.'
+        : 'Торкніться сцени або проведіть по газу.';
+    }
+  }
+
+  pulseReveal(): void {
+    if (!this.hudHidden) return;
+    window.clearTimeout(this.revealTimer);
+    const button = this.q('#btn-reveal-hud');
+    button.classList.add('reveal-pulse');
+    this.revealTimer = window.setTimeout(() => button.classList.remove('reveal-pulse'), 1000);
+  }
+
   toggleHud(): void {
+    if (this.openSheet) this.toggleSheet(this.openSheet, true);
+    if (this.interactCtrl.tool !== 'inspect') this.setTool('inspect');
     this.hudHidden = !this.hudHidden;
     this.root.classList.toggle('hud-hidden', this.hudHidden);
+    this.q(this.hudHidden ? '#btn-reveal-hud' : '#btn-pause').focus({ preventScroll: true });
   }
 
   setPaused(paused: boolean): void {
     this.elPauseBtn.innerHTML = paused ? ICONS.play : ICONS.pause;
+    this.elPauseBtn.title = paused ? 'Продовжити (пробіл)' : 'Пауза (пробіл)';
+    this.elPauseBtn.setAttribute('aria-label', paused ? 'Продовжити' : 'Пауза');
+    this.q('#btn-step').innerHTML = ICONS.step + (paused ? ' Зробити один крок' : ' Призупинити й зробити крок');
   }
 
   setSelectedBody(body: MassiveBody | null): void {
     this.selectedBody = body;
-    this.elInspector.classList.toggle('visible', body !== null);
-    if (body) {
-      this.q('#insp-title').textContent = `${body.name} (${body.kind})`;
-    }
+    this.elInspector.hidden = body === null;
+    if (body) this.q('#insp-title').textContent = body.name;
+    if (this.interactCtrl.tool === 'inspect' && !this.q('#placement-banner').hidden) this.setTool('inspect');
     this.syncMatterControls();
   }
 
@@ -638,7 +869,9 @@ export class HudController {
     const body = this.selectedBody?.active ? this.selectedBody : hole;
     const mass = this.q('#ctl-mass') as HTMLInputElement;
     const stellar = body && body.kind !== 'black_hole';
-    this.q('#mass-label').textContent = stellar ? 'Маса вибраного тіла' : 'Маса чорної діри';
+    const massLabel = stellar ? 'Маса вибраного тіла' : 'Маса чорної діри';
+    this.q('#mass-label').textContent = massLabel;
+    mass.setAttribute('aria-label', massLabel);
     mass.min = stellar ? '0.01' : '5';
     mass.step = stellar ? '0.01' : '0.5';
     mass.value = String(body?.mass ?? 5);
@@ -667,6 +900,7 @@ export class HudController {
     this.elDistance.textContent = `${this.renderer.camera.position.length().toFixed(1)} / ${SCENE_RADIUS}`;
     this.q('#val-mass').textContent = (this.selectedBody ?? hole)?.mass.toFixed(4) ?? '—';
 
+    if (this.openSheet === 'settings' && !this.q('[data-audio]').hidden) this.syncAudioControls();
     if (this.fileAudio.isPlaying()) {
       this.elAudioSeek.value = String(this.fileAudio.getProgress());
     }
@@ -676,10 +910,10 @@ export class HudController {
       const speed = Math.hypot(b.velX, b.velY, b.velZ);
       this.elInspectorBody.innerHTML = `
         <div class="inspector-kv"><span>Маса</span><strong>${b.mass.toFixed(4)}</strong></div>
-        <div class="inspector-kv"><span>${b.kind === 'black_hole' ? 'Радиус R_s:' : 'Радиус:'}</span><strong>${b.radius.toFixed(3)}</strong></div>
-        <div class="inspector-kv"><span>Позиция:</span><strong>${b.posX.toFixed(1)}, ${b.posY.toFixed(1)}, ${b.posZ.toFixed(1)}</strong></div>
-        <div class="inspector-kv"><span>Скорость |v|:</span><strong>${speed.toFixed(3)} (v/c=${(speed / this.engine.config.c).toFixed(2)})</strong></div>
-        ${b.kind === 'black_hole' ? `<div class="inspector-kv"><span>Поглощено:</span><strong>${b.absorbedCount}</strong></div>` : ''}
+        <div class="inspector-kv"><span>${b.kind === 'black_hole' ? 'Радіус Rₛ' : 'Радіус'}</span><strong>${b.radius.toFixed(3)}</strong></div>
+        <div class="inspector-kv"><span>Положення</span><strong>${b.posX.toFixed(1)}, ${b.posY.toFixed(1)}, ${b.posZ.toFixed(1)}</strong></div>
+        <div class="inspector-kv"><span>Швидкість</span><strong>${speed.toFixed(3)} (v/c=${(speed / this.engine.config.c).toFixed(2)})</strong></div>
+        ${b.kind === 'black_hole' ? `<div class="inspector-kv"><span>Поглинуто</span><strong>${b.absorbedCount}</strong></div>` : ''}
       `;
     }
   }
@@ -696,9 +930,17 @@ export class HudController {
   private refreshPresetList(): void {
     const presets = this.getStoredPresets();
     const names = Object.keys(presets);
-    this.elPresetSelect.innerHTML =
-      '<option value="">— Сохранённые пресеты —</option>' +
-      names.map((n) => `<option value="${n}">${n}</option>`).join('');
+    this.elPresetSelect.replaceChildren(
+      new Option('— Збережені набори —', ''),
+      ...names.map((name) => new Option(name, name)),
+    );
+    this.syncPresetControls();
+  }
+
+  private syncPresetControls(): void {
+    const load = this.q('#btn-preset-load') as HTMLButtonElement;
+    load.disabled = !this.elPresetSelect.value;
+    load.title = load.disabled ? 'Виберіть збережений набір' : '';
   }
 
   private buildPresetPayload(name: string): UserPresetPayload {
@@ -720,19 +962,20 @@ export class HudController {
   private applyPresetPayload(payload: UserPresetPayload): void {
     Object.assign(this.engine.config, payload.physics);
     Object.assign(this.renderer.settings, payload.render);
-    this.activeSceneId = payload.sceneId;
+    this.setActiveScene(payload.sceneId);
     this.cb.onSelectScene(payload.sceneId);
     this.cb.onParticleCountChange(payload.particleCount);
   }
 
   private saveCurrentPreset(): void {
-    const name = `Preset ${new Date().toLocaleTimeString('ru-RU')}`;
+    const name = `Набір ${new Date().toLocaleTimeString('uk-UA')}`;
     const all = this.getStoredPresets();
     all[name] = this.buildPresetPayload(name);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
       this.refreshPresetList();
       this.elPresetSelect.value = name;
+      this.syncPresetControls();
     } catch {
       // Ignore storage quota errors gracefully
     }
@@ -772,6 +1015,8 @@ export class HudController {
 
   dispose(): void {
     window.removeEventListener('keydown', this.onKeyDownBound);
+    window.clearTimeout(this.revealTimer);
+    this.permissionEvents.abort();
     this.root.innerHTML = '';
   }
 }

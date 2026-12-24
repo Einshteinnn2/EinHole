@@ -43,11 +43,14 @@ export class CameraController {
 
   private readonly onPointerDownBound: (e: PointerEvent) => void;
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
-  private readonly onPointerUpBound: () => void;
+  private readonly onPointerUpBound: (e: PointerEvent) => void;
   private readonly onWheelBound: (e: WheelEvent) => void;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
   private readonly onContextMenuBound: (e: MouseEvent) => void;
+  private readonly activeTouches = new Map<number, { x: number; y: number }>();
+  private pinchDistance = 0;
+  private readonly onCancelBound = () => { this.isDragging = false; this.activeTouches.clear(); this.pinchDistance = 0; };
 
   constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
     this.camera = camera;
@@ -64,6 +67,8 @@ export class CameraController {
     domElement.addEventListener('pointerdown', this.onPointerDownBound);
     window.addEventListener('pointermove', this.onPointerMoveBound);
     window.addEventListener('pointerup', this.onPointerUpBound);
+    window.addEventListener('pointercancel', this.onCancelBound);
+    window.addEventListener('blur', this.onCancelBound);
     domElement.addEventListener('wheel', this.onWheelBound, { passive: false });
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
@@ -74,7 +79,12 @@ export class CameraController {
   setView(pos: [number, number, number], target: [number, number, number]): void {
     this.target.set(target[0], target[1], target[2]);
     this.desiredTarget.copy(this.target);
-    this.camera.position.set(pos[0], pos[1], pos[2]).clampLength(0, SCENE_RADIUS);
+    const portraitFit = Math.max(1, 0.74 / Math.max(this.camera.aspect, 0.01));
+    this.camera.position.set(pos[0], pos[1], pos[2]);
+    if (portraitFit > 1) {
+      this.camera.position.sub(this.target).multiplyScalar(portraitFit).add(this.target);
+    }
+    this.camera.position.clampLength(0, SCENE_RADIUS);
 
     const offset = this.camera.position.clone().sub(this.target);
     this.radius = Math.max(4, offset.length());
@@ -121,6 +131,15 @@ export class CameraController {
   }
 
   private onPointerDown(e: PointerEvent): void {
+    if (e.pointerType === 'touch') {
+      this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.activeTouches.size === 2) {
+        const points = [...this.activeTouches.values()];
+        this.pinchDistance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+        this.isDragging = false;
+      }
+      if (this.activeTouches.size > 1) return;
+    }
     if (this.pointerLockedByTool && e.button === 0) return;
     this.isDragging = true;
     this.dragButton = e.button;
@@ -129,6 +148,29 @@ export class CameraController {
   }
 
   private onPointerMove(e: PointerEvent): void {
+    if (e.pointerType === 'touch' && this.activeTouches.has(e.pointerId)) {
+      const point = this.activeTouches.get(e.pointerId)!;
+      const dx = e.clientX - point.x;
+      const dy = e.clientY - point.y;
+      point.x = e.clientX; point.y = e.clientY;
+      if (this.activeTouches.size === 2) {
+        const points = [...this.activeTouches.values()];
+        const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+        if (this.pinchDistance > 0 && (this.mode === 'orbit' || this.mode === 'cinematic')) {
+          this.desiredRadius = THREE.MathUtils.clamp(this.desiredRadius * this.pinchDistance / Math.max(distance, 1), 4.5, SCENE_RADIUS + this.target.length());
+        }
+        this.pinchDistance = distance;
+        return;
+      }
+      if (this.mode === 'orbit' && !this.pointerLockedByTool) {
+        this.desiredTheta -= dx * 0.0055;
+        this.desiredPhi = THREE.MathUtils.clamp(this.desiredPhi - dy * 0.0055, 0.08, Math.PI - 0.08);
+      } else if (this.mode === 'free' && !this.pointerLockedByTool) {
+        this.yaw -= dx * 0.0038;
+        this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0038, -1.5, 1.5);
+      }
+      return;
+    }
     if (!this.isDragging) return;
     const dx = e.clientX - this.lastX;
     const dy = e.clientY - this.lastY;
@@ -153,7 +195,11 @@ export class CameraController {
     }
   }
 
-  private onPointerUp(): void {
+  private onPointerUp(e: PointerEvent): void {
+    if (e.pointerType === 'touch') {
+      this.activeTouches.delete(e.pointerId);
+      this.pinchDistance = 0;
+    }
     this.isDragging = false;
   }
 
@@ -251,6 +297,8 @@ export class CameraController {
     this.domElement.removeEventListener('pointerdown', this.onPointerDownBound);
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerup', this.onPointerUpBound);
+    window.removeEventListener('pointercancel', this.onCancelBound);
+    window.removeEventListener('blur', this.onCancelBound);
     this.domElement.removeEventListener('wheel', this.onWheelBound);
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
