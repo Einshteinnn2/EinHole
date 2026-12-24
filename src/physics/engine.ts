@@ -52,6 +52,9 @@ const MERGE_AT = 0.3;
 
 /** Simulated seconds in which colliding parcels lose most relative motion. */
 const COLLISION_TIME = 0.8;
+/** Braking time of a slow hole, and the speed spread of the background stars. */
+const FRICTION_TIME = 40;
+const BACKGROUND_DISPERSION = 0.8;
 
 export class PhysicsEngine {
   readonly config: PhysicsConfig;
@@ -296,6 +299,7 @@ export class PhysicsEngine {
     }
     if (this.config.enableTidalDisruption && nBodies >= 2) this.processTidalDisruption(dt);
 
+    this.dynamicalFriction(dt);
     this.radiateAndMerge(dt);
 
     // Resolve all mass transfers before evaluating either side of each pair.
@@ -325,6 +329,37 @@ export class PhysicsEngine {
 
     this.simTime += dt;
     this.stepCount++;
+  }
+
+  /**
+   * Chandrasekhar dynamical friction: holes moving through the surrounding stars
+   * and dark matter lose speed, which is what brings supermassive pairs together
+   * (Begelman, Blandford & Rees 1980). It fades for fast, tight pairs. One
+   * common factor keeps the total momentum.
+   */
+  private dynamicalFriction(dt: number): void {
+    let mass = 0, vx = 0, vy = 0, vz = 0, n = 0;
+    for (const b of this.bodies) {
+      if (!b.active || b.kind !== 'black_hole') continue;
+      mass += b.mass; vx += b.mass * b.velX; vy += b.mass * b.velY; vz += b.mass * b.velZ; n++;
+    }
+    if (n < 2 || !this.config.enableDynamicalFriction) return;
+    vx /= mass; vy /= mass; vz /= mass;
+    let speed2 = 0;
+    for (const b of this.bodies) {
+      if (!b.active || b.kind !== 'black_hole') continue;
+      speed2 += b.mass / mass * ((b.velX - vx) ** 2 + (b.velY - vy) ** 2 + (b.velZ - vz) ** 2);
+    }
+    // 1 for slow motion, falling as 1/v³ above the background dispersion.
+    const x = Math.sqrt(speed2 / 2) / BACKGROUND_DISPERSION;
+    const factor = 1 / (1 + 0.75 * Math.sqrt(Math.PI) * x ** 3);
+    const k = factor * dt / FRICTION_TIME;
+    for (const b of this.bodies) {
+      if (!b.active || b.kind !== 'black_hole') continue;
+      b.velX -= k * (b.velX - vx);
+      b.velY -= k * (b.velY - vy);
+      b.velZ -= k * (b.velZ - vz);
+    }
   }
 
   /**

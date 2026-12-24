@@ -1,7 +1,7 @@
 import './ui/styles.css';
 import { PhysicsEngine } from './physics/engine.ts';
 import { DEBRIS_LIFE, DEFAULT_PARTICLE_COUNT, DEFAULT_PHYSICS_CONFIG, type MassiveBody } from './physics/types.ts';
-import { loadScenePreset, spawnInfallingStar, SCENE_PRESETS, type ScenePresetId } from './scenes/presets.ts';
+import { addDiskAround, loadScenePreset, spawnInfallingStar, SCENE_PRESETS, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
 import { DEFAULT_RENDER_SETTINGS, ZERO_AUDIO_MODULATION, type AudioModulation } from './render/types.ts';
 import { CameraController } from './controls/cameraController.ts';
@@ -15,6 +15,8 @@ import {
 import { HudController } from './ui/hud.ts';
 
 const DEFAULT_TIME_SCALE = 0.35;
+/** Time speed set when the user throws a body into the scene. */
+const SPAWN_TIME_SCALE = 3;
 const MIN_FRAME_MS = 12;
 /** Seconds of quiet in the lab scene before gravity gets the next star. */
 const NEXT_STAR_DELAY = 14;
@@ -83,6 +85,13 @@ class EinHoleApp {
         this.hud.setSelectedBody(body);
       },
       (spawned) => {
+        if (spawned.kind === 'black_hole') addDiskAround(this.engine, spawned, Math.random);
+        // Across these distances gravity takes minutes at 0.35x. Speed time up,
+        // on the visible slider, so that the fall can be watched.
+        if (this.engine.config.timeScale < SPAWN_TIME_SCALE) {
+          this.engine.config.timeScale = SPAWN_TIME_SCALE;
+          this.hud.syncPhysicsControls();
+        }
         this.focusedBody = spawned;
         this.hud.setSelectedBody(spawned);
       }
@@ -232,7 +241,7 @@ class EinHoleApp {
     this.engine.scaleGasMass(1 / this.renderer.settings.diskDensity);
     Object.assign(this.renderer.settings, DEFAULT_RENDER_SETTINGS);
     this.renderer.setDetail(DEFAULT_RENDER_SETTINGS.detail);
-    Object.assign(config, DEFAULT_PHYSICS_CONFIG, { timeScale: DEFAULT_TIME_SCALE, enableGravitationalWaves: true });
+    Object.assign(config, DEFAULT_PHYSICS_CONFIG, { timeScale: DEFAULT_TIME_SCALE, enableGravitationalWaves: true, enableDynamicalFriction: true });
     this.applyRegime(this.currentSceneId);
     this.particleCount = DEFAULT_PARTICLE_COUNT;
     this.engine.syncBlackHoleRadii();

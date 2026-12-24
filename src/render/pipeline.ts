@@ -794,7 +794,7 @@ export class RelativisticRenderer {
             for (const o of engine.bodies) {
               if (o === b || !o.active || o.kind !== 'black_hole') continue;
               const d = Math.hypot(o.posX - b.posX, o.posY - b.posY, o.posZ - b.posZ);
-              outer = Math.min(outer, 0.42 * d * Math.cbrt(b.mass / (3 * o.mass)));
+              outer = Math.min(outer, 0.3 * d * Math.cbrt(b.mass / (3 * o.mass)));
             }
           }
           this.bhDiskParams[bhCount].set(

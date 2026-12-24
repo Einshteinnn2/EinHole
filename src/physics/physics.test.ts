@@ -3,7 +3,7 @@ import { GasCollisions } from './collisions.ts';
 import { ParticlePool } from './particlePool.ts';
 import { createSeededRng, PhysicsEngine } from './engine.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
-import { loadScenePreset, spawnInfallingStar } from '../scenes/presets.ts';
+import { addDiskAround, loadScenePreset, spawnInfallingStar } from '../scenes/presets.ts';
 import { circularOrbitalSpeed, RETURN_TARGET_RADIUS, SCENE_RADIUS, schwarzschildRadius } from './types.ts';
 
 describe('EinHole Physics Core — Gate 1 Numerical Verification', () => {
@@ -796,4 +796,21 @@ describe('black holes act on each other and on the gas', () => {
     expect(r).toBeLessThan(40);
     expect(Math.abs(Math.atan2(end[1], end[0]))).toBeGreaterThan(1);
   });
+
+  it('a second hole spirals in within a few simulated minutes and brings its own gas', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', 6000);
+    engine.bodies[1].active = false;
+    const main = engine.bodies[0];
+    const [vx, vy, vz] = engine.launchVelocity(-40, 0, 0, 0, 0, 20);
+    const other = engine.addBody({ name: 'b', kind: 'black_hole', mass: 12, radius: 1, posX: -40, posY: 0, posZ: 0,
+      velX: vx, velY: vy, velZ: vz, colorTemp: 6800, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0,
+      diskInnerMul: 2.6, diskOuterMul: 9.5, spin: 0.8 })!;
+    const before = engine.particles.aliveCount;
+    addDiskAround(engine, other, createSeededRng(3));
+    expect(engine.particles.aliveCount).toBeGreaterThan(before + 3000);
+    const gap = () => Math.hypot(main.posX - other.posX, main.posY - other.posY, main.posZ - other.posZ);
+    for (let s = 0; s < 60 * 120 && other.active; s++) engine.step(engine.config.fixedDt);
+    expect(other.active ? gap() : 0).toBeLessThan(26);
+  }, 120_000);
 });

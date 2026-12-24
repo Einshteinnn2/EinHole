@@ -1,3 +1,4 @@
+import type { MassiveBody } from '../physics/types.ts';
 import { PhysicsEngine, createSeededRng } from '../physics/engine.ts';
 import { PARTICLE_FLAG_ALIVE } from '../physics/particlePool.ts';
 import { circularOrbitalSpeed, DEFAULT_PARTICLE_COUNT } from '../physics/types.ts';
@@ -171,6 +172,7 @@ export function loadScenePreset(
   const clampedCount = Math.min(engine.particles.capacity, Math.max(2000, Math.floor(particleCount)));
   engine.targetParticleCount = clampedCount;
   engine.config.enableGravitationalWaves = true;
+  engine.config.enableDynamicalFriction = true;
 
   if (presetId === 'cloud') {
     engine.reset(404);
@@ -482,6 +484,32 @@ export function loadScenePreset(
  * Send one more star inbound on an eccentric ellipse whose pericentre lies
  * inside the Roche limit, so gravity alone tears it apart. Orbit plane is random.
  */
+/**
+ * A hole that enters the scene brings its own gas, so two holes can pull each
+ * other's matter into tails and bridges.
+ */
+export function addDiskAround(engine: PhysicsEngine, hole: MassiveBody, random: () => number): void {
+  const p = engine.particles;
+  const count = Math.min(6000, p.capacity - p.count);
+  if (count < 500) return;
+  const rs = hole.radius;
+  let rMax = rs * 14;
+  for (const other of engine.bodies) {
+    if (other === hole || !other.active || other.kind !== 'black_hole') continue;
+    const d = Math.hypot(other.posX - hole.posX, other.posY - hole.posY, other.posZ - hole.posZ);
+    rMax = Math.min(rMax, 0.45 * d);
+  }
+  if (rMax <= rs * 4) return;
+  const start = p.count;
+  for (let k = 0; k < count; k++) p.acquireSlot(p.capacity);
+  // The same surface density of parcels as the main disk: 1e-4 each.
+  populateDiskParticles(engine, start, count,
+    { x: hole.posX, y: hole.posY, z: hole.posZ, vx: hole.velX, vy: hole.velY, vz: hole.velZ, mass: hole.mass, isBH: true },
+    [hole.diskNormalX, hole.diskNormalY, hole.diskNormalZ], rs * 3.15, rMax, 0.3, hole.spin >= 0 ? 1 : -1,
+    random, hole.colorTemp, count * 1e-4 / 2.5);
+  engine.initializeState();
+}
+
 export function spawnInfallingStar(
   engine: PhysicsEngine,
   random: () => number = Math.random,
