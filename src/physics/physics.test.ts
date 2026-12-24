@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { GasCollisions } from './collisions.ts';
+import { ParticlePool } from './particlePool.ts';
 import { createSeededRng, PhysicsEngine } from './engine.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
 import { loadScenePreset, spawnInfallingStar } from '../scenes/presets.ts';
@@ -734,4 +736,52 @@ describe('black holes act on each other and on the gas', () => {
     }
     expect(Math.min(...steps)).toBeGreaterThan(0.5 * Math.max(...steps));
   }, 60_000);
+
+  it('colliding parcels keep momentum and spin but lose random motion and heat up', () => {
+    const p = new ParticlePool(64);
+    const rng = createSeededRng(5);
+    for (let i = 0; i < 40; i++) {
+      p.setParticle(i, 0.1 + 0.6 * rng(), 0.1 + 0.6 * rng(), 0.1 + 0.6 * rng(),
+        2 + rng() - 0.5, rng() - 0.5, rng() - 0.5, 4000, 1e-4 * (1 + 20 * rng()));
+    }
+    const totals = () => {
+      const t = [0, 0, 0, 0, 0, 0, 0];
+      for (let i = 0; i < p.count; i++) {
+        const m = p.mass[i], x = p.posX[i], y = p.posY[i], z = p.posZ[i];
+        const u = p.velX[i], v = p.velY[i], w = p.velZ[i];
+        [m * u, m * v, m * w, m * (y * w - z * v), m * (z * u - x * w), m * (x * v - y * u),
+          m * (u * u + v * v + w * w)].forEach((q, k) => { t[k] += q; });
+      }
+      return t;
+    };
+    const before = totals();
+    new GasCollisions(64).apply(p, 0.5);
+    const after = totals();
+    for (let k = 0; k < 6; k++) expect(after[k]).toBeCloseTo(before[k], 6);
+    expect(after[6]).toBeLessThan(before[6]);
+    expect(Math.max(...p.temp.subarray(0, 40))).toBeGreaterThan(4000);
+  });
+
+  it('disk parcels have their own masses with the same total', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', 20_000);
+    const m = engine.particles.mass.subarray(0, engine.particles.count);
+    const total = m.reduce((sum, v) => sum + v, 0);
+    expect(total).toBeCloseTo(2.5, 2);
+    expect(Math.max(...m)).toBeGreaterThan(20 * Math.min(...m));
+  });
+
+  it('a thrown star bends around the hole instead of flying straight', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', 2000);
+    // A drag half as long as the distance, sideways, gives a near-circular orbit.
+    const [vx, vy, vz] = engine.launchVelocity(24, 0, 0, 0, 0, 12);
+    const hole = engine.bodies[0];
+    const path = engine.predictTrajectory({ posX: 24, posY: 0, posZ: 0, velX: vx, velY: vy, velZ: vz, mass: 1.5 }, 600, 0.1);
+    const end = [path[path.length - 3] - hole.posX, path[path.length - 1] - hole.posZ];
+    const r = Math.hypot(end[0], end[1]);
+    expect(r).toBeGreaterThan(12);
+    expect(r).toBeLessThan(40);
+    expect(Math.abs(Math.atan2(end[1], end[0]))).toBeGreaterThan(1);
+  });
 });

@@ -217,9 +217,7 @@ export class InteractionController {
     } else if (this.tool === 'spawn' && this.isSpawning) {
       this.isSpawning = false;
       this.renderer.setTrajectoryPreview(null);
-      const vx = (this.spawnCurrent.x - this.spawnOrigin.x) * 0.22;
-      const vy = (this.spawnCurrent.y - this.spawnOrigin.y) * 0.22;
-      const vz = (this.spawnCurrent.z - this.spawnOrigin.z) * 0.22;
+      const [vx, vy, vz] = this.launchVelocity();
 
       const kind = this.spawnConfig.kind;
       const mass = this.spawnConfig.mass;
@@ -229,7 +227,9 @@ export class InteractionController {
         name: `${namePrefix}-${this.engine.bodies.length + 1}`,
         kind,
         mass,
-        radius: kind === 'star' ? Math.cbrt(mass) * 0.85 : 0.45,
+        // Thrown stars are giants: their loose envelopes are torn off from
+        // afar (the Roche radius grows with the size), so the tails are visible.
+        radius: kind === 'star' ? Math.cbrt(mass) * 1.6 : 0.6,
         posX: this.spawnOrigin.x,
         posY: this.spawnOrigin.y,
         posZ: this.spawnOrigin.z,
@@ -260,10 +260,17 @@ export class InteractionController {
     this.renderer.setImpulseIndicator(null, 1, 0xf59e0b);
   }
 
+  /**
+   * The drag sets speed in units of the local circular orbit: a drag half as
+   * long as the distance to the hole gives an orbit, twice that escapes.
+   */
+  private launchVelocity(): [number, number, number] {
+    const d = this.spawnCurrent.clone().sub(this.spawnOrigin);
+    return this.engine.launchVelocity(this.spawnOrigin.x, this.spawnOrigin.y, this.spawnOrigin.z, d.x, d.y, d.z);
+  }
+
   private updateTrajectoryPreview(): void {
-    const vx = (this.spawnCurrent.x - this.spawnOrigin.x) * 0.22;
-    const vy = (this.spawnCurrent.y - this.spawnOrigin.y) * 0.22;
-    const vz = (this.spawnCurrent.z - this.spawnOrigin.z) * 0.22;
+    const [vx, vy, vz] = this.launchVelocity();
     const pts = this.engine.predictTrajectory(
       {
         posX: this.spawnOrigin.x,
@@ -274,8 +281,8 @@ export class InteractionController {
         velZ: vz,
         mass: this.spawnConfig.mass,
       },
-      220,
-      0.045
+      600,
+      0.1
     );
     this.renderer.setTrajectoryPreview(pts);
   }

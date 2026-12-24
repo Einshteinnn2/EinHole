@@ -75,6 +75,8 @@ export class RelativisticRenderer {
   private readonly particleFlagAttr: THREE.BufferAttribute;
   private readonly particleMaterial: THREE.RawShaderMaterial;
   private readonly particlePoints: THREE.Points;
+  /** Same parcels drawn wide and faint: streams and bridges read as gas. */
+  private readonly haloMaterial: THREE.RawShaderMaterial;
 
   private readonly bodyMeshes: THREE.Mesh[] = [];
   private readonly bodyMaterials: THREE.RawShaderMaterial[] = [];
@@ -275,8 +277,18 @@ export class RelativisticRenderer {
         uHorizonDepth: { value: null },
         uResolution: { value: new THREE.Vector2(1, 1) },
         uOpacity: { value: this.settings.particleOpacity },
+        uLightSpeed: { value: 5 },
+        uDopplerStrength: { value: this.settings.dopplerStrength },
+        uMeanMass: { value: 1e-4 },
+        uHalo: { value: 0 },
       },
     });
+    // Uniform objects are shared, so one update feeds both passes.
+    this.haloMaterial = this.particleMaterial.clone();
+    this.haloMaterial.uniforms = { ...this.particleMaterial.uniforms, uHalo: { value: 1 } };
+    const halo = new THREE.Points(this.particleGeometry, this.haloMaterial);
+    halo.frustumCulled = false;
+    this.overlayScene.add(halo);
 
     this.particlePoints = new THREE.Points(this.particleGeometry, this.particleMaterial);
     this.particlePoints.frustumCulled = false;
@@ -882,6 +894,7 @@ export class RelativisticRenderer {
     // Draw every parcel where it is at this frame, not at its last physics sample.
     const lag = engine.frameLag;
     const gasLag = engine.gasLag;
+    let massSum = 0;
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
       const t = pFlags[i] & PARTICLE_FLAG_TIDAL ? lag : gasLag;
@@ -890,6 +903,7 @@ export class RelativisticRenderer {
       posDst[i3 + 2] = pz[i] + t * p.velZ[i];
       gasDst[i3] = pTemp[i];
       gasDst[i3 + 1] = p.mass[i];
+      if (pFlags[i]) massSum += p.mass[i];
       gasDst[i3 + 2] = p.age[i];
       flagDst[i] = pFlags[i];
       this.particleVelocity[i3] = p.velX[i];
@@ -918,6 +932,9 @@ export class RelativisticRenderer {
     p2u.uHorizonDepth.value = this.pass1Mrt.textures[1];
     p2u.uResolution.value.set(fullW, fullH);
     p2u.uOpacity.value = this.settings.particleOpacity;
+    p2u.uLightSpeed.value = engine.config.c;
+    p2u.uDopplerStrength.value = this.settings.dopplerStrength;
+    p2u.uMeanMass.value = massSum / Math.max(1, p.aliveCount);
 
     this.renderer.render(this.overlayScene, this.camera);
 
@@ -996,6 +1013,7 @@ export class RelativisticRenderer {
     this.blitMaterial.dispose();
     this.particleGeometry.dispose();
     this.particleMaterial.dispose();
+    this.haloMaterial.dispose();
     this.trajectoryGeometry.dispose();
     (this.trajectoryLine.material as THREE.Material).dispose();
     this.impulseRing.geometry.dispose();

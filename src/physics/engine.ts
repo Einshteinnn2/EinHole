@@ -10,6 +10,7 @@ import {
   schwarzschildRadius,
 } from './types.ts';
 import { GasGravity } from './gasGravity.ts';
+import { GasCollisions } from './collisions.ts';
 import type {
   ImpulseParams,
   MassiveBody,
@@ -49,6 +50,9 @@ const PLUNGE_TIME = 1.2;
 /** Merge once the separation is this fraction of the two radii. */
 const MERGE_AT = 0.3;
 
+/** Simulated seconds in which colliding parcels lose most relative motion. */
+const COLLISION_TIME = 0.8;
+
 export class PhysicsEngine {
   readonly config: PhysicsConfig;
   readonly bodies: MassiveBody[] = [];
@@ -69,6 +73,7 @@ export class PhysicsEngine {
   private readonly tidal: number[] = [];
   private bulkElapsed = 0;
   private readonly gas: GasGravity;
+  private readonly collisions: GasCollisions;
   // The reaction shares the exact same kick interval as the gas.
   private readonly recoil = new Float64Array(3 * MAX_MASSIVE_BODIES);
   private pairStride = 1;
@@ -85,6 +90,7 @@ export class PhysicsEngine {
     this.config = { ...DEFAULT_PHYSICS_CONFIG, ...config };
     this.particles = new ParticlePool(particleCapacity);
     this.gas = new GasGravity(particleCapacity);
+    this.collisions = new GasCollisions(particleCapacity);
   }
 
   reset(seed = 42): void {
@@ -312,6 +318,8 @@ export class PhysicsEngine {
     if (++this.gasPhase === this.gasStride) {
       this.gasPhase = 0;
       if (p.count) this.gas.compute(p, this.config.G, this.config.softening);
+      // Positions are synchronous here, so neighbours really are neighbours.
+      this.collisions.apply(p, 1 - Math.exp(-dt * this.gasStride / COLLISION_TIME));
       this.kickGas(halfDt * this.gasStride);
     }
 
@@ -734,13 +742,24 @@ export class PhysicsEngine {
     const n = gas.length;
     if (!n || goal === n) return;
     if (goal < n) {
+      let total = 0, kept = 0;
+      const survivors: number[] = [];
       for (let k = 0; k < n; k++) {
-        if (Math.floor(((k + 1) * goal) / n) > Math.floor((k * goal) / n)) p.mass[gas[k]] *= n / goal;
-        else p.kill(gas[k]);
+        const i = gas[k];
+        total += p.mass[i];
+        if (Math.floor(((k + 1) * goal) / n) > Math.floor((k * goal) / n)) {
+          survivors.push(i);
+          kept += p.mass[i];
+        } else p.kill(i);
       }
+      // Parcels differ in mass, so scale by what is really left.
+      for (const i of survivors) p.mass[i] *= total / kept;
     } else {
       const add = Math.min(goal - n, p.capacity - p.aliveCount);
-      for (const i of gas) p.mass[i] *= n / (n + add);
+      let total = 0, copied = 0;
+      for (const i of gas) total += p.mass[i];
+      for (let k = 0; k < add; k++) copied += p.mass[gas[k % n]];
+      for (const i of gas) p.mass[i] *= total / (total + copied);
       for (let k = 0; k < add; k++) {
         const slot = p.acquireSlot(p.capacity);
         if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
@@ -1036,6 +1055,23 @@ export class PhysicsEngine {
    * Integrates a candidate new body forward in time alongside existing massive bodies
    * to generate a live 3D trajectory preview without mutating engine state.
    */
+  launchVelocity(x: number, y: number, z: number, dx: number, dy: number, dz: number): [number, number, number] {
+    let hole: MassiveBody | null = null;
+    let pull = 0;
+    for (const b of this.bodies) {
+      if (!b.active || b.kind !== 'black_hole') continue;
+      const d2 = (b.posX - x) ** 2 + (b.posY - y) ** 2 + (b.posZ - z) ** 2;
+      if (b.mass / d2 > pull) { pull = b.mass / d2; hole = b; }
+    }
+    const drag = Math.hypot(dx, dy, dz);
+    if (!hole) return [dx * 0.1, dy * 0.1, dz * 0.1];
+    const r = Math.hypot(hole.posX - x, hole.posY - y, hole.posZ - z);
+    const circular = circularOrbitalSpeed(hole.mass, r, this.config.G, this.config.c, this.config.usePaczynskiWiita, true);
+    const speed = drag > 0 ? circular * Math.min(1.8, (2 * drag) / Math.max(r, 1e-3)) : 0;
+    const k = drag > 0 ? speed / drag : 0;
+    return [hole.velX + dx * k, hole.velY + dy * k, hole.velZ + dz * k];
+  }
+
   predictTrajectory(
     candidate: { posX: number; posY: number; posZ: number; velX: number; velY: number; velZ: number; mass: number },
     steps: number = 220,

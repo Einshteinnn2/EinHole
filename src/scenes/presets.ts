@@ -75,6 +75,9 @@ function buildBasis(nx: number, ny: number, nz: number): {
   return { t1x, t1y, t1z, t2x, t2y, t2z };
 }
 
+/** Heaviest to lightest parcel. */
+const MASS_SPAN = 120;
+
 function populateDiskParticles(
   engine: PhysicsEngine,
   startIdx: number,
@@ -100,6 +103,16 @@ function populateDiskParticles(
   const G = engine.config.G;
   const c = engine.config.c;
   const usePW = engine.config.usePaczynskiWiita;
+
+  // Parcels differ in mass like clumps in real gas: many light, few heavy
+  // (power law, index 2.35). The disk total stays the same.
+  const share = new Float64Array(count);
+  let shares = 0;
+  for (let k = 0; k < count; k++) {
+    const u = (k * 0.7548776662466927) % 1;
+    share[k] = Math.pow(1 - u * (1 - Math.pow(MASS_SPAN, -1.35)), -1 / 1.35);
+    shares += share[k];
+  }
 
   for (let k = 0; k < count; k++) {
     const idx = startIdx + k;
@@ -144,7 +157,7 @@ function populateDiskParticles(
       vy,
       vz,
       temp,
-      parcelMass,
+      parcelMass * share[k] * count / shares,
       PARTICLE_FLAG_ALIVE
     );
   }
@@ -495,7 +508,7 @@ export function spawnInfallingStar(
     name: planet ? 'Infalling planet' : 'Infalling star',
     kind,
     mass: planet ? 0.12 + 0.08 * random() : 0.45 + 0.3 * random(),
-    radius: planet ? 0.5 + 0.1 * random() : 0.7 + 0.3 * random(),
+    radius: planet ? 0.5 + 0.1 * random() : 1.3 + 0.5 * random(),
     posX: bh.posX + at(pu, pv, 0), posY: bh.posY + at(pu, pv, 1), posZ: bh.posZ + at(pu, pv, 2),
     velX: bh.velX + at(vu, vv, 0), velY: bh.velY + at(vu, vv, 1), velZ: bh.velZ + at(vu, vv, 2),
     colorTemp: planet ? 2600 + 900 * random() : 5200 + 6000 * random(),
