@@ -1072,14 +1072,15 @@ export class PhysicsEngine {
     holeMass = 0): [number, number, number] {
     const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
     if (!holes.length) return [dx * 0.22, dy * 0.22, dz * 0.22];
-    if (holeMass > 0) {
-      const orbit = this.encounterOrbit(holes, x, y, z, Math.hypot(dx, dy, dz), holeMass);
-      if (orbit) return orbit;
-    }
     const gap = (h: MassiveBody) => Math.hypot(h.posX - x, h.posY - y, h.posZ - z);
     const owner = holes.reduce((a, h) => (h.mass / gap(h) ** 2 > a.mass / gap(a) ** 2 ? h : a));
     const local = holes.every((h) => h === owner || gap(owner) <
       0.5 * Math.hypot(h.posX - owner.posX, h.posY - owner.posY, h.posZ - owner.posZ));
+    if (holeMass > 0) {
+      // Inside one member's Hill sphere the new hole orbits that member.
+      const orbit = this.encounterOrbit(local ? [owner] : holes, x, y, z, Math.hypot(dx, dy, dz), holeMass);
+      if (orbit) return orbit;
+    }
     let mass = owner.mass;
     let c = [owner.posX, owner.posY, owner.posZ, owner.velX, owner.velY, owner.velZ];
     if (!local) {
@@ -1127,12 +1128,13 @@ export class PhysicsEngine {
   /** Move to the frame where the holes' common centre rests. Physics is unchanged. */
   recentre(): void {
     this.flushBulkDrift();
-    let mass = 0, vx = 0, vy = 0, vz = 0;
+    let holes = 0, mass = 0, vx = 0, vy = 0, vz = 0;
     for (const b of this.bodies) {
       if (!b.active || b.kind !== 'black_hole') continue;
-      mass += b.mass; vx += b.mass * b.velX; vy += b.mass * b.velY; vz += b.mass * b.velZ;
+      holes++; mass += b.mass; vx += b.mass * b.velX; vy += b.mass * b.velY; vz += b.mass * b.velZ;
     }
-    if (!mass) return;
+    // A lone hole keeps its motion: there is no pair to keep in frame.
+    if (holes < 2) return;
     vx /= mass; vy /= mass; vz /= mass;
     for (const b of this.bodies) {
       if (!b.active) continue;
@@ -1223,7 +1225,7 @@ export class PhysicsEngine {
     // The scene is re-centred after a throw, so the path is drawn relative to
     // the common centre of the holes.
     let comX = 0, comY = 0, comZ = 0;
-    if (candidate.kind === 'black_hole') {
+    if (candidate.kind === 'black_hole' && this.bodies.some((b) => b.active && b.kind === 'black_hole')) {
       let total = 0;
       for (let i = 0; i < n; i++) {
         if (m[i] <= 0 || (i < ci && this.bodies[i].kind !== 'black_hole')) continue;

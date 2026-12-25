@@ -226,6 +226,7 @@ class EinHoleApp {
     const sameScene = this.regimeScene === id;
     const gravitationalWaves = config.enableGravitationalWaves;
     // A speed-up belongs to its scene, unless the user moved the slider since.
+    const ownSpeed = sameScene && config.timeScale !== this.speedUpFrom?.to;
     if (this.speedUpFrom && config.timeScale === this.speedUpFrom.to) config.timeScale = this.speedUpFrom.from;
     this.speedUpFrom = null;
     this.thrownGas = 0;
@@ -240,7 +241,7 @@ class EinHoleApp {
     this.renderer.invalidateDiskGas();
     this.starSeenAt = 0;
     this.nextIsPlanet = true;
-    if (id === 'binary' || id === 'tidal_collision') this.speedUp(PAIR_TIME_SCALE);
+    if (!ownSpeed && (id === 'binary' || id === 'tidal_collision')) this.speedUp(PAIR_TIME_SCALE);
     this.hud.syncPhysicsControls();
     this.hud.setSelectedBody(null);
     this.cameraCtrl.setView(info.defaultCameraPos, info.defaultCameraTarget);
@@ -250,7 +251,8 @@ class EinHoleApp {
   private speedUp(to: number): void {
     const { config } = this.engine;
     if (config.timeScale >= to) return;
-    this.speedUpFrom = { from: this.speedUpFrom?.from ?? config.timeScale, to };
+    const from = this.speedUpFrom?.to === config.timeScale ? this.speedUpFrom.from : config.timeScale;
+    this.speedUpFrom = { from, to };
     config.timeScale = to;
     this.hud.syncPhysicsControls();
   }
@@ -270,6 +272,7 @@ class EinHoleApp {
     this.engine.resizeGas(this.particleCount);
     this.engine.initializeState();
     this.renderer.invalidateDiskGas();
+    if (this.currentSceneId === 'binary' || this.currentSceneId === 'tidal_collision') this.speedUp(PAIR_TIME_SCALE);
   }
 
   /**

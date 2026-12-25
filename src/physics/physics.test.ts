@@ -614,7 +614,6 @@ describe('black holes act on each other and on the gas', () => {
     const [a, b] = holes(engine);
     const mass = a.mass + b.mass;
     for (let i = 0; i < 60 * seconds && !engine.mergers; i++) engine.update(1 / 60);
-    console.log(id, 'merged at', engine.simTime.toFixed(0));
     expect(engine.mergers).toBe(1);
     expect(holes(engine)).toHaveLength(1);
     // Gravitational waves carry a few percent of the mass away.
@@ -798,6 +797,30 @@ describe('black holes act on each other and on the gas', () => {
     expect(r).toBeGreaterThan(12);
     expect(r).toBeLessThan(40);
     expect(Math.abs(Math.atan2(end[1], end[0]))).toBeGreaterThan(1);
+  });
+
+  it('the first hole thrown into a cloud keeps its throw', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'cloud', 500);
+    const [vx, vy, vz] = engine.launchVelocity(10, 0, 0, 0, 0, 20, 12);
+    const path = engine.predictTrajectory(
+      { posX: 10, posY: 0, posZ: 0, velX: vx, velY: vy, velZ: vz, mass: 12, kind: 'black_hole' }, 100, 0.1);
+    expect(Math.abs(path[path.length - 1])).toBeGreaterThan(10);
+    const hole = engine.addBody({ name: 'b', kind: 'black_hole', mass: 12, radius: 1, posX: 10, posY: 0, posZ: 0,
+      velX: vx, velY: vy, velZ: vz, colorTemp: 6800, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0,
+      diskInnerMul: 2.6, diskOuterMul: 9.5, spin: 0.8 })!;
+    engine.recentre();
+    expect(hole.velZ).toBeCloseTo(vz, 9);
+  });
+
+  it('a hole clicked next to one member of a pair orbits that member', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'tidal_collision', 500);
+    const [a] = engine.bodies;
+    // 4 units from the first core, far inside its Hill sphere.
+    const [vx, vy, vz] = engine.launchVelocity(a.posX - 4, a.posY, a.posZ, 0, 0, 0, 3);
+    const v = circularOrbitalSpeed(a.mass + 3, 4, engine.config.G, engine.config.c, false, true);
+    expect(Math.hypot(vx - a.velX, vy - a.velY, vz - a.velZ)).toBeCloseTo(v, 6);
   });
 
   it('a clicked hole swings around on an ellipse and pulls gas off the first disk', () => {

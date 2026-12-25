@@ -184,8 +184,8 @@ vec3 sampleSky(vec3 pos, vec3 dir, float bend) {
 
 // Quadrupole ringdown: the horizon stretches along one axis, then the other.
 float horizon(int i, vec3 rel) {
-  vec2 plane = rel.xz * rel.xz;
-  return uBhPosRs[i].w * (1.0 + uRingdown[i] * (plane.x - plane.y) / max(plane.x + plane.y, 1e-6));
+  // Normalised by the full radius, so the swing fades out toward the poles.
+  return uBhPosRs[i].w * (1.0 + uRingdown[i] * (rel.x * rel.x - rel.z * rel.z) / max(dot(rel, rel), 1e-6));
 }
 
 // --- Schwarzschild acceleration, superposed approximately for multiple holes ---
