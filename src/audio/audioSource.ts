@@ -181,6 +181,13 @@ export class FileAudioSource extends BaseAnalyserAudioSource {
         if (this.audioEl?.paused && !this.audioEl.ended && !this.held) this.wanted = false;
         this.onStateChange?.();
       });
+      // And the resume. A paused scene stays silent.
+      this.audioEl.addEventListener('play', () => {
+        if (!this.audioEl || this.audioEl.paused) return;
+        if (this.held) this.audioEl.pause();
+        else { this.wanted = true; this.active = true; }
+        this.onStateChange?.();
+      });
     }
     return this.audioEl;
   }

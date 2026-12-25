@@ -303,11 +303,16 @@ input[type='range'] { display: block; margin: 0; width: 100%; height: 28px; acce
   .ui-select, .ui-input { font-size: 16px; }
 }
 
+/* Room for the scene title next to the music button. */
+@media (max-width: 390px) {
+  .telemetry-button { padding-inline: 4px; }
+  .telemetry-button .status-dot, .brand-mark { display: none; }
+  .scene-status { padding-left: 4px; }
+  .scene-picker { padding-inline: 5px; }
+}
+
 @media (max-width: 355px) {
-  .telemetry-button { padding-inline: 5px; }
-  .brand-mark { display: none; }
-  .telemetry-button .status-dot { display: none; }
-  .scene-picker { padding-inline: 5px; font-size: 12px; }
+  .scene-picker { font-size: 12px; }
 }
 
 @media (max-height: 400px) {

@@ -102,4 +102,18 @@ describe('music with the scene', () => {
     FakeAudio.last.dispatchEvent(new Event('pause'));
     expect(music.on).toBe(false);
   });
+
+  it('follows a resume from outside the page', async () => {
+    await music.start();
+    FakeAudio.last.pause();
+    FakeAudio.last.dispatchEvent(new Event('pause'));
+    void FakeAudio.last.play();
+    FakeAudio.last.dispatchEvent(new Event('play'));
+    expect(music.on).toBe(true);
+    music.hold(true);
+    expect(FakeAudio.last.paused).toBe(true);
+    void FakeAudio.last.play();
+    FakeAudio.last.dispatchEvent(new Event('play'));
+    expect(FakeAudio.last.paused).toBe(true);
+  });
 });
