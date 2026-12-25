@@ -1,0 +1,75 @@
+<!doctype html>
+<meta charset="utf-8">
+<script type="module">
+  import { GpuGas, GAS_STRIDE } from '../src/render/gas/gpuGas.ts';
+
+  const ring = (count, mass, rs, radius) => {
+    const data = new Float32Array(count * GAS_STRIDE);
+    const speed = Math.sqrt(mass * radius) / (radius - rs);
+    for (let k = 0; k < count; k++) {
+      const a = (2 * Math.PI * k) / count;
+      data.set([radius * Math.cos(a), 0, radius * Math.sin(a), 1,
+        -speed * Math.sin(a), 0, speed * Math.cos(a), 0], k * GAS_STRIDE);
+    }
+    return data;
+  };
+  // Parcels filling a ball, all with the same velocity.
+  const ball = (count, cx, vx, seed) => {
+    let s = seed;
+    const random = () => ((s = (s * 48271) % 2147483647) / 2147483647);
+    const data = new Float32Array(count * GAS_STRIDE);
+    for (let k = 0; k < count; k++) {
+      let x, y, z;
+      do { x = 2 * random() - 1; y = 2 * random() - 1; z = 2 * random() - 1; } while (x * x + y * y + z * z > 1);
+      data.set([cx + 3 * x, 3 * y, 3 * z, 1, vx, 0, 0, 0], k * GAS_STRIDE);
+    }
+    return data;
+  };
+  const stats = (d, from = 0, to = d.length / GAS_STRIDE) => {
+    let n = 0, r = 0, spread = 0, L = 0, px = 0, py = 0, pz = 0, cx = 0, bad = 0;
+    for (let k = from; k < to; k++) {
+      const [x, y, z, alive, vx, vy, vz] = d.subarray(k * GAS_STRIDE, k * GAS_STRIDE + 7);
+      if (![x, y, z, vx, vy, vz].every(Number.isFinite)) bad++;
+      if (!alive) continue;
+      n++; r += Math.hypot(x, z); spread += x * x + y * y + z * z;
+      L += z * vx - x * vz; px += vx; py += vy; pz += vz; cx += x;
+    }
+    return { n, r: r / n, rms: Math.sqrt(spread / n), L: L / n, p: Math.hypot(px, py, pz) / n, vx: px / n, x: cx / n, bad };
+  };
+
+  window.run = async () => {
+    const gas = await GpuGas.create();
+    if (!gas) return { error: 'no WebGPU' };
+    const advance = async (seconds, holes) => {
+      for (let s = 0; s < Math.round(seconds * 30); s++) gas.step(holes, 1 / 30);
+      return gas.read();
+    };
+    const out = {};
+
+    const hole = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: 16, rs: 1.28 };
+    // Thin gas: the orbit is the hole's gravity alone.
+    gas.load(ring(400, 16, 1.28, 10));
+    out.orbitStart = stats(await gas.read());
+    out.orbit = stats(await advance(20, [hole]));
+
+    // Dense gas: pressure spreads the ring but cannot change its angular momentum.
+    gas.load(ring(4000, 16, 1.28, 10));
+    out.denseStart = stats(await gas.read());
+    out.dense = stats(await advance(20, [hole]));
+
+    gas.load(ball(4000, 0, 0, 7));
+    out.restStart = stats(await gas.read());
+    out.rest = stats(await advance(6, []));
+
+    const two = new Float32Array(8000 * GAS_STRIDE);
+    two.set(ball(4000, -4, 0.6, 7), 0);
+    two.set(ball(4000, 4, -0.6, 11), 4000 * GAS_STRIDE);
+    gas.load(two);
+    const hit = await advance(8, []);
+    out.hit = stats(hit);
+    out.left = stats(hit, 0, 4000);
+    out.right = stats(hit, 4000, 8000);
+    out.gpuError = gas.error;
+    return out;
+  };
+</script>

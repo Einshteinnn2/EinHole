@@ -1,0 +1,202 @@
+/// <reference types="@webgpu/types" />
+import { CELLS, CLEAR, DEPOSIT, DRAW, FIELD, MOVE, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
+import { GAS_STRIDE } from './seed.ts';
+
+export { GAS_STRIDE };
+
+export interface GasHole {
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  mass: number; rs: number;
+}
+
+export interface GasView {
+  /** Column-major view-projection matrix, as three.js keeps it. */
+  viewProjection: ArrayLike<number>;
+  camera: { x: number; y: number; z: number };
+}
+
+/** Longest gravity substep in simulated seconds. */
+const SUBSTEP = 0.02;
+
+/** The gas medium on the graphics card. Physics in gas.wgsl.ts. */
+export class GpuGas {
+  /** First GPU error or device loss. The caller then drops the GPU gas. */
+  error: string | null = null;
+  count = 0;
+
+  private readonly params: GPUBuffer;
+  private readonly view: GPUBuffer;
+  private readonly mass: GPUBuffer;
+  private readonly field: GPUBuffer;
+  private readonly potential: GPUBuffer;
+  private parcels: GPUBuffer | null = null;
+  private groups: GPUBindGroup[] = [];
+  private drawGroup: GPUBindGroup | null = null;
+  private light: GPUTexture | null = null;
+  private lightGroup: GPUBindGroup | null = null;
+  private context: GPUCanvasContext | null = null;
+
+  private constructor(
+    private readonly device: GPUDevice,
+    private readonly compute: GPUComputePipeline[],
+    private readonly draw: GPURenderPipeline,
+    private readonly tonemap: GPURenderPipeline,
+    private readonly canvas: HTMLCanvasElement | null,
+  ) {
+    const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
+    this.params = buffer(144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.view = buffer(160, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.mass = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
+    this.field = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
+    this.potential = buffer(CELLS * 4, GPUBufferUsage.STORAGE);
+    device.addEventListener('uncapturederror', (e) => (this.error ||= (e as GPUUncapturedErrorEvent).error.message));
+    void device.lost.then((info) => (this.error ||= `device lost: ${info.message}`));
+    if (canvas) {
+      this.context = canvas.getContext('webgpu');
+      this.context?.configure({ device, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' });
+    }
+  }
+
+  /** Null where WebGPU is missing or refuses the shaders. */
+  static async create(canvas: HTMLCanvasElement | null = null): Promise<GpuGas | null> {
+    try {
+      const adapter = await navigator.gpu?.requestAdapter();
+      if (!adapter) return null;
+      const device = await adapter.requestDevice();
+      const module = (code: string) => device.createShaderModule({ code });
+      const compute = await Promise.all([CLEAR, DEPOSIT, FIELD, POTENTIAL, MOVE].map((code) =>
+        device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(code) } })));
+      const drawModule = module(DRAW);
+      const add: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one' };
+      const draw = await device.createRenderPipelineAsync({
+        layout: 'auto',
+        vertex: { module: drawModule },
+        fragment: { module: drawModule, targets: [{ format: 'rgba16float', blend: { color: add, alpha: add } }] },
+      });
+      const tone = module(TONEMAP);
+      const tonemap = await device.createRenderPipelineAsync({
+        layout: 'auto',
+        vertex: { module: tone },
+        fragment: { module: tone, targets: [{ format: navigator.gpu.getPreferredCanvasFormat() }] },
+      });
+      return new GpuGas(device, compute, draw, tonemap, canvas);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Replace all parcels. Layout: see seed.ts. */
+  load(data: Float32Array<ArrayBuffer>): void {
+    const count = data.length / GAS_STRIDE;
+    if (count !== this.count) {
+      this.parcels?.destroy();
+      this.parcels = this.device.createBuffer({
+        size: data.byteLength,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+      });
+      this.count = count;
+      const bind = (pipeline: GPUComputePipeline | GPURenderPipeline, ...buffers: (GPUBuffer | null)[]) =>
+        this.device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: buffers.flatMap((buffer, binding) => (buffer ? [{ binding, resource: { buffer } }] : [])),
+        });
+      const [clear, deposit, field, potential, move] = this.compute;
+      this.groups = [
+        bind(clear, this.mass),
+        bind(deposit, this.mass, this.parcels, this.params),
+        bind(field, this.mass, this.field),
+        bind(potential, this.field, this.potential),
+        bind(move, this.potential, this.parcels, this.params),
+      ];
+      this.drawGroup = bind(this.draw, this.parcels, this.view);
+    }
+    this.device.queue.writeBuffer(this.parcels!, 0, data);
+  }
+
+  /** Advance by dt. Hole states are those at the end of the interval. */
+  step(holes: readonly GasHole[], dt: number): void {
+    if (!this.parcels || dt <= 0) return;
+    const data = new ArrayBuffer(144);
+    const f = new Float32Array(data);
+    const u = new Uint32Array(data);
+    holes.slice(0, 4).forEach((h, i) => {
+      f.set([h.x, h.y, h.z, h.mass], i * 4);
+      f.set([h.vx, h.vy, h.vz, h.rs], 16 + i * 4);
+    });
+    f[32] = dt;
+    u[33] = Math.min(8, Math.max(1, Math.ceil(dt / SUBSTEP)));
+    u[34] = Math.min(4, holes.length);
+    u[35] = this.count;
+    this.device.queue.writeBuffer(this.params, 0, data);
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    const items = [CELLS * 4, this.count, CELLS, CELLS, this.count];
+    this.compute.forEach((pipeline, i) => {
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, this.groups[i]);
+      pass.dispatchWorkgroups(Math.ceil(items[i] / 64));
+    });
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  /** Draw on the canvas, at its CSS size: soft on a phone and cheap to fill. */
+  render(view: GasView, holes: readonly GasHole[]): void {
+    const canvas = this.canvas;
+    if (!canvas || !this.context || !this.drawGroup) return;
+    const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
+    if (!this.light || canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      this.light?.destroy();
+      this.light = this.device.createTexture({
+        size: [width, height], format: 'rgba16float',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      this.lightGroup = this.device.createBindGroup({
+        layout: this.tonemap.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: this.light.createView() }],
+      });
+    }
+    const f = new Float32Array(40);
+    f.set(view.viewProjection, 0);
+    f.set([view.camera.x, view.camera.y, view.camera.z, Math.min(4, holes.length)], 16);
+    holes.slice(0, 4).forEach((h, i) => f.set([h.x, h.y, h.z, h.rs], 20 + i * 4));
+    const half = 1.6;
+    f.set([(2 * half) / width, (2 * half) / height, 9000 / this.count, width / height], 36);
+    this.device.queue.writeBuffer(this.view, 0, f);
+    const encoder = this.device.createCommandEncoder();
+    const attachment = (target: GPUTextureView): GPURenderPassDescriptor => ({
+      colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
+    });
+    const gas = encoder.beginRenderPass(attachment(this.light.createView()));
+    gas.setPipeline(this.draw);
+    gas.setBindGroup(0, this.drawGroup);
+    gas.draw(6, this.count);
+    gas.end();
+    const out = encoder.beginRenderPass(attachment(this.context.getCurrentTexture().createView()));
+    out.setPipeline(this.tonemap);
+    out.setBindGroup(0, this.lightGroup!);
+    out.draw(3);
+    out.end();
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  /** Copy the parcels back. For checks, not for the frame loop. */
+  async read(): Promise<Float32Array> {
+    const size = this.count * GAS_STRIDE * 4;
+    const staging = this.device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const encoder = this.device.createCommandEncoder();
+    encoder.copyBufferToBuffer(this.parcels!, 0, staging, 0, size);
+    this.device.queue.submit([encoder.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(staging.getMappedRange().slice(0));
+    staging.destroy();
+    return out;
+  }
+
+  destroy(): void {
+    this.device.destroy();
+  }
+}
