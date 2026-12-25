@@ -14,6 +14,9 @@ export interface GasView {
   /** Column-major view-projection matrix, as three.js keeps it. */
   viewProjection: ArrayLike<number>;
   camera: { x: number; y: number; z: number };
+  /** The user's particle size and opacity, 1 at the defaults. */
+  size: number;
+  brightness: number;
 }
 
 /** Longest gravity substep in simulated seconds. */
@@ -46,7 +49,7 @@ export class GpuGas {
   ) {
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
     this.params = buffer(144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-    this.view = buffer(160, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.view = buffer(176, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.mass = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.field = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.potential = buffer(CELLS * 4, GPUBufferUsage.STORAGE);
@@ -109,7 +112,7 @@ export class GpuGas {
         bind(potential, this.field, this.potential),
         bind(move, this.potential, this.parcels, this.params),
       ];
-      this.drawGroup = bind(this.draw, this.parcels, this.view);
+      this.drawGroup = bind(this.draw, this.parcels, this.view, this.field);
     }
     this.device.queue.writeBuffer(this.parcels!, 0, data);
   }
@@ -159,12 +162,13 @@ export class GpuGas {
         entries: [{ binding: 0, resource: this.light.createView() }],
       });
     }
-    const f = new Float32Array(40);
+    const f = new Float32Array(44);
     f.set(view.viewProjection, 0);
     f.set([view.camera.x, view.camera.y, view.camera.z, Math.min(4, holes.length)], 16);
     holes.slice(0, 4).forEach((h, i) => f.set([h.x, h.y, h.z, h.rs], 20 + i * 4));
-    const half = 1.6;
-    f.set([(2 * half) / width, (2 * half) / height, 9000 / this.count, width / height], 36);
+    const half = 1.6 * view.size;
+    f.set([(2 * half) / width, (2 * half) / height, 45000 * view.brightness / this.count, width / height], 36);
+    f[40] = this.count / 2500;
     this.device.queue.writeBuffer(this.view, 0, f);
     const encoder = this.device.createCommandEncoder();
     const attachment = (target: GPUTextureView): GPURenderPassDescriptor => ({

@@ -140,9 +140,11 @@ struct View {
   camera: vec4f,              // position, hole count
   holes: array<vec4f, 4>,     // position, Schwarzschild radius
   size: vec4f,                // half width in NDC (x, y), brightness, aspect
+  extra: vec4f,               // typical parcels per node
 }
 @group(0) @binding(0) var<storage, read> parcels: array<Parcel>;
 @group(0) @binding(1) var<uniform> view: View;
+@group(0) @binding(2) var<storage, read> field: array<vec4f>;
 struct Out { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1) color: vec3f }
 
 // The point-lens image of the particle pass: matter behind a hole arches over it.
@@ -188,10 +190,15 @@ fn lensed(world: vec3f) -> vec3f {
   out.uv = corner;
   // Hotter and brighter where it moves fast, near the holes.
   let heat = clamp((length(p.vel) - 0.5) / 2.2, 0.0, 1.0);
-  let cool = mix(vec3f(0.50, 0.17, 0.06), vec3f(1.0, 0.55, 0.22), clamp(heat * 2.0, 0.0, 1.0));
+  let cool = mix(vec3f(0.75, 0.30, 0.12), vec3f(1.0, 0.62, 0.28), clamp(heat * 2.0, 0.0, 1.0));
   let color = mix(cool, vec3f(0.72, 0.82, 1.0), clamp(heat * 2.0 - 1.0, 0.0, 1.0));
   // Spread the parcel's light over its streak.
   out.color = color * view.size.z * (0.5 + heat) * (width / reach);
+  // Hot gas radiates with the square of its density.
+  let node = clamp(vec3i(round(p.pos + vec3f(${GRID[0] / 2}, ${GRID[1] / 2}, ${GRID[2] / 2}))), vec3i(0),
+    vec3i(${GRID[0] - 1}, ${GRID[1] - 1}, ${GRID[2] - 1}));
+  let density = field[(node.x * ${GRID[1]} + node.y) * ${GRID[2]} + node.z].w;
+  out.color *= clamp(sqrt(density / view.extra.x), 0.55, 2.5);
   // Gravitational redshift dims what is deep in a well.
   for (var i = 0u; i < u32(view.camera.w); i++) {
     let q = distance(p.pos, view.holes[i].xyz) / view.holes[i].w;
