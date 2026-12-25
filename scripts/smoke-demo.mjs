@@ -21,6 +21,17 @@ try {
   page.on('requestfailed', (request) => {
     errors.push(`${request.failure()?.errorText}: ${request.url()}`);
   });
+  // Music without the network or a codec: keep only who is playing.
+  await page.addInitScript(() => {
+    const playing = new Set();
+    const media = HTMLMediaElement.prototype;
+    media.play = function () { playing.add(this); return Promise.resolve(); };
+    media.pause = function () { playing.delete(this); };
+    Object.defineProperty(media, 'paused', { configurable: true, get() { return !playing.has(this); } });
+    Object.defineProperty(media, 'src', { configurable: true,
+      get() { return this.dataset.src ?? ''; }, set(url) { this.dataset.src = url; } });
+    window.musicPlaying = () => playing.size > 0;
+  });
   await page.addInitScript(() => {
     document.addEventListener('webglcontextlost', () => console.error('WebGL context lost'), true);
   });
@@ -46,6 +57,21 @@ try {
   await page.locator('#btn-pause svg polygon').waitFor({ state: 'visible' });
   await page.keyboard.press('Space');
   await page.locator('#btn-pause svg rect').first().waitFor({ state: 'visible' });
+
+  // One tap turns the music off and on; pausing the scene silences it.
+  const music = (on) => page.waitForFunction((want) => window.musicPlaying() === want, on);
+  await music(true); // the Space key above was the first gesture
+  await page.locator('#btn-music').click();
+  await music(false);
+  await page.locator('#btn-pause').click();
+  await page.locator('#btn-pause').click();
+  await music(false); // off stays off
+  await page.locator('#btn-music').click();
+  await music(true);
+  await page.locator('#btn-pause').click();
+  await music(false);
+  await page.locator('#btn-pause').click();
+  await music(true);
 } finally {
   await browser.close();
   if (errors.length) console.error(errors.join('\n'));
