@@ -6,6 +6,7 @@ const url = process.argv[2];
 assert(url, 'Usage: node scripts/smoke-demo.mjs <demo URL>');
 const expectedHtml = await readFile('dist/index.html');
 const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH, // unset = Playwright's own browser (CI)
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
 
