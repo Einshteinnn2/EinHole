@@ -118,11 +118,11 @@ class EinHoleApp {
         onSelectScene: (id) => this.loadScene(id),
         onResetScene: () => this.loadScene(this.currentSceneId),
         onTogglePause: () => {
-          this.paused = !this.paused;
+          this.setScenePaused(!this.paused);
           return this.paused;
         },
         onStepForward: () => {
-          this.paused = true;
+          this.setScenePaused(true);
           this.hud.setPaused(true);
           this.engine.step(this.engine.config.fixedDt);
         },
@@ -165,8 +165,8 @@ class EinHoleApp {
     // Browsers allow sound only after a gesture: the first one starts the music.
     // A gesture on the sound controls themselves is left to those controls.
     const startMusic = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest('[data-audio]')) return;
-      if (this.soundChosen) return;
+      if (event.target instanceof Element && event.target.closest('[data-audio], [data-music]')) return;
+      if (this.soundChosen || this.paused) return;
       // A key that is no user gesture leaves play() rejected: try again next time.
       void this.hud.startMusic().then((playing) => { if (playing) this.soundChosen = true; });
     };
@@ -220,6 +220,12 @@ class EinHoleApp {
 
     this.lastTimestamp = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  /** The music belongs to the scene: it stops and resumes with it. */
+  private setScenePaused(paused: boolean): void {
+    this.paused = paused;
+    this.fileAudio.hold(paused);
   }
 
   private loadScene(id: ScenePresetId): void {

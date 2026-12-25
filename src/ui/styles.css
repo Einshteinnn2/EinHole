@@ -1,8 +1,10 @@
 :root {
   color-scheme: dark;
-  --surface: rgba(9, 16, 26, .94);
-  --surface-soft: rgba(9, 16, 26, .86);
-  --border: #263447;
+  /* Glass: the scene stays visible behind every panel. */
+  --surface: rgba(10, 18, 32, .42);
+  --surface-soft: rgba(10, 18, 32, .3);
+  --inset: rgba(150, 190, 240, .08);
+  --border: rgba(160, 195, 240, .2);
   --text: #f0f5fc;
   --muted: #a4b3c6;
   --accent: #8be9ff;
@@ -107,9 +109,10 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   pointer-events: auto;
   border: 1px solid var(--border);
   background: var(--surface-soft);
-  box-shadow: 0 8px 30px rgba(1, 4, 10, .45);
-  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 30px rgba(1, 4, 10, .3);
+  backdrop-filter: blur(9px) saturate(1.4);
   border-radius: var(--radius);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .9);
 }
 
 .scene-status, .hud-actions { display: flex; align-items: center; min-width: 0; padding: 4px; }
@@ -123,7 +126,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 .fps-readout small { font-size: 9px; font-weight: 600; letter-spacing: .05em; }
 #tel-fps { color: var(--text); font-variant-numeric: tabular-nums; }
 .status-dot { height: 5px; width: 5px; border-radius: 50%; background: var(--accent); }
-.playback-button { color: var(--accent); border-left-color: var(--border); }
+.music-button { border-left-color: var(--border); }
 
 .hud-bottom-dock, .hud-timebar, .dock-sheet, .placement-banner {
   position: absolute;
@@ -142,9 +145,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   height: var(--dock-height);
 }
 
-.dock-button { padding-inline: 6px; color: var(--muted); font-size: 12px; }
-.dock-button.create-button { color: var(--accent); background: #102934; border-color: #265261; }
-.dock-button.create-button[aria-expanded='true'] { background: #174353; }
+.dock-button { padding-inline: 6px; font-size: 12px; }
 
 .hud-reveal-pill { display: none; position: absolute; top: var(--edge-top); right: var(--edge-right); opacity: .47; }
 .hud-hidden .hud-reveal-pill { display: inline-flex; }
@@ -218,8 +219,6 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   width: 100%;
   justify-content: flex-start;
   text-align: left;
-  background: #111c2a;
-  border-color: #202f41;
 }
 
 .choice small { color: var(--muted); font-weight: 400; font-size: 11px; }
@@ -242,16 +241,16 @@ input[type='range'] { display: block; margin: 0; width: 100%; height: 28px; acce
 .model-note, .audio-status { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .row-inline { display: flex; flex-wrap: wrap; gap: 6px; }
 .row-inline .btn { flex: 1 1 auto; border-color: var(--border); }
-.row-inline .btn:enabled, .row-inline .file-button { background: #111c2a; }
+.row-inline .btn:enabled, .row-inline .file-button { background: var(--inset); }
 .file-button { position: relative; overflow: hidden; }
 .file-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.ui-select, .ui-input { min-width: 0; width: 100%; min-height: 42px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 9px; background: #111c2a; color: var(--text); font: inherit; }
+.ui-select, .ui-input { min-width: 0; width: 100%; min-height: 42px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 9px; background: rgba(10, 18, 32, .6); color: var(--text); font: inherit; }
 .tool-details { color: var(--muted); padding: 0 6px; }
 .tool-details summary { padding: 10px 4px; cursor: pointer; border-radius: 6px; }
 .tool-fields { display: flex; gap: 6px; }
 .tool-fields .btn { border-color: var(--border); }
 .telemetry-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
-.metric-item { padding: 8px; border-radius: 9px; background: #111c2a; }
+.metric-item { padding: 8px; border-radius: 9px; background: var(--inset); }
 .metric-item dt { color: var(--muted); font-size: 11px; }
 .metric-item dd { margin: 2px 0 0; }
 .inspector-kv { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 4px 0; color: var(--muted); font-size: 12px; }
@@ -271,6 +270,26 @@ input[type='range'] { display: block; margin: 0; width: 100%; height: 28px; acce
 .placement-banner p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
 .placement-banner .btn { border-color: var(--border); }
 
+/* One colour per control, so that each is found without reading. */
+[data-open='scenes'], [data-scene='gargantua'], [data-create='black_hole'], .file-button, [data-panel-mode='advanced'] { --tone: #c4a6ff; }
+[data-open='camera'], [data-cam], #btn-cam-bary, #btn-insp-bary, #btn-step, #btn-audio-mic, [data-scene='binary'] { --tone: #62c6ff; }
+[data-open='create'], [data-create='star'], #btn-reset, #btn-defaults, [data-scene='tidal_collision'], #btn-focus-hole { --tone: #ffc15a; }
+[data-open='settings'], [data-create='planet'], #btn-audio-play, [data-scene='cloud'], [data-panel-mode='basic'] { --tone: #5fe3a8; }
+#btn-music, [data-panel-mode='audio'] { --tone: #ff86c0; }
+#btn-pause { --tone: #8be9ff; }
+#btn-audio-stop { --tone: #ff7b72; }
+#hud-root :is(.dock-button, .choice, .mode-tab, .row-inline .btn, .music-button, .playback-button, #btn-focus-hole) { color: var(--tone, var(--text)); }
+#hud-root :is(.dock-button, .choice, .row-inline .btn, .music-button, .playback-button) {
+  background: color-mix(in srgb, var(--tone, #a3c9f1) 13%, transparent);
+  border-color: color-mix(in srgb, var(--tone, #a3c9f1) 30%, transparent);
+}
+#hud-root .choice strong, #hud-root .choice small { color: var(--text); }
+#hud-root :is(.dock-button[aria-expanded='true'], .choice.active, .mode-tab.active) {
+  background: color-mix(in srgb, var(--tone, #8be9ff) 32%, transparent);
+  border-color: var(--tone, #8be9ff);
+}
+#hud-root .music-button[aria-pressed='false'] { opacity: .65; }
+
 @media (max-width: 600px) {
   :root { --dock-height: 63px; }
   .dock-button { flex-direction: column; gap: 3px; padding: 3px 1px; font-size: 11px; }
@@ -286,6 +305,7 @@ input[type='range'] { display: block; margin: 0; width: 100%; height: 28px; acce
 
 @media (max-width: 355px) {
   .telemetry-button { padding-inline: 5px; }
+  .brand-mark { display: none; }
   .telemetry-button .status-dot { display: none; }
   .scene-picker { padding-inline: 5px; font-size: 12px; }
 }

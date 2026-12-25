@@ -156,6 +156,16 @@ export class FileAudioSource extends BaseAnalyserAudioSource {
   private gain: GainNode | null = null;
   private volume = DEFAULT_VOLUME;
   private muffle = DEFAULT_MUFFLE;
+  private wanted = false;
+  private held = false;
+  /** Numbers each start and stop, so a superseded play() is not an error. */
+  private attempt = 0;
+  onStateChange: (() => void) | null = null;
+
+  /** The user turned the music on and the scene does not hold it. */
+  get on(): boolean {
+    return this.wanted && !this.held;
+  }
 
   private element(): HTMLAudioElement {
     if (!this.audioEl) {
@@ -165,6 +175,11 @@ export class FileAudioSource extends BaseAnalyserAudioSource {
         if (this.track < 0) return;
         this.loadTrack(this.track + 1);
         void this.audioEl?.play();
+      });
+      // A pause from outside the page: headphones, a call, the media notification.
+      this.audioEl.addEventListener('pause', () => {
+        if (this.audioEl?.paused && !this.audioEl.ended && !this.held) this.wanted = false;
+        this.onStateChange?.();
       });
     }
     return this.audioEl;
@@ -221,17 +236,43 @@ export class FileAudioSource extends BaseAnalyserAudioSource {
       this.setVolume(this.volume);
       this.setMuffle(this.muffle);
     }
+    // A start by hand overrides a paused scene.
+    const attempt = ++this.attempt;
+    this.wanted = true;
+    this.held = false;
     // Both calls must start inside the user's gesture, so nothing is awaited between.
     const resumed = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve();
-    await Promise.all([resumed, el.play()]);
-    this.active = true;
+    const playing = el.play();
+    this.onStateChange?.();
+    try {
+      await Promise.all([resumed, playing]);
+    } catch (error) {
+      // Our own pause() cancels a song that is still loading: not a failure.
+      if (attempt !== this.attempt || this.held) return;
+      this.wanted = false;
+      this.onStateChange?.();
+      throw error;
+    }
+    if (attempt === this.attempt) this.active = true;
+  }
+
+  /** Silence while the scene is paused; the music returns with it. */
+  hold(held: boolean): void {
+    this.held = held;
+    if (this.wanted && this.audioEl) {
+      if (held) this.audioEl.pause();
+      // Refused only if held or stopped again meanwhile.
+      else void this.audioEl.play().then(() => { this.active = this.wanted; }, () => {});
+    }
+    this.onStateChange?.();
   }
 
   stop(): void {
-    if (this.audioEl) {
-      this.audioEl.pause();
-    }
+    this.attempt++;
+    this.wanted = false;
+    this.audioEl?.pause();
     this.active = false;
+    this.onStateChange?.();
   }
 
   seek(normalized: number): void {

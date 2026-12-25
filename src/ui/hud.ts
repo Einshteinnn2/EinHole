@@ -45,6 +45,8 @@ export interface HudCallbacks {
 }
 
 const ICONS = {
+  music: '<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v11"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/></svg>',
+  mute: '<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v11"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/><path d="M3 3l18 18"/></svg>',
   brand: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><ellipse cx="12" cy="12" rx="11" ry="3.4" transform="rotate(-30 12 12)"/></svg>',
   play: '<svg viewBox="0 0 24 24"><polygon points="8,5 19,12 8,19"/></svg>',
   pause: '<svg viewBox="0 0 24 24"><rect x="7" y="5" width="3" height="14" rx="1"/><rect x="14" y="5" width="3" height="14" rx="1"/></svg>',
@@ -195,6 +197,7 @@ export class HudController {
           <button class="btn telemetry-button" type="button" data-open="telemetry" aria-controls="sheet-telemetry" aria-label="Телеметрія">
             <span class="status-dot"></span><span class="fps-readout"><span class="metric-value" id="tel-fps">—</span> <small>FPS</small></span>
           </button>
+          <button class="btn icon-only music-button" type="button" id="btn-music" data-music></button>
           <button class="btn icon-only playback-button" id="btn-pause">${ICONS.pause}</button>
           <button class="btn icon-only" type="button" data-open="simulation" aria-controls="sheet-simulation" aria-label="Керування симуляцією" title="Керування симуляцією">${ICONS.more}</button>
         </div>
@@ -454,7 +457,7 @@ export class HudController {
       <nav class="hud-bottom-dock" aria-label="Керування сценою">
         <button class="btn dock-button" data-open="scenes" aria-controls="sheet-scenes">${ICONS.scenes}<span>Сцени</span></button>
         <button class="btn dock-button" data-open="camera" aria-controls="sheet-camera">${ICONS.camera}<span>Камера</span></button>
-        <button class="btn dock-button create-button" data-open="create" aria-controls="sheet-create">${ICONS.create}<span>Створити</span></button>
+        <button class="btn dock-button" data-open="create" aria-controls="sheet-create">${ICONS.create}<span>Створити</span></button>
         <button class="btn dock-button" data-open="settings" aria-controls="settings-panel">${ICONS.sliders}<span>Параметри</span></button>
       </nav>
     `;
@@ -701,8 +704,8 @@ export class HudController {
       this.prepareAudioReactivity();
       await this.setAudioSource('file');
     });
-    this.q('#btn-audio-play').addEventListener('click', async () => {
-      if (this.fileAudio.isPlaying()) {
+    const toggleMusic = async () => {
+      if (this.fileAudio.on) {
         this.cb.onSoundPaused();
         this.fileAudio.stop();
         this.elAudioStatus.textContent = 'Файл на паузі';
@@ -710,7 +713,10 @@ export class HudController {
       } else {
         await this.setAudioSource('file');
       }
-    });
+    };
+    this.q('#btn-music').addEventListener('click', toggleMusic);
+    this.q('#btn-audio-play').addEventListener('click', toggleMusic);
+    this.fileAudio.onStateChange = () => this.syncAudioControls();
     this.q('#btn-audio-mic').addEventListener('click', async () => {
       this.prepareAudioReactivity();
       await this.setAudioSource('mic');
@@ -734,7 +740,7 @@ export class HudController {
 
   /** Background music: the default track, without touching the picture. */
   async startMusic(): Promise<boolean> {
-    if (!this.fileAudio.isPlaying()) await this.setAudioSource('file');
+    if (!this.fileAudio.on) await this.setAudioSource('file');
     return this.fileAudio.isPlaying();
   }
 
@@ -754,8 +760,7 @@ export class HudController {
           ? 'Не вдалося ввімкнути мікрофон. Перевірте дозвіл у браузері.'
           : 'Мікрофон активний';
       } else if (source === 'file') {
-        this.elAudioStatus.textContent = this.fileAudio.isPlaying()
-          ? this.fileAudio.fileName : 'Не вдалося відтворити файл';
+        this.elAudioStatus.textContent = this.fileAudio.fileName;
       } else {
         this.elAudioStatus.textContent = 'Звук вимкнено';
       }
@@ -787,7 +792,15 @@ export class HudController {
 
   private syncAudioControls(): void {
     const hasFile = Boolean(this.fileAudio.fileName);
-    const playing = this.fileAudio.isPlaying();
+    const playing = this.fileAudio.on;
+    const music = this.q('#btn-music');
+    const musicLabel = playing ? 'Вимкнути музику' : 'Увімкнути музику';
+    if (music.getAttribute('aria-label') !== musicLabel) {
+      music.innerHTML = playing ? ICONS.music : ICONS.mute;
+      music.setAttribute('aria-label', musicLabel);
+      music.title = musicLabel;
+      music.setAttribute('aria-pressed', String(playing));
+    }
     const play = this.q('#btn-audio-play') as HTMLButtonElement;
     const mic = this.q('#btn-audio-mic') as HTMLButtonElement;
     const stop = this.q('#btn-audio-stop') as HTMLButtonElement;
