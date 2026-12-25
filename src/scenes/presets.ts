@@ -393,6 +393,8 @@ export function loadScenePreset(
   // A bound ellipse, met on the way in: a = 20, e = 0.45, 22 apart. The holes pass 11
   // apart, inside both disks, so each pass tears tails and bridges out. A
   // closer pass swallows most of the gas. Gravitational waves end it in a merger.
+  // The disks start at 8 rs: at 5 rs the gas already sits at the capture threshold,
+  // and any pull from the companion drops it into its hole.
   const e = 0.45, far = 22, p = 20 * (1 - e * e);
   const anomaly = -Math.acos((p / far - 1) / e);
   const speed = Math.sqrt((engine.config.G * M) / p);
@@ -455,8 +457,8 @@ export function loadScenePreset(
     countA,
     { x: coreA.posX, y: coreA.posY, z: coreA.posZ, vx: coreA.velX, vy: coreA.velY, vz: coreA.velZ, mass: coreA.mass, isBH: true },
     [coreA.diskNormalX, coreA.diskNormalY, coreA.diskNormalZ],
-    coreA.radius * 5,
-    13.0,
+    coreA.radius * 8,
+    18.0,
     0.5,
     1,
     rng,
@@ -469,8 +471,8 @@ export function loadScenePreset(
     countB,
     { x: coreB.posX, y: coreB.posY, z: coreB.posZ, vx: coreB.velX, vy: coreB.velY, vz: coreB.velZ, mass: coreB.mass, isBH: true },
     [coreB.diskNormalX, coreB.diskNormalY, coreB.diskNormalZ],
-    coreB.radius * 5,
-    11.0,
+    coreB.radius * 8,
+    15.0,
     0.45,
     1,
     rng,

@@ -92,7 +92,7 @@ export class PhysicsEngine {
   private gasPhase = 0;
   /** Black hole mergers since scene reset, and where the last one happened. */
   mergers = 0;
-  lastMerger: { time: number; x: number; y: number; z: number } | null = null;
+  lastMerger: { time: number; x: number; y: number; z: number; hole: number } | null = null;
 
   /** Mass injected by the external accretion supply since scene reset. */
   suppliedMass = 0;
@@ -423,7 +423,7 @@ export class PhysicsEngine {
     gone.active = false;
     gone.mass = 0;
     this.mergers++;
-    this.lastMerger = { time: this.simTime, x: keep.posX, y: keep.posY, z: keep.posZ };
+    this.lastMerger = { time: this.simTime, x: keep.posX, y: keep.posY, z: keep.posZ, hole: keep.id };
   }
 
   private computeMassiveAccelerations(): void {

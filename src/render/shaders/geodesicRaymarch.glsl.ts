@@ -39,6 +39,7 @@ uniform vec4 uStarVelocityTemp;
 
 // Up to 4 black holes simultaneously
 uniform int uBhCount;
+uniform vec4 uRingdown;              // swing of each horizon after a merger
 uniform vec4 uBhPosRs[4];         // xyz = world position, w = Schwarzschild radius R_s
 uniform vec4 uBhDiskNormalSpin[4]; // xyz = unit normal, w = visual spin (-1..1)
 uniform vec4 uBhDiskParams[4];    // x = rInner, y = rOuter, z = baseTemp(K), w = flareEnergy
@@ -181,6 +182,12 @@ vec3 sampleSky(vec3 pos, vec3 dir, float bend) {
   return col;
 }
 
+// Quadrupole ringdown: the horizon stretches along one axis, then the other.
+float horizon(int i, vec3 rel) {
+  vec2 plane = rel.xz * rel.xz;
+  return uBhPosRs[i].w * (1.0 + uRingdown[i] * (plane.x - plane.y) / max(plane.x + plane.y, 1e-6));
+}
+
 // --- Schwarzschild acceleration, superposed approximately for multiple holes ---
 // a_photon = sum_i [ -1.5 * Rs_i * h_i^2 * r_i / |r_i|^5 ], h_i = |r_i x v|
 vec3 photonAcceleration(vec3 pos, vec3 velDir) {
@@ -188,7 +195,7 @@ vec3 photonAcceleration(vec3 pos, vec3 velDir) {
   for (int i = 0; i < 4; i++) {
     if (i >= uBhCount) break;
     vec3 rVec = pos - uBhPosRs[i].xyz;
-    float rs = uBhPosRs[i].w;
+    float rs = horizon(i, rVec);
     float r2 = dot(rVec, rVec);
     float invR = inversesqrt(max(r2, 1e-6));
     float invR5 = invR * invR * invR * invR * invR;
@@ -483,7 +490,7 @@ void main() {
     for (int i = 0; i < 4; ++i) {
       if (i >= uBhCount) break;
       vec3 rel = pos - uBhPosRs[i].xyz;
-      float rs = uBhPosRs[i].w;
+      float rs = horizon(i, rel);
       float d = length(rel);
       if (d <= rs) {
         atHorizon = true;

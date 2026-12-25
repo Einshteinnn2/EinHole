@@ -622,7 +622,7 @@ describe('black holes act on each other and on the gas', () => {
     expect(holes(engine)[0].mass).toBeLessThan(mass + 2.5);
   }, 400_000);
 
-  it('a passing hole drags the other disk into a tail', () => {
+  it('a passing hole drags the other disk into a tail, and most gas survives the pass', () => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'tidal_collision', 4000);
     const p = engine.particles;
@@ -640,6 +640,8 @@ describe('black holes act on each other and on the gas', () => {
     expect(spread()).toBe(0);
     for (let i = 0; i < 60 * 40; i++) engine.update(1 / 60);
     expect(spread()).toBeGreaterThan(0.05);
+    // A flyby strips and flings gas. It must not swallow the disks.
+    expect(p.aliveCount).toBeGreaterThan(0.6 * 4000);
   }, 120_000);
 
   it('viscosity makes disk gas drift inward and conserves momentum', () => {
