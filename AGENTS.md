@@ -21,8 +21,9 @@ Live: <https://einhole-demo.web.app>. Code map: [CONTRIBUTING.md](CONTRIBUTING.m
 ## Smoke check
 
 ```sh
-npm run build && npx vite preview --port 4173 --strictPort &
-sleep 3 && node scripts/smoke-demo.mjs http://localhost:4173/
+npm run build
+./node_modules/.bin/vite preview --port 4173 --strictPort &
+sleep 3; node scripts/smoke-demo.mjs http://localhost:4173/; kill $!
 ```
 
 Claude cloud sessions: set `CHROMIUM_PATH=/opt/pw-browsers/chromium`.
