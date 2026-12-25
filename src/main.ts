@@ -17,6 +17,7 @@ import { HudController } from './ui/hud.ts';
 const DEFAULT_TIME_SCALE = 0.35;
 /** Time speed set when the user throws a body into the scene. */
 const SPAWN_TIME_SCALE = 3;
+const PAIR_TIME_SCALE = 3;
 const MIN_FRAME_MS = 12;
 /** Seconds of quiet in the lab scene before gravity gets the next star. */
 const NEXT_STAR_DELAY = 14;
@@ -26,7 +27,7 @@ const DEBRIS_HEADROOM = 3000;
 class EinHoleApp {
   /** Parcels that thrown holes brought on top of the chosen count. */
   private thrownGas = 0;
-  private timeBeforeThrow: number | null = null;
+  private speedUpFrom: { from: number; to: number } | null = null;
   private readonly engine = new PhysicsEngine();
   private readonly renderer: RelativisticRenderer;
   private readonly cameraCtrl: CameraController;
@@ -90,16 +91,12 @@ class EinHoleApp {
       (spawned) => {
         if (spawned.kind === 'black_hole') {
           this.thrownGas += addDiskAround(this.engine, spawned, Math.random, this.renderer.settings.diskDensity);
-          this.engine.config.enableDynamicalFriction = true;
+          this.engine.recentre();
           this.renderer.invalidateDiskGas();
         }
         // Across these distances gravity takes minutes at 0.35x. Speed time up,
         // on the visible slider, so that the fall can be watched.
-        if (this.engine.config.timeScale < SPAWN_TIME_SCALE) {
-          this.timeBeforeThrow = this.engine.config.timeScale;
-          this.engine.config.timeScale = SPAWN_TIME_SCALE;
-          this.hud.syncPhysicsControls();
-        }
+        this.speedUp(SPAWN_TIME_SCALE);
         this.focusedBody = spawned;
         this.hud.setSelectedBody(spawned);
       }
@@ -234,9 +231,10 @@ class EinHoleApp {
     const { config } = this.engine;
     const sameScene = this.regimeScene === id;
     const gravitationalWaves = config.enableGravitationalWaves;
-    // The speed-up belongs to the throw, unless the user moved the slider since.
-    if (this.timeBeforeThrow !== null && config.timeScale === SPAWN_TIME_SCALE) config.timeScale = this.timeBeforeThrow;
-    this.timeBeforeThrow = null;
+    // A speed-up belongs to its scene, unless the user moved the slider since.
+    const ownSpeed = sameScene && config.timeScale !== this.speedUpFrom?.to;
+    if (this.speedUpFrom && config.timeScale === this.speedUpFrom.to) config.timeScale = this.speedUpFrom.from;
+    this.speedUpFrom = null;
     this.thrownGas = 0;
     const info = loadScenePreset(this.engine, id, this.particleCount);
     if (sameScene) {
@@ -249,9 +247,20 @@ class EinHoleApp {
     this.renderer.invalidateDiskGas();
     this.starSeenAt = 0;
     this.nextIsPlanet = true;
+    if (!ownSpeed && (id === 'binary' || id === 'tidal_collision')) this.speedUp(PAIR_TIME_SCALE);
     this.hud.syncPhysicsControls();
     this.hud.setSelectedBody(null);
     this.cameraCtrl.setView(info.defaultCameraPos, info.defaultCameraTarget);
+  }
+
+  /** Orbits of a pair take minutes at 0.35x. Speed up on the visible slider. */
+  private speedUp(to: number): void {
+    const { config } = this.engine;
+    if (config.timeScale >= to) return;
+    const from = this.speedUpFrom?.to === config.timeScale ? this.speedUpFrom.from : config.timeScale;
+    this.speedUpFrom = { from, to };
+    config.timeScale = to;
+    this.hud.syncPhysicsControls();
   }
 
   /** Every setting back to its default, on the running scene. */
@@ -260,9 +269,8 @@ class EinHoleApp {
     this.engine.scaleGasMass(1 / this.renderer.settings.diskDensity);
     Object.assign(this.renderer.settings, DEFAULT_RENDER_SETTINGS);
     this.renderer.setDetail(DEFAULT_RENDER_SETTINGS.detail);
-    Object.assign(config, DEFAULT_PHYSICS_CONFIG, { timeScale: DEFAULT_TIME_SCALE, enableGravitationalWaves: true,
-      enableDynamicalFriction: config.enableDynamicalFriction });
-    this.timeBeforeThrow = null;
+    Object.assign(config, DEFAULT_PHYSICS_CONFIG, { timeScale: DEFAULT_TIME_SCALE, enableGravitationalWaves: true });
+    this.speedUpFrom = null;
     this.thrownGas = 0;
     this.applyRegime(this.currentSceneId);
     this.particleCount = DEFAULT_PARTICLE_COUNT;
@@ -270,6 +278,7 @@ class EinHoleApp {
     this.engine.resizeGas(this.particleCount);
     this.engine.initializeState();
     this.renderer.invalidateDiskGas();
+    if (this.currentSceneId === 'binary' || this.currentSceneId === 'tidal_collision') this.speedUp(PAIR_TIME_SCALE);
   }
 
   /**

@@ -266,7 +266,8 @@ export class InteractionController {
    */
   private launchVelocity(): [number, number, number] {
     const d = this.spawnCurrent.clone().sub(this.spawnOrigin);
-    return this.engine.launchVelocity(this.spawnOrigin.x, this.spawnOrigin.y, this.spawnOrigin.z, d.x, d.y, d.z);
+    return this.engine.launchVelocity(this.spawnOrigin.x, this.spawnOrigin.y, this.spawnOrigin.z, d.x, d.y, d.z,
+      this.spawnConfig.kind === 'black_hole' ? this.spawnConfig.mass : 0);
   }
 
   private updateTrajectoryPreview(): void {

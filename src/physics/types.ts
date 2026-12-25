@@ -63,8 +63,6 @@ export interface PhysicsConfig {
   enableTidalDisruption: boolean;
   /** 2.5PN radiation reaction: black hole pairs lose orbital energy and spiral in. */
   enableGravitationalWaves: boolean;
-  /** Braking of black holes by the surrounding stars and dark matter. */
-  enableDynamicalFriction: boolean;
   /** Shakura–Sunyaev α. Gas drifts inward at v_r = 1.5 α (H/r)² v_K. 0 = no viscosity. */
   viscosityAlpha: number;
   /** Fixed integration timestep for symplectic KDK Leapfrog */
@@ -120,7 +118,6 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
   enableAccretionFeed: false,
   enableTidalDisruption: true,
   enableGravitationalWaves: false,
-  enableDynamicalFriction: false,
   viscosityAlpha: 0,
   fixedDt: 1 / 120,
   maxFrameDt: 0.05,
