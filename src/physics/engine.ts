@@ -47,39 +47,21 @@ export function createSeededRng(seed: number): () => number {
 /** Mirrored parcel pairs a fully disrupted star breaks into. */
 const DISRUPTION_PAIRS = 1200;
 /** Seconds for the separation of touching horizons to fall by a factor e. */
-const PLUNGE_TIME = 1.2;
+const PLUNGE_TIME = 4;
 /** Merge once the separation is this fraction of the two radii. */
 const MERGE_AT = 0.3;
 
 /** Simulated seconds in which colliding parcels lose most relative motion. */
 const COLLISION_TIME = 0.8;
-/** Braking time of a slow hole, and the speed spread of the background stars. */
-const FRICTION_TIME = 40;
-const BACKGROUND_DISPERSION = 0.8;
 
 /**
- * Chandrasekhar dynamical friction: holes moving through the surrounding stars
- * and dark matter lose speed, which is what brings supermassive pairs together
- * (Begelman, Blandford & Rees 1980). It fades for fast, tight pairs. One common
- * factor keeps the total momentum.
+ * The new hole's horizon swings as cos(ωt)·e^(-t/τ): the fundamental
+ * quadrupole mode of a Schwarzschild hole, Mω = 0.37367, M/τ = 0.08896
+ * (Berti, Cardoso & Starinets 2009), with M = rs/2 and time in M/c.
  */
-function brake(holes: { mass: number; velX: number; velY: number; velZ: number }[], dt: number): void {
-  if (holes.length < 2) return;
-  let mass = 0, vx = 0, vy = 0, vz = 0;
-  for (const b of holes) {
-    mass += b.mass; vx += b.mass * b.velX; vy += b.mass * b.velY; vz += b.mass * b.velZ;
-  }
-  vx /= mass; vy /= mass; vz /= mass;
-  let speed2 = 0;
-  for (const b of holes) speed2 += b.mass / mass * ((b.velX - vx) ** 2 + (b.velY - vy) ** 2 + (b.velZ - vz) ** 2);
-  // 1 for slow motion, falling as 1/v³ above the background dispersion.
-  const x = Math.sqrt(speed2 / 2) / BACKGROUND_DISPERSION;
-  const k = dt / (FRICTION_TIME * (1 + 0.75 * Math.sqrt(Math.PI) * x ** 3));
-  for (const b of holes) {
-    b.velX -= k * (b.velX - vx);
-    b.velY -= k * (b.velY - vy);
-    b.velZ -= k * (b.velZ - vz);
-  }
+export function ringdown(rs: number, c: number, t: number): number {
+  const perSecond = (2 * c) / rs;
+  return Math.cos(0.37367 * perSecond * t) * Math.exp(-0.08896 * perSecond * t);
 }
 
 export class PhysicsEngine {
@@ -110,7 +92,7 @@ export class PhysicsEngine {
   private gasPhase = 0;
   /** Black hole mergers since scene reset, and where the last one happened. */
   mergers = 0;
-  lastMerger: { time: number; x: number; y: number; z: number } | null = null;
+  lastMerger: { time: number; x: number; y: number; z: number; hole: number } | null = null;
 
   /** Mass injected by the external accretion supply since scene reset. */
   suppliedMass = 0;
@@ -325,7 +307,6 @@ export class PhysicsEngine {
     }
     if (this.config.enableTidalDisruption && nBodies >= 2) this.processTidalDisruption(dt);
 
-    this.dynamicalFriction(dt);
     this.radiateAndMerge(dt);
 
     // Resolve all mass transfers before evaluating either side of each pair.
@@ -357,10 +338,6 @@ export class PhysicsEngine {
     this.stepCount++;
   }
 
-  private dynamicalFriction(dt: number): void {
-    if (!this.config.enableDynamicalFriction) return;
-    brake(this.bodies.filter((b) => b.active && b.kind === 'black_hole'), dt);
-  }
 
   /**
    * Black hole pairs. Gravitational waves carry orbital energy away (2.5PN
@@ -446,7 +423,7 @@ export class PhysicsEngine {
     gone.active = false;
     gone.mass = 0;
     this.mergers++;
-    this.lastMerger = { time: this.simTime, x: keep.posX, y: keep.posY, z: keep.posZ };
+    this.lastMerger = { time: this.simTime, x: keep.posX, y: keep.posY, z: keep.posZ, hole: keep.id };
   }
 
   private computeMassiveAccelerations(): void {
@@ -1091,13 +1068,19 @@ export class PhysicsEngine {
    * orbit: a drag half as long as the distance gives an orbit. Far outside a
    * pair of holes the orbit is around both.
    */
-  launchVelocity(x: number, y: number, z: number, dx: number, dy: number, dz: number): [number, number, number] {
+  launchVelocity(x: number, y: number, z: number, dx: number, dy: number, dz: number,
+    holeMass = 0): [number, number, number] {
     const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
     if (!holes.length) return [dx * 0.22, dy * 0.22, dz * 0.22];
     const gap = (h: MassiveBody) => Math.hypot(h.posX - x, h.posY - y, h.posZ - z);
     const owner = holes.reduce((a, h) => (h.mass / gap(h) ** 2 > a.mass / gap(a) ** 2 ? h : a));
     const local = holes.every((h) => h === owner || gap(owner) <
       0.5 * Math.hypot(h.posX - owner.posX, h.posY - owner.posY, h.posZ - owner.posZ));
+    if (holeMass > 0) {
+      // Inside one member's Hill sphere the new hole orbits that member.
+      const orbit = this.encounterOrbit(local ? [owner] : holes, x, y, z, Math.hypot(dx, dy, dz), holeMass);
+      if (orbit) return orbit;
+    }
     let mass = owner.mass;
     let c = [owner.posX, owner.posY, owner.posZ, owner.velX, owner.velY, owner.velZ];
     if (!local) {
@@ -1110,6 +1093,58 @@ export class PhysicsEngine {
     const circular = circularOrbitalSpeed(mass, r, this.config.G, this.config.c, false, true);
     const k = drag > 0 ? circular * Math.min(1.8, (2 * drag) / r) / drag : 0;
     return [c[3] + dx * k, c[4] + dy * k, c[5] + dz * k];
+  }
+
+  /**
+   * A hole placed without a real drag arrives at the far point of a bound,
+   * prograde ellipse. It swings past the others at a safe distance, the pass
+   * that draws out tidal tails. Null when the user's drag decides instead.
+   */
+  private encounterOrbit(holes: MassiveBody[], x: number, y: number, z: number,
+    drag: number, holeMass: number): [number, number, number] | null {
+    let mass = 0, cx = 0, cy = 0, cz = 0, vx = 0, vy = 0, vz = 0;
+    for (const h of holes) {
+      mass += h.mass;
+      cx += h.mass * h.posX; cy += h.mass * h.posY; cz += h.mass * h.posZ;
+      vx += h.mass * h.velX; vy += h.mass * h.velY; vz += h.mass * h.velZ;
+    }
+    const rx = x - cx / mass, ry = y - cy / mass, rz = z - cz / mass;
+    const r = Math.hypot(rx, ry, rz);
+    if (r < 1e-3 || drag > 0.12 * r) return null;
+    const main = holes.reduce((a, h) => (h.mass > a.mass ? h : a));
+    let tx = main.diskNormalY * rz - main.diskNormalZ * ry;
+    let ty = main.diskNormalZ * rx - main.diskNormalX * rz;
+    let tz = main.diskNormalX * ry - main.diskNormalY * rx;
+    const length = Math.hypot(tx, ty, tz);
+    if (length < 1e-6) return null;
+    const near = Math.min(r, Math.max(11, 0.25 * r));
+    const speed = Math.sqrt(2 * near / (r + near)) *
+      circularOrbitalSpeed(mass + holeMass, r, this.config.G, this.config.c, false, true);
+    const k = (main.spin >= 0 ? speed : -speed) / length;
+    tx *= k; ty *= k; tz *= k;
+    return [vx / mass + tx, vy / mass + ty, vz / mass + tz];
+  }
+
+  /** Move to the frame where the holes' common centre rests. Physics is unchanged. */
+  recentre(): void {
+    this.flushBulkDrift();
+    let holes = 0, mass = 0, vx = 0, vy = 0, vz = 0;
+    for (const b of this.bodies) {
+      if (!b.active || b.kind !== 'black_hole') continue;
+      holes++; mass += b.mass; vx += b.mass * b.velX; vy += b.mass * b.velY; vz += b.mass * b.velZ;
+    }
+    // A lone hole keeps its motion: there is no pair to keep in frame.
+    if (holes < 2) return;
+    vx /= mass; vy /= mass; vz /= mass;
+    for (const b of this.bodies) {
+      if (!b.active) continue;
+      b.velX -= vx; b.velY -= vy; b.velZ -= vz;
+    }
+    const p = this.particles;
+    for (let i = 0; i < p.count; i++) {
+      p.velX[i] -= vx; p.velY[i] -= vy; p.velZ[i] -= vz;
+    }
+    this.initializeState();
   }
 
   /**
@@ -1187,12 +1222,17 @@ export class PhysicsEngine {
     out[1] = py[ci];
     out[2] = pz[ci];
 
-    // A thrown hole switches friction on, so its preview must brake too.
-    const brakes = this.config.enableDynamicalFriction || candidate.kind === 'black_hole';
-    const holeAt: number[] = [];
-    this.bodies.forEach((b, i) => { if (b.active && b.kind === 'black_hole') holeAt.push(i); });
-    if (candidate.kind === 'black_hole') holeAt.push(ci);
-    const holes = holeAt.map((i) => ({ mass: m[i], velX: 0, velY: 0, velZ: 0 }));
+    // The scene is re-centred after a throw, so the path is drawn relative to
+    // the common centre of the holes.
+    let comX = 0, comY = 0, comZ = 0;
+    if (candidate.kind === 'black_hole' && this.bodies.some((b) => b.active && b.kind === 'black_hole')) {
+      let total = 0;
+      for (let i = 0; i < n; i++) {
+        if (m[i] <= 0 || (i < ci && this.bodies[i].kind !== 'black_hole')) continue;
+        total += m[i]; comX += m[i] * vx[i]; comY += m[i] * vy[i]; comZ += m[i] * vz[i];
+      }
+      comX /= total; comY /= total; comZ /= total;
+    }
 
     for (let s = 1; s <= steps; s++) {
       for (let i = 0; i < n; i++) {
@@ -1209,14 +1249,9 @@ export class PhysicsEngine {
         vy[i] += ay[i] * halfDt;
         vz[i] += az[i] * halfDt;
       }
-      if (brakes) {
-        holeAt.forEach((i, k) => { holes[k].velX = vx[i]; holes[k].velY = vy[i]; holes[k].velZ = vz[i]; });
-        brake(holes, dt);
-        holeAt.forEach((i, k) => { vx[i] = holes[k].velX; vy[i] = holes[k].velY; vz[i] = holes[k].velZ; });
-      }
-      out[s * 3] = px[ci];
-      out[s * 3 + 1] = py[ci];
-      out[s * 3 + 2] = pz[ci];
+      out[s * 3] = px[ci] - comX * s * dt;
+      out[s * 3 + 1] = py[ci] - comY * s * dt;
+      out[s * 3 + 2] = pz[ci] - comZ * s * dt;
     }
     return out;
   }

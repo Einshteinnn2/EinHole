@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PhysicsEngine } from '../physics/engine.ts';
+import { PhysicsEngine, ringdown } from '../physics/engine.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from '../physics/particlePool.ts';
 import { DEBRIS_LIFE, MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
 import {
@@ -110,6 +110,7 @@ export class RelativisticRenderer {
   private diskMassFactor = 0;
   private readonly bhGM = new Float32Array(MAX_RENDER_BHS);
   private readonly jetPower = [0, 0, 0, 0];
+  private readonly ringdown = new THREE.Vector4();
   private readonly bhPosRs: THREE.Vector4[] = Array.from(
     { length: MAX_RENDER_BHS },
     () => new THREE.Vector4()
@@ -199,6 +200,7 @@ export class RelativisticRenderer {
         uStarVelocityTemp: { value: new THREE.Vector4() },
         uBhCount: { value: 0 },
         uBhPosRs: { value: this.bhPosRs },
+        uRingdown: { value: this.ringdown },
         uBhDiskNormalSpin: { value: this.bhDiskNormalSpin },
         uBhDiskParams: { value: this.bhDiskParams },
         uDiskThickness: { value: this.settings.diskThickness },
@@ -803,6 +805,10 @@ export class RelativisticRenderer {
             b.colorTemp,
             b.flareEnergy
           );
+          // A freshly merged hole swings until it settles.
+          const merger = engine.lastMerger;
+          this.ringdown.setComponent(bhCount, merger && merger.hole === b.id
+            ? 0.3 * ringdown(b.radius, engine.config.c, engine.simTime - merger.time) : 0);
           // Jet power follows the accretion that feeds it.
           this.jetPower[bhCount] = (0.3 + 1.8 * engine.config.viscosityAlpha) * this.settings.diskDensity
             + 0.5 * b.flareEnergy;
