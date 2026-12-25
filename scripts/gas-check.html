@@ -13,6 +13,19 @@
     }
     return data;
   };
+  // A disk from 8 to 14, like the scenes: each parcel on its own circular orbit.
+  const disk = (count, mass, rs) => {
+    let s = 5;
+    const random = () => ((s = (s * 48271) % 2147483647) / 2147483647);
+    const data = new Float32Array(count * GAS_STRIDE);
+    for (let k = 0; k < count; k++) {
+      const radius = Math.sqrt(64 + 132 * random()), a = 2 * Math.PI * random();
+      const speed = Math.sqrt(mass * radius) / (radius - rs);
+      data.set([radius * Math.cos(a), random() - 0.5, radius * Math.sin(a), 1,
+        -speed * Math.sin(a), 0, speed * Math.cos(a), 0], k * GAS_STRIDE);
+    }
+    return data;
+  };
   // Parcels filling a ball, all with the same velocity.
   const ball = (count, cx, vx, seed) => {
     let s = seed;
@@ -40,8 +53,8 @@
   window.run = async () => {
     const gas = await GpuGas.create();
     if (!gas) return { error: 'no WebGPU' };
-    const advance = async (seconds, holes) => {
-      for (let s = 0; s < Math.round(seconds * 30); s++) gas.step(holes, 1 / 30);
+    const advance = async (seconds, holes, model) => {
+      for (let s = 0; s < Math.round(seconds * 30); s++) gas.step(holes, 1 / 30, model);
       return gas.read();
     };
     const out = {};
@@ -50,12 +63,21 @@
     // Thin gas: the orbit is the hole's gravity alone.
     gas.load(ring(400, 16, 1.28, 10));
     out.orbitStart = stats(await gas.read());
-    out.orbit = stats(await advance(20, [hole]));
+    out.orbit = stats(await advance(20, [hole], { newtonian: false, viscosity: 0, pressure: 0 }));
 
-    // Dense gas: pressure spreads the ring but cannot change its angular momentum.
-    gas.load(ring(4000, 16, 1.28, 10));
+    // Under full pressure a disk keeps its angular momentum.
+    gas.load(disk(8000, 16, 1.28));
     out.denseStart = stats(await gas.read());
     out.dense = stats(await advance(20, [hole]));
+
+    // Newtonian gravity: the circular speed is sqrt(M / r).
+    const newton = ring(400, 16, 0, 10);
+    gas.load(newton);
+    out.newtonStart = stats(await gas.read());
+    out.newton = stats(await advance(20, [hole], { newtonian: true, viscosity: 0, pressure: 0 }));
+    // α-viscosity removes angular momentum, so the gas drifts inward.
+    gas.load(ring(400, 16, 1.28, 10));
+    out.viscous = stats(await advance(20, [hole], { newtonian: false, viscosity: 1, pressure: 0 }));
 
     gas.load(ball(4000, 0, 0, 7));
     out.restStart = stats(await gas.read());

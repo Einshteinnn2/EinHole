@@ -17,6 +17,10 @@ struct Params {
   holes: array<vec4f, 4>,     // position, mass
   motion: array<vec4f, 4>,    // velocity, Schwarzschild radius
   dt: f32, substeps: u32, holeCount: u32, parcels: u32,
+  viscosity: f32,             // α of the disk
+  newtonian: f32,             // 1: no pseudo-relativistic correction
+  norm: f32,                  // density as for 100 000 parcels
+  pressure: f32,              // 1: full gas force; checks use 0 for gravity alone
 }
 fn nodeIndex(c: vec3i) -> u32 { return u32((c.x * GRID.y + c.y) * GRID.z + c.z); }
 fn inside(c: vec3i) -> bool { return all(c >= vec3i(0)) && all(c < GRID - 1); }
@@ -57,13 +61,14 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
 export const FIELD = COMMON + /* wgsl */ `
 @group(0) @binding(0) var<storage, read> mass: array<i32>;
 @group(0) @binding(1) var<storage, read_write> field: array<vec4f>;
+@group(0) @binding(2) var<uniform> params: Params;
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= arrayLength(&field)) { return; }
   let i = id.x * 4u;
   let m = f32(mass[i + 3u]) / SCALE;
   var v = vec3f(0.0);
   if (m > 0.0) { v = vec3f(f32(mass[i]), f32(mass[i + 1u]), f32(mass[i + 2u])) / SCALE / m; }
-  field[id.x] = vec4f(v, m);
+  field[id.x] = vec4f(v, m * params.norm);
 }`;
 
 /** Pressure potential: cs² ln(ρ + ρ0), raised where the flow converges. */
@@ -75,7 +80,7 @@ override VISCOSITY: f32 = 1.5;
 @group(0) @binding(1) var<storage, read_write> potential: array<f32>;
 fn at(c: vec3i, fallback: vec3f) -> vec3f {
   let n = field[nodeIndex(clamp(c, vec3i(0), GRID - 1))];
-  return select(fallback, n.xyz, n.w > 0.05);
+  return select(fallback, n.xyz, n.w > 2.0);
 }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= arrayLength(&potential)) { return; }
@@ -83,7 +88,7 @@ fn at(c: vec3i, fallback: vec3f) -> vec3f {
   let c = vec3i(i / (GRID.y * GRID.z), (i / GRID.z) % GRID.y, i % GRID.z);
   let n = field[id.x];
   var div = 0.0;
-  if (n.w > 0.05) {
+  if (n.w > 2.0) {
     div = 0.5 * (at(c + vec3i(1, 0, 0), n.xyz).x - at(c - vec3i(1, 0, 0), n.xyz).x
       + at(c + vec3i(0, 1, 0), n.xyz).y - at(c - vec3i(0, 1, 0), n.xyz).y
       + at(c + vec3i(0, 0, 1), n.xyz).z - at(c - vec3i(0, 0, 1), n.xyz).z);
@@ -113,6 +118,7 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
       gas -= potential[nodeIndex(base + o)] * slope * vec3f(w.y * w.z, w.x * w.z, w.x * w.y);
     }
   }
+  gas *= params.pressure;
   let h = params.dt / f32(params.substeps);
   for (var s = 0u; s < params.substeps; s++) {
     let back = f32(params.substeps - 1u - s) * h;
@@ -123,8 +129,33 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
       let r = length(d);
       if (r < 1.05 * rs) { p.alive = 0.0; }
       // Constant inside 3 Rs, as on the CPU: no divergent plunge.
-      let pw = select(1.0 / (max(r, 1e-3) * (r - rs) * (r - rs)), 1.0 / (4.0 * rs * rs * max(r, 1e-3)), r < 3.0 * rs);
+      let horizon = rs * (1.0 - params.newtonian);
+      let pw = select(1.0 / (max(r, 1e-3) * (r - horizon) * (r - horizon)),
+        1.0 / (4.0 * horizon * horizon * max(r, 1e-3)), r < 3.0 * horizon);
       accel += params.holes[j].w * pw * d;
+    }
+    // α-viscosity, as on the CPU: torques of the owning hole's disk drain
+    // angular momentum, only inside its Hill sphere.
+    if (params.viscosity > 0.0) {
+      var owner = 0u;
+      var strongest = 0.0;
+      for (var j = 0u; j < params.holeCount; j++) {
+        let d = params.holes[j].xyz - params.motion[j].xyz * back - p.pos;
+        let strength = params.holes[j].w / max(dot(d, d), 1e-6);
+        if (strength > strongest) { strongest = strength; owner = j; }
+      }
+      let out = p.pos - (params.holes[owner].xyz - params.motion[owner].xyz * back);
+      let r = max(length(out), 1e-3);
+      var bound = true;
+      for (var j = 0u; j < params.holeCount; j++) {
+        if (j != owner && r > 0.5 * distance(params.holes[j].xyz, params.holes[owner].xyz)) { bound = false; }
+      }
+      if (bound) {
+        let v = p.vel - params.motion[owner].xyz;
+        let tangent = v - out * (dot(v, out) / (r * r));
+        // 0.09 is the disk aspect (H/r)².
+        p.vel -= min(0.02, 0.75 * params.viscosity * 0.09 * length(tangent) * h / r) * tangent;
+      }
     }
     p.vel += h * accel;
     p.pos += h * p.vel;
@@ -140,7 +171,8 @@ struct View {
   camera: vec4f,              // position, hole count
   holes: array<vec4f, 4>,     // position, Schwarzschild radius
   size: vec4f,                // half width in NDC (x, y), brightness, aspect
-  extra: vec4f,               // typical parcels per node
+  extra: vec4f,               // typical parcels per node, occluder count
+  occluders: array<vec4f, 8>, // shadows, stars, planets: position, radius
 }
 @group(0) @binding(0) var<storage, read> parcels: array<Parcel>;
 @group(0) @binding(1) var<uniform> view: View;
@@ -174,6 +206,13 @@ fn lensed(world: vec3f) -> vec3f {
   let p = parcels[n];
   if (p.alive == 0.0) { return out; }
   let world = lensed(p.pos);
+  // Hidden behind a horizon's shadow, a star or a planet.
+  let ray = world - view.camera.xyz;
+  for (var i = 0u; i < u32(view.extra.y); i++) {
+    let centre = view.occluders[i].xyz - view.camera.xyz;
+    let t = dot(centre, ray) / max(dot(ray, ray), 1e-6);
+    if (t > 0.0 && t < 1.0 && length(centre - ray * t) < view.occluders[i].w) { return out; }
+  }
   let clip = view.viewProj * vec4f(world, 1.0);
   if (clip.w < 1.0) { return out; }
   let ahead = view.viewProj * vec4f(world + p.vel * 0.35, 1.0);

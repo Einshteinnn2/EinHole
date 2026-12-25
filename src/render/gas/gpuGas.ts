@@ -17,7 +17,12 @@ export interface GasView {
   /** The user's particle size and opacity, 1 at the defaults. */
   size: number;
   brightness: number;
+  /** Spheres that hide gas behind them: shadows, stars, planets. */
+  occluders: readonly { x: number; y: number; z: number; r: number }[];
 }
+
+/** The settings of the force law that the user can change. */
+export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number }
 
 /** Longest gravity substep in simulated seconds. */
 const SUBSTEP = 0.02;
@@ -48,17 +53,15 @@ export class GpuGas {
     private readonly canvas: HTMLCanvasElement | null,
   ) {
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
-    this.params = buffer(144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-    this.view = buffer(176, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.params = buffer(160, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.view = buffer(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.mass = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.field = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.potential = buffer(CELLS * 4, GPUBufferUsage.STORAGE);
     device.addEventListener('uncapturederror', (e) => (this.error ||= (e as GPUUncapturedErrorEvent).error.message));
     void device.lost.then((info) => (this.error ||= `device lost: ${info.message}`));
-    if (canvas) {
-      this.context = canvas.getContext('webgpu');
-      this.context?.configure({ device, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' });
-    }
+    this.context = canvas?.getContext('webgpu') ?? null;
+    this.context?.configure({ device, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' });
   }
 
   /** Null where WebGPU is missing or refuses the shaders. */
@@ -83,7 +86,11 @@ export class GpuGas {
         vertex: { module: tone },
         fragment: { module: tone, targets: [{ format: navigator.gpu.getPreferredCanvasFormat() }] },
       });
-      return new GpuGas(device, compute, draw, tonemap, canvas);
+      const gas = new GpuGas(device, compute, draw, tonemap, canvas);
+      // Without a surface to draw on, the old gas has to stay.
+      if (!canvas || gas.context) return gas;
+      gas.destroy();
+      return null;
     } catch {
       return null;
     }
@@ -108,7 +115,7 @@ export class GpuGas {
       this.groups = [
         bind(clear, this.mass),
         bind(deposit, this.mass, this.parcels, this.params),
-        bind(field, this.mass, this.field),
+        bind(field, this.mass, this.field, this.params),
         bind(potential, this.field, this.potential),
         bind(move, this.potential, this.parcels, this.params),
       ];
@@ -118,9 +125,9 @@ export class GpuGas {
   }
 
   /** Advance by dt. Hole states are those at the end of the interval. */
-  step(holes: readonly GasHole[], dt: number): void {
+  step(holes: readonly GasHole[], dt: number, model: GasModel = { newtonian: false, viscosity: 0 }): void {
     if (!this.parcels || dt <= 0) return;
-    const data = new ArrayBuffer(144);
+    const data = new ArrayBuffer(160);
     const f = new Float32Array(data);
     const u = new Uint32Array(data);
     holes.slice(0, 4).forEach((h, i) => {
@@ -131,6 +138,7 @@ export class GpuGas {
     u[33] = Math.min(8, Math.max(1, Math.ceil(dt / SUBSTEP)));
     u[34] = Math.min(4, holes.length);
     u[35] = this.count;
+    f.set([model.viscosity, model.newtonian ? 1 : 0, 100_000 / this.count, model.pressure ?? 1], 36);
     this.device.queue.writeBuffer(this.params, 0, data);
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
@@ -162,13 +170,15 @@ export class GpuGas {
         entries: [{ binding: 0, resource: this.light.createView() }],
       });
     }
-    const f = new Float32Array(44);
+    const f = new Float32Array(76);
     f.set(view.viewProjection, 0);
     f.set([view.camera.x, view.camera.y, view.camera.z, Math.min(4, holes.length)], 16);
     holes.slice(0, 4).forEach((h, i) => f.set([h.x, h.y, h.z, h.rs], 20 + i * 4));
     const half = 1.6 * view.size;
     f.set([(2 * half) / width, (2 * half) / height, 45000 * view.brightness / this.count, width / height], 36);
-    f[40] = this.count / 2500;
+    f[40] = 40;
+    f[41] = Math.min(8, view.occluders.length);
+    view.occluders.slice(0, 8).forEach((o, i) => f.set([o.x, o.y, o.z, o.r], 44 + i * 4));
     this.device.queue.writeBuffer(this.view, 0, f);
     const encoder = this.device.createCommandEncoder();
     const attachment = (target: GPUTextureView): GPURenderPassDescriptor => ({

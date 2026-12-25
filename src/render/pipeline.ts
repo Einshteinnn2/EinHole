@@ -954,6 +954,11 @@ export class RelativisticRenderer {
         camera: this.camera.position,
         size: this.settings.particleSize / DEFAULT_RENDER_SETTINGS.particleSize,
         brightness: this.settings.particleOpacity / DEFAULT_RENDER_SETTINGS.particleOpacity * this.settings.diskDensity,
+        occluders: [
+          ...drawn.map((h) => ({ x: h.x, y: h.y, z: h.z, r: 2.6 * h.rs })),
+          ...engine.bodies.filter((b) => b.active && b.kind !== 'black_hole')
+            .map((b) => ({ x: b.posX, y: b.posY, z: b.posZ, r: b.radius })),
+        ],
       }, drawn) ? 1 : 0;
     p2u.uMeanMass.value = massSum / Math.max(1, p.aliveCount);
 

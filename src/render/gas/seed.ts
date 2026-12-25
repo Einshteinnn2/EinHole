@@ -8,7 +8,8 @@ const SPREAD = 0.24;
 
 /** Keep the GPU gas while the device holds 30 frames a second; else fewer parcels, then none. */
 export function nextGasCount(count: number, fps: number): number {
-  if (fps >= 30) return count;
+  // A 30 Hz display measures a little under 30.
+  if (fps >= 28) return count;
   return count > 50_000 ? 50_000 : 0;
 }
 
