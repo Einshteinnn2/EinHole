@@ -27,6 +27,7 @@ import {
 } from './shaders/postprocess.glsl.ts';
 import { SKY_BAKE_FRAG } from './shaders/sky.glsl.ts';
 import { createNoiseTexture } from './noiseTexture.ts';
+import { GasLayer } from './gas/gasLayer.ts';
 
 const BLOOM_MIP_LEVELS = 5;
 const MAX_RENDER_BHS = 4;
@@ -44,6 +45,8 @@ export class RelativisticRenderer {
   readonly settings: RenderSettings;
 
   drsScale = 1.0;
+  private gasLayer: GasLayer | null = null;
+  private readonly gasViewProjection = new THREE.Matrix4();
   contextLost = false;
 
   private width = 1;
@@ -282,6 +285,7 @@ export class RelativisticRenderer {
         uLightSpeed: { value: 5 },
         uDopplerStrength: { value: this.settings.dopplerStrength },
         uMeanMass: { value: 1e-4 },
+        uHideDisk: { value: 0 },
         uHalo: { value: 0 },
       },
     });
@@ -415,6 +419,7 @@ export class RelativisticRenderer {
       this.bakeSky();
       this.allocateRenderTargets(this.width, this.height);
     };
+    this.gasLayer = new GasLayer(canvas);
     canvas.addEventListener('webglcontextlost', this.onContextLostBound, false);
     canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound, false);
   }
@@ -940,6 +945,21 @@ export class RelativisticRenderer {
     p2u.uOpacity.value = this.settings.particleOpacity;
     p2u.uLightSpeed.value = engine.config.c;
     p2u.uDopplerStrength.value = this.settings.dopplerStrength;
+    this.gasViewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    const drawn = this.bhPosRs.slice(0, bhCount).map((h) =>
+      ({ x: h.x, y: h.y, z: h.z, vx: 0, vy: 0, vz: 0, mass: 0, rs: h.w }));
+    p2u.uHideDisk.value = this.gasLayer?.frame(engine,
+      {
+        viewProjection: this.gasViewProjection.elements,
+        camera: this.camera.position,
+        size: this.settings.particleSize / DEFAULT_RENDER_SETTINGS.particleSize,
+        brightness: this.settings.particleOpacity / DEFAULT_RENDER_SETTINGS.particleOpacity * this.settings.diskDensity,
+        occluders: [
+          ...drawn.map((h) => ({ x: h.x, y: h.y, z: h.z, r: 2.6 * h.rs })),
+          ...engine.bodies.filter((b) => b.active && b.kind !== 'black_hole')
+            .map((b) => ({ x: b.posX, y: b.posY, z: b.posZ, r: b.radius })),
+        ],
+      }, drawn) ? 1 : 0;
     p2u.uMeanMass.value = massSum / Math.max(1, p.aliveCount);
 
     this.renderer.render(this.overlayScene, this.camera);
@@ -1010,6 +1030,7 @@ export class RelativisticRenderer {
     canvas.removeEventListener('webglcontextlost', this.onContextLostBound);
     canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
 
+    this.gasLayer?.dispose();
     this.disposeTargets();
     this.quadMesh.geometry.dispose();
     this.pass1Material.dispose();

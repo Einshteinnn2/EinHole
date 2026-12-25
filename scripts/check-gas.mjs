@@ -1,0 +1,45 @@
+// Laws of motion for the GPU gas, checked on a software WebGPU adapter.
+// Usage: CHROMIUM_PATH=... node scripts/check-gas.mjs
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { createServer } from 'vite';
+
+const server = await createServer({ server: { port: 4199, strictPort: true }, logLevel: 'error' });
+await server.listen();
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH,
+  args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader',
+    '--use-webgpu-adapter=swiftshader'],
+});
+try {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto('http://localhost:4199/scripts/gas-check.html');
+  await page.waitForFunction(() => typeof window.run === 'function', null, { timeout: 30_000 });
+  const out = await page.evaluate(() => window.run());
+  console.log(JSON.stringify(out, null, 1), errors.join('\n'));
+  assert(!out.error, out.error);
+  assert(!out.gpuError, out.gpuError);
+  for (const key of ['orbit', 'dense', 'rest', 'hit']) assert.equal(out[key].bad, 0, `${key}: not finite`);
+  // A circular orbit keeps its radius and angular momentum.
+  assert.equal(out.orbit.n, out.orbitStart.n, 'orbit: parcels were lost');
+  assert(Math.abs(out.orbit.r / out.orbitStart.r - 1) < 0.03, 'orbit: radius drifted');
+  assert(Math.abs(out.orbit.L / out.orbitStart.L - 1) < 0.03, 'orbit: angular momentum drifted');
+  assert(Math.abs(out.dense.L / out.denseStart.L - 1) < 0.01, 'disk: gas forces changed angular momentum');
+  assert(out.dense.n > 0.99 * out.denseStart.n, 'disk: pressure throws gas into the hole');
+  assert(Math.abs(out.newton.r / out.newtonStart.r - 1) < 0.03, 'newton: radius drifted');
+  assert(Math.abs(out.viscous.L) < 0.99 * Math.abs(out.orbit.L), 'viscosity: no angular momentum removed');
+  // Pressure spreads a dense ball at rest and gives it no net momentum.
+  assert(out.rest.rms > 1.2 * out.restStart.rms, 'rest: pressure does not push');
+  assert(out.rest.p < 0.02, 'rest: momentum appeared');
+  // Colliding streams shock and do not pass through each other.
+  assert(out.hit.p < 0.02, 'hit: momentum appeared');
+  assert(out.right.x - out.left.x > 0, 'hit: streams passed through each other');
+  assert(out.left.vx < 0.3 && out.right.vx > -0.3, 'hit: the shock does not stop the streams');
+  console.log('Gas laws passed');
+} finally {
+  await browser.close();
+  await server.close();
+}

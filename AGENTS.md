@@ -14,6 +14,7 @@ Live: <https://einhole-demo.web.app>. Code map: [CONTRIBUTING.md](CONTRIBUTING.m
    ([rules](.dependency-cruiser.json)). Fix the code, never relax a rule or test.
 5. Scene or UI change: run the smoke check and compare phone screenshots
    before and after.
+   GPU gas change (`src/render/gas`): `node scripts/check-gas.mjs` must pass.
 6. Open a PR. `Verify demo` must pass. Get an independent review (`code-review`).
 7. Green checks and review: merge to `main` at once (it deploys to production), with no preview step or approval wait (owner, 2026-12-25).
 8. After deploy, open the live URL and confirm the change.

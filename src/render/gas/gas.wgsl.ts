@@ -1,0 +1,263 @@
+/**
+ * Gas as a pressure medium. Parcels carry their own velocity and feel the holes
+ * directly (Paczyński-Wiita, the force law of the CPU engine). A grid measures
+ * density and turns it into pressure: -∇(cs² ln ρ), plus a viscosity that acts
+ * only where the flow is compressed, so streams shock and shear is left alone.
+ */
+export const GRID = [80, 20, 80] as const;
+export const CELLS = GRID[0] * GRID[1] * GRID[2];
+/** Fixed-point scale of the atomic grid: 2^31 / SCALE parcel masses per node. */
+const SCALE = 8192;
+
+const COMMON = /* wgsl */ `
+const GRID = vec3i(${GRID[0]}, ${GRID[1]}, ${GRID[2]});
+const ORIGIN = vec3f(${-GRID[0] / 2}, ${-GRID[1] / 2}, ${-GRID[2] / 2});
+const SCALE = ${SCALE}.0;
+struct Params {
+  holes: array<vec4f, 4>,     // position, mass
+  motion: array<vec4f, 4>,    // velocity, Schwarzschild radius
+  dt: f32, substeps: u32, holeCount: u32, parcels: u32,
+  viscosity: f32,             // α of the disk
+  newtonian: f32,             // 1: no pseudo-relativistic correction
+  norm: f32,                  // density as for 100 000 parcels
+  pressure: f32,              // 1: full gas force; checks use 0 for gravity alone
+}
+fn nodeIndex(c: vec3i) -> u32 { return u32((c.x * GRID.y + c.y) * GRID.z + c.z); }
+fn inside(c: vec3i) -> bool { return all(c >= vec3i(0)) && all(c < GRID - 1); }
+`;
+
+export const CLEAR = /* wgsl */ `
+@group(0) @binding(0) var<storage, read_write> mass: array<i32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < arrayLength(&mass)) { mass[id.x] = 0; }
+}`;
+
+/** Trilinear deposit of mass and momentum. */
+export const DEPOSIT = COMMON + /* wgsl */ `
+struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
+@group(0) @binding(0) var<storage, read_write> mass: array<atomic<i32>>;
+@group(0) @binding(1) var<storage, read> parcels: array<Parcel>;
+@group(0) @binding(2) var<uniform> params: Params;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= params.parcels) { return; }
+  let p = parcels[id.x];
+  let local = p.pos - ORIGIN;
+  let base = vec3i(floor(local));
+  if (p.alive == 0.0 || !inside(base)) { return; }
+  let f = fract(local);
+  for (var k = 0; k < 8; k++) {
+    let o = vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+    let w = select(1.0 - f, f, o == vec3i(1));
+    let weight = w.x * w.y * w.z;
+    let i = nodeIndex(base + o) * 4u;
+    atomicAdd(&mass[i], i32(weight * p.vel.x * SCALE));
+    atomicAdd(&mass[i + 1u], i32(weight * p.vel.y * SCALE));
+    atomicAdd(&mass[i + 2u], i32(weight * p.vel.z * SCALE));
+    atomicAdd(&mass[i + 3u], i32(weight * SCALE));
+  }
+}`;
+
+/** Node velocity and density. */
+export const FIELD = COMMON + /* wgsl */ `
+@group(0) @binding(0) var<storage, read> mass: array<i32>;
+@group(0) @binding(1) var<storage, read_write> field: array<vec4f>;
+@group(0) @binding(2) var<uniform> params: Params;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= arrayLength(&field)) { return; }
+  let i = id.x * 4u;
+  let m = f32(mass[i + 3u]) / SCALE;
+  var v = vec3f(0.0);
+  if (m > 0.0) { v = vec3f(f32(mass[i]), f32(mass[i + 1u]), f32(mass[i + 2u])) / SCALE / m; }
+  field[id.x] = vec4f(v, m * params.norm);
+}`;
+
+/** Pressure potential: cs² ln(ρ + ρ0), raised where the flow converges. */
+export const POTENTIAL = COMMON + /* wgsl */ `
+override CS2: f32 = 0.0625;
+override REST: f32 = 4.0;
+override VISCOSITY: f32 = 1.5;
+@group(0) @binding(0) var<storage, read> field: array<vec4f>;
+@group(0) @binding(1) var<storage, read_write> potential: array<f32>;
+fn at(c: vec3i, fallback: vec3f) -> vec3f {
+  let n = field[nodeIndex(clamp(c, vec3i(0), GRID - 1))];
+  return select(fallback, n.xyz, n.w > 2.0);
+}
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= arrayLength(&potential)) { return; }
+  let i = i32(id.x);
+  let c = vec3i(i / (GRID.y * GRID.z), (i / GRID.z) % GRID.y, i % GRID.z);
+  let n = field[id.x];
+  var div = 0.0;
+  if (n.w > 2.0) {
+    div = 0.5 * (at(c + vec3i(1, 0, 0), n.xyz).x - at(c - vec3i(1, 0, 0), n.xyz).x
+      + at(c + vec3i(0, 1, 0), n.xyz).y - at(c - vec3i(0, 1, 0), n.xyz).y
+      + at(c + vec3i(0, 0, 1), n.xyz).z - at(c - vec3i(0, 0, 1), n.xyz).z);
+  }
+  potential[id.x] = CS2 * log(n.w + REST) - VISCOSITY * min(div, 0.0);
+}`;
+
+/** Gas force from the grid, then the holes' gravity in short substeps. */
+export const MOVE = COMMON + /* wgsl */ `
+struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
+@group(0) @binding(0) var<storage, read> potential: array<f32>;
+@group(0) @binding(1) var<storage, read_write> parcels: array<Parcel>;
+@group(0) @binding(2) var<uniform> params: Params;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= params.parcels) { return; }
+  var p = parcels[id.x];
+  if (p.alive == 0.0) { return; }
+  var gas = vec3f(0.0);
+  let local = p.pos - ORIGIN;
+  let base = vec3i(floor(local));
+  if (inside(base)) {
+    let f = fract(local);
+    for (var k = 0; k < 8; k++) {
+      let o = vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+      let w = select(1.0 - f, f, o == vec3i(1));
+      let slope = select(vec3f(-1.0), vec3f(1.0), o == vec3i(1));
+      gas -= potential[nodeIndex(base + o)] * slope * vec3f(w.y * w.z, w.x * w.z, w.x * w.y);
+    }
+  }
+  gas *= params.pressure;
+  let h = params.dt / f32(params.substeps);
+  for (var s = 0u; s < params.substeps; s++) {
+    let back = f32(params.substeps - 1u - s) * h;
+    var accel = gas;
+    for (var j = 0u; j < params.holeCount; j++) {
+      let d = params.holes[j].xyz - params.motion[j].xyz * back - p.pos;
+      let rs = params.motion[j].w;
+      let r = length(d);
+      if (r < 1.05 * rs) { p.alive = 0.0; }
+      // Constant inside 3 Rs, as on the CPU: no divergent plunge.
+      let horizon = rs * (1.0 - params.newtonian);
+      let pw = select(1.0 / (max(r, 1e-3) * (r - horizon) * (r - horizon)),
+        1.0 / (4.0 * horizon * horizon * max(r, 1e-3)), r < 3.0 * horizon);
+      accel += params.holes[j].w * pw * d;
+    }
+    // α-viscosity, as on the CPU: torques of the owning hole's disk drain
+    // angular momentum, only inside its Hill sphere.
+    if (params.viscosity > 0.0) {
+      var owner = 0u;
+      var strongest = 0.0;
+      for (var j = 0u; j < params.holeCount; j++) {
+        let d = params.holes[j].xyz - params.motion[j].xyz * back - p.pos;
+        let strength = params.holes[j].w / max(dot(d, d), 1e-6);
+        if (strength > strongest) { strongest = strength; owner = j; }
+      }
+      let out = p.pos - (params.holes[owner].xyz - params.motion[owner].xyz * back);
+      let r = max(length(out), 1e-3);
+      var bound = true;
+      for (var j = 0u; j < params.holeCount; j++) {
+        if (j != owner && r > 0.5 * distance(params.holes[j].xyz, params.holes[owner].xyz)) { bound = false; }
+      }
+      if (bound) {
+        let v = p.vel - params.motion[owner].xyz;
+        let tangent = v - out * (dot(v, out) / (r * r));
+        // 0.09 is the disk aspect (H/r)².
+        p.vel -= min(0.02, 0.75 * params.viscosity * 0.09 * length(tangent) * h / r) * tangent;
+      }
+    }
+    p.vel += h * accel;
+    p.pos += h * p.vel;
+  }
+  parcels[id.x] = p;
+}`;
+
+/** Parcels as short streaks along their motion, summed in linear light. */
+export const DRAW = /* wgsl */ `
+struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
+struct View {
+  viewProj: mat4x4f,
+  camera: vec4f,              // position, hole count
+  holes: array<vec4f, 4>,     // position, Schwarzschild radius
+  size: vec4f,                // half width in NDC (x, y), brightness, aspect
+  extra: vec4f,               // typical parcels per node, occluder count
+  occluders: array<vec4f, 8>, // shadows, stars, planets: position, radius
+}
+@group(0) @binding(0) var<storage, read> parcels: array<Parcel>;
+@group(0) @binding(1) var<uniform> view: View;
+@group(0) @binding(2) var<storage, read> field: array<vec4f>;
+struct Out { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1) color: vec3f }
+
+// The point-lens image of the particle pass: matter behind a hole arches over it.
+fn lensed(world: vec3f) -> vec3f {
+  var result = world;
+  for (var i = 0u; i < u32(view.camera.w); i++) {
+    let toHole = view.holes[i].xyz - view.camera.xyz;
+    let dl = length(toHole);
+    let axis = toHole / max(dl, 1e-5);
+    let rel = result - view.camera.xyz;
+    let ds = dot(rel, axis);
+    let dls = ds - dl;
+    if (dls <= 0.0) { continue; }
+    let perp = rel - axis * ds;
+    let beta = length(perp);
+    let einstein2 = 2.0 * view.holes[i].w * dls * ds / dl;
+    let image = 0.5 * (beta + sqrt(beta * beta + 4.0 * einstein2));
+    let outward = select(vec3f(0.0, 1.0, 0.0), perp / beta, beta > 1e-4);
+    result = view.camera.xyz + axis * ds + outward * image;
+  }
+  return result;
+}
+
+@vertex fn vs(@builtin(vertex_index) k: u32, @builtin(instance_index) n: u32) -> Out {
+  var out: Out;
+  out.at = vec4f(2.0, 2.0, 0.5, 1.0);
+  let p = parcels[n];
+  if (p.alive == 0.0) { return out; }
+  let world = lensed(p.pos);
+  // Hidden behind a horizon's shadow, a star or a planet.
+  let ray = world - view.camera.xyz;
+  for (var i = 0u; i < u32(view.extra.y); i++) {
+    let centre = view.occluders[i].xyz - view.camera.xyz;
+    let t = dot(centre, ray) / max(dot(ray, ray), 1e-6);
+    if (t > 0.0 && t < 1.0 && length(centre - ray * t) < view.occluders[i].w) { return out; }
+  }
+  let clip = view.viewProj * vec4f(world, 1.0);
+  if (clip.w < 1.0) { return out; }
+  let ahead = view.viewProj * vec4f(world + p.vel * 0.35, 1.0);
+  let aspect = vec2f(view.size.w, 1.0);
+  let flow = (ahead.xy / max(ahead.w, 1e-3) - clip.xy / clip.w) * aspect;
+  let length2 = length(flow);
+  let along = select(vec2f(1.0, 0.0), flow / length2, length2 > 1e-5);
+  let across = vec2f(-along.y, along.x);
+  let width = view.size.y * clamp(40.0 / clip.w, 0.6, 2.5);
+  let reach = width + min(length2, 6.0 * width);
+  let corner = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[k];
+  let offset = (along * corner.x * reach + across * corner.y * width) / aspect;
+  out.at = vec4f(clip.xy / clip.w + offset, 0.5, 1.0);
+  out.uv = corner;
+  // Hotter and brighter where it moves fast, near the holes.
+  let heat = clamp((length(p.vel) - 0.5) / 2.2, 0.0, 1.0);
+  let cool = mix(vec3f(0.75, 0.30, 0.12), vec3f(1.0, 0.62, 0.28), clamp(heat * 2.0, 0.0, 1.0));
+  let color = mix(cool, vec3f(0.72, 0.82, 1.0), clamp(heat * 2.0 - 1.0, 0.0, 1.0));
+  // Spread the parcel's light over its streak.
+  out.color = color * view.size.z * (0.5 + heat) * (width / reach);
+  // Hot gas radiates with the square of its density.
+  let node = clamp(vec3i(round(p.pos + vec3f(${GRID[0] / 2}, ${GRID[1] / 2}, ${GRID[2] / 2}))), vec3i(0),
+    vec3i(${GRID[0] - 1}, ${GRID[1] - 1}, ${GRID[2] - 1}));
+  let density = field[(node.x * ${GRID[1]} + node.y) * ${GRID[2]} + node.z].w;
+  out.color *= clamp(sqrt(density / view.extra.x), 0.55, 2.5);
+  // Gravitational redshift dims what is deep in a well.
+  for (var i = 0u; i < u32(view.camera.w); i++) {
+    let q = distance(p.pos, view.holes[i].xyz) / view.holes[i].w;
+    out.color *= smoothstep(1.2, 4.0, q);
+  }
+  return out;
+}
+
+@fragment fn fs(in: Out) -> @location(0) vec4f {
+  let soft = max(0.0, 1.0 - dot(in.uv, in.uv));
+  return vec4f(in.color * soft * soft, 1.0);
+}`;
+
+/** Filmic roll-off so dense gas glows instead of clipping to flat white. */
+export const TONEMAP = /* wgsl */ `
+@group(0) @binding(0) var light: texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) k: u32) -> @builtin(position) vec4f {
+  return vec4f(array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3))[k], 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let c = textureLoad(light, vec2i(at.xy), 0).rgb;
+  return vec4f(1.0 - exp(-c), 1.0);
+}`;

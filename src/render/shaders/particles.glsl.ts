@@ -25,6 +25,7 @@ uniform float uLightSpeed;
 uniform float uDopplerStrength;
 uniform float uMeanMass;
 uniform float uHalo; // 1: soft gas glow pass, so torn streams read as continuous gas
+uniform float uHideDisk; // 1: the graphics-card gas draws the disks, keep only debris
 
 flat out int vKind; // 0 gas, 1 dust, 2 H II knot, 3 young star, 4 rock
 out float vWeight;
@@ -83,6 +84,12 @@ void main() {
     lensedPos = uCamPos + axis * ds + outward * image;
   }
 
+  if (uHideDisk > 0.5 && vTidal < 0.5) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    vCamDist = 1e6;
+    return;
+  }
   // Distance to the nearest hole in Schwarzschild radii.
   float near = 1e6;
   vec3 toHole = vec3(0.0);
