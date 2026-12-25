@@ -236,7 +236,7 @@ void main() {
     if (vTidal > 0.5) soft *= 1.0 - smoothstep(0.7, 1.0, vAge / uDebrisLife);
     vec3 gas = vTidal > 0.5 ? mix(vec3(0.55, 0.68, 1.0), vec3(1.0, 0.5, 0.18), clamp(vAge / 9.0, 0.0, 1.0))
                             : blackbodyRGB(vTemp);
-    outColor = vec4(gas * soft * (vTidal > 0.5 ? 5.0 : uBhCount > 1 ? 3.0 : 1.0), 0.0);
+    outColor = vec4(gas * soft * (vTidal > 0.5 ? 5.0 : uBhCount > 1 ? 1.2 : 1.0), 0.0);
     return;
   }
 

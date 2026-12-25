@@ -173,7 +173,6 @@ export function loadScenePreset(
   const clampedCount = Math.min(engine.particles.capacity, Math.max(2000, Math.floor(particleCount)));
   engine.targetParticleCount = clampedCount;
   engine.config.enableGravitationalWaves = true;
-  engine.config.enableDynamicalFriction = false;
 
   if (presetId === 'cloud') {
     engine.reset(404);
@@ -391,20 +390,16 @@ export function loadScenePreset(
   const mB = 11.0;
   const M = mA + mB;
 
-  // Grazing hyperbolic/parabolic close-approach encounter
-  const sepX = 34.0;
-  const impactZ = 15.5;
-  const r0 = Math.hypot(sepX, impactZ);
-  // Slightly below escape speed for dramatic capture + tidal tail formation
-  const vApproach = Math.sqrt((1.35 * engine.config.G * M) / r0);
+  // A bound ellipse from its far point: a = 20, e = 0.45. The holes pass 11
+  // apart, inside both disks, so each pass tears tails and bridges out. A
+  // closer pass swallows most of the gas. Gravitational waves end it in a merger.
+  const far = 20 * 1.45;
+  const speed = Math.sqrt((engine.config.G * M * 0.55) / far);
 
-  const posAX = -(mB / M) * sepX;
-  const posAZ = -(mB / M) * impactZ;
-  const posBX = (mA / M) * sepX;
-  const posBZ = (mA / M) * impactZ;
-
-  const velAX = (mB / M) * vApproach;
-  const velBX = -(mA / M) * vApproach;
+  const posAX = -(mB / M) * far;
+  const posBX = (mA / M) * far;
+  const velAZ = (mB / M) * speed;
+  const velBZ = -(mA / M) * speed;
 
   const coreA = engine.addBody({
     name: 'Core Andromeda-X',
@@ -413,10 +408,10 @@ export function loadScenePreset(
     radius: 1.28,
     posX: posAX,
     posY: 0,
-    posZ: posAZ,
-    velX: velAX,
+    posZ: 0,
+    velX: 0,
     velY: 0,
-    velZ: 0.08,
+    velZ: velAZ,
     colorTemp: 7400,
     diskNormalX: 0.18,
     diskNormalY: 0.96,
@@ -432,18 +427,18 @@ export function loadScenePreset(
     mass: mB,
     radius: 0.88,
     posX: posBX,
-    posY: 1.5,
-    posZ: posBZ,
-    velX: velBX,
-    velY: -0.02,
-    velZ: -(mA / mB) * 0.08,
+    posY: 0,
+    posZ: 0,
+    velX: 0,
+    velY: 0,
+    velZ: velBZ,
     colorTemp: 5600,
     diskNormalX: -0.26,
     diskNormalY: 0.94,
     diskNormalZ: -0.22,
     diskInnerMul: 2.6,
     diskOuterMul: 8.5,
-    spin: -0.78,
+    spin: 0.78,
   })!;
 
   const countA = Math.floor(clampedCount * 0.56);
@@ -455,8 +450,8 @@ export function loadScenePreset(
     countA,
     { x: coreA.posX, y: coreA.posY, z: coreA.posZ, vx: coreA.velX, vy: coreA.velY, vz: coreA.velZ, mass: coreA.mass, isBH: true },
     [coreA.diskNormalX, coreA.diskNormalY, coreA.diskNormalZ],
-    coreA.radius * 3.3,
-    14.0,
+    coreA.radius * 5,
+    13.0,
     0.5,
     1,
     rng,
@@ -469,10 +464,10 @@ export function loadScenePreset(
     countB,
     { x: coreB.posX, y: coreB.posY, z: coreB.posZ, vx: coreB.velX, vy: coreB.velY, vz: coreB.velZ, mass: coreB.mass, isBH: true },
     [coreB.diskNormalX, coreB.diskNormalY, coreB.diskNormalZ],
-    coreB.radius * 3.3,
-    12.0,
+    coreB.radius * 5,
+    11.0,
     0.45,
-    -1,
+    1,
     rng,
     5400, 0.44
   );

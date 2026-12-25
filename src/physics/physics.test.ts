@@ -608,18 +608,19 @@ describe('recurring infall', () => {
 describe('black holes act on each other and on the gas', () => {
   const holes = (engine: PhysicsEngine) => engine.bodies.filter((b) => b.active && b.kind === 'black_hole');
 
-  it.each(['binary', 'tidal_collision'] as const)('%s: the pair spirals in and merges', (id) => {
+  it.each([['binary', 180], ['tidal_collision', 1800]] as const)('%s: the pair spirals in and merges', (id, seconds) => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, id, 4000);
     const [a, b] = holes(engine);
     const mass = a.mass + b.mass;
-    for (let i = 0; i < 60 * 180 && !engine.mergers; i++) engine.update(1 / 60);
+    for (let i = 0; i < 60 * seconds && !engine.mergers; i++) engine.update(1 / 60);
+    console.log(id, 'merged at', engine.simTime.toFixed(0));
     expect(engine.mergers).toBe(1);
     expect(holes(engine)).toHaveLength(1);
     // Gravitational waves carry a few percent of the mass away.
     expect(holes(engine)[0].mass).toBeGreaterThan(0.94 * mass);
     expect(holes(engine)[0].mass).toBeLessThan(mass + 2.5);
-  }, 120_000);
+  }, 400_000);
 
   it('a passing hole drags the other disk into a tail', () => {
     const engine = new PhysicsEngine();
@@ -797,21 +798,39 @@ describe('black holes act on each other and on the gas', () => {
     expect(Math.abs(Math.atan2(end[1], end[0]))).toBeGreaterThan(1);
   });
 
-  it('a second hole spirals in within a few simulated minutes and brings its own gas', () => {
+  it('a clicked hole swings around on an ellipse and pulls gas off the first disk', () => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'gargantua', 6000);
     engine.bodies[1].active = false;
     const main = engine.bodies[0];
-    const [vx, vy, vz] = engine.launchVelocity(-40, 0, 0, 0, 0, 20);
-    const other = engine.addBody({ name: 'b', kind: 'black_hole', mass: 12, radius: 1, posX: -40, posY: 0, posZ: 0,
+    const [vx, vy, vz] = engine.launchVelocity(-30, 0, 0, 0, 0, 0, 12);
+    const other = engine.addBody({ name: 'b', kind: 'black_hole', mass: 12, radius: 1, posX: -30, posY: 0, posZ: 0,
       velX: vx, velY: vy, velZ: vz, colorTemp: 6800, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0,
       diskInnerMul: 2.6, diskOuterMul: 9.5, spin: 0.8 })!;
-    const before = engine.particles.aliveCount;
+    const own = engine.particles.count;
     addDiskAround(engine, other, createSeededRng(3));
-    expect(engine.particles.aliveCount).toBeGreaterThan(before + 1000);
+    engine.recentre();
+    expect(Math.abs(main.mass * main.velZ + other.mass * other.velZ)).toBeLessThan(1e-9);
+    const p = engine.particles;
     const gap = () => Math.hypot(main.posX - other.posX, main.posY - other.posY, main.posZ - other.posZ);
-    engine.config.enableDynamicalFriction = true;
-    for (let s = 0; s < 60 * 120 && other.active; s++) engine.step(engine.config.fixedDt);
-    expect(other.active ? gap() : 0).toBeLessThan(26);
+    let nearest = gap(), swept = 0, last = Math.atan2(other.posZ - main.posZ, other.posX - main.posX);
+    for (let s = 0; s < 90 * 120; s++) {
+      engine.step(engine.config.fixedDt);
+      nearest = Math.min(nearest, gap());
+      const angle = Math.atan2(other.posZ - main.posZ, other.posX - main.posX);
+      swept += Math.atan2(Math.sin(angle - last), Math.cos(angle - last));
+      last = angle;
+    }
+    expect(engine.mergers).toBe(0);
+    expect(nearest).toBeGreaterThan(4);
+    expect(nearest).toBeLessThan(14);
+    expect(Math.abs(swept)).toBeGreaterThan(Math.PI);
+    let taken = 0;
+    for (let i = 0; i < own; i++) {
+      if (!(p.flags[i] & 1)) continue;
+      const d = (h: typeof main) => Math.hypot(p.posX[i] - h.posX, p.posY[i] - h.posY, p.posZ[i] - h.posZ);
+      if (d(other) < d(main)) taken++;
+    }
+    expect(taken).toBeGreaterThan(own * 0.03);
   }, 120_000);
 });
