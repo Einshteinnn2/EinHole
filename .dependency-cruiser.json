@@ -1,0 +1,33 @@
+{
+  "forbidden": [
+    {
+      "name": "physics-imports-only-physics",
+      "severity": "error",
+      "from": { "path": "^src/physics/", "pathNot": "\\.test\\.ts$" },
+      "to": { "pathNot": "^src/physics/" }
+    },
+    {
+      "name": "audio-imports-only-audio",
+      "severity": "error",
+      "from": { "path": "^src/audio/", "pathNot": "\\.test\\.ts$" },
+      "to": { "pathNot": "^src/audio/" }
+    },
+    {
+      "name": "no-test-imports",
+      "severity": "error",
+      "from": { "pathNot": "\\.test\\.ts$" },
+      "to": { "path": "\\.test\\.ts$" }
+    },
+    {
+      "name": "no-cycles",
+      "severity": "error",
+      "from": {},
+      "to": { "circular": true }
+    }
+  ],
+  "options": {
+    "tsPreCompilationDeps": true,
+    "tsConfig": { "fileName": "tsconfig.json" },
+    "doNotFollow": { "path": "node_modules" }
+  }
+}
