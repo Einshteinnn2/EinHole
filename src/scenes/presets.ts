@@ -390,16 +390,21 @@ export function loadScenePreset(
   const mB = 11.0;
   const M = mA + mB;
 
-  // A bound ellipse from its far point: a = 20, e = 0.45. The holes pass 11
+  // A bound ellipse, met on the way in: a = 20, e = 0.45, 22 apart. The holes pass 11
   // apart, inside both disks, so each pass tears tails and bridges out. A
   // closer pass swallows most of the gas. Gravitational waves end it in a merger.
-  const far = 20 * 1.45;
-  const speed = Math.sqrt((engine.config.G * M * 0.55) / far);
+  const e = 0.45, far = 22, p = 20 * (1 - e * e);
+  const anomaly = -Math.acos((p / far - 1) / e);
+  const speed = Math.sqrt((engine.config.G * M) / p);
+  const radial = speed * e * Math.sin(anomaly);
+  const around = speed * (1 + e * Math.cos(anomaly));
 
   const posAX = -(mB / M) * far;
   const posBX = (mA / M) * far;
-  const velAZ = (mB / M) * speed;
-  const velBZ = -(mA / M) * speed;
+  const velAX = -(mB / M) * radial;
+  const velBX = (mA / M) * radial;
+  const velAZ = (mB / M) * around;
+  const velBZ = -(mA / M) * around;
 
   const coreA = engine.addBody({
     name: 'Core Andromeda-X',
@@ -409,7 +414,7 @@ export function loadScenePreset(
     posX: posAX,
     posY: 0,
     posZ: 0,
-    velX: 0,
+    velX: velAX,
     velY: 0,
     velZ: velAZ,
     colorTemp: 7400,
@@ -429,7 +434,7 @@ export function loadScenePreset(
     posX: posBX,
     posY: 0,
     posZ: 0,
-    velX: 0,
+    velX: velBX,
     velY: 0,
     velZ: velBZ,
     colorTemp: 5600,

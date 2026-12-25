@@ -54,6 +54,16 @@ const MERGE_AT = 0.3;
 /** Simulated seconds in which colliding parcels lose most relative motion. */
 const COLLISION_TIME = 0.8;
 
+/**
+ * The new hole's horizon swings as cos(ωt)·e^(-t/τ): the fundamental
+ * quadrupole mode of a Schwarzschild hole, Mω = 0.37367, M/τ = 0.08896
+ * (Berti, Cardoso & Starinets 2009), with M = rs/2 and time in M/c.
+ */
+export function ringdown(rs: number, c: number, t: number): number {
+  const perSecond = (2 * c) / rs;
+  return Math.cos(0.37367 * perSecond * t) * Math.exp(-0.08896 * perSecond * t);
+}
+
 export class PhysicsEngine {
   readonly config: PhysicsConfig;
   readonly bodies: MassiveBody[] = [];
@@ -412,13 +422,6 @@ export class PhysicsEngine {
     keep.absorbedCount += gone.absorbedCount;
     gone.active = false;
     gone.mass = 0;
-    // The merger shocks the gas around it to X-ray heat.
-    const p = this.particles;
-    const reach = (12 * keep.radius) ** 2;
-    for (let i = 0; i < p.count; i++) {
-      const d2 = (p.posX[i] - keep.posX) ** 2 + (p.posY[i] - keep.posY) ** 2 + (p.posZ[i] - keep.posZ) ** 2;
-      if (d2 < reach) p.temp[i] += (22000 - p.temp[i]) * (1 - d2 / reach);
-    }
     this.mergers++;
     this.lastMerger = { time: this.simTime, x: keep.posX, y: keep.posY, z: keep.posZ };
   }
