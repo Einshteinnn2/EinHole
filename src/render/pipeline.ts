@@ -26,6 +26,8 @@ import {
   KAWASE_UP_FRAG,
 } from './shaders/postprocess.glsl.ts';
 import { SKY_BAKE_FRAG } from './shaders/sky.glsl.ts';
+import starsUrl from './sky/stars.webp';
+import milkyWayUrl from './sky/milkyway.webp';
 import { createNoiseTexture } from './noiseTexture.ts';
 import { GasLayer } from './gas/gasLayer.ts';
 
@@ -99,6 +101,7 @@ export class RelativisticRenderer {
   private readonly acesMaterial: THREE.RawShaderMaterial;
 
   private skyTarget!: THREE.WebGLCubeRenderTarget;
+  private readonly skyMaps = [starsUrl, milkyWayUrl].map((url) => this.loadSkyMap(url));
   private readonly noiseTexture = createNoiseTexture();
   private readonly flashes = [0, 1, 2].map(() => ({ uniform: new THREE.Vector4(0, 1, 0, 0), born: 0, life: 0 }));
 
@@ -286,6 +289,8 @@ export class RelativisticRenderer {
         uDopplerStrength: { value: this.settings.dopplerStrength },
         uMeanMass: { value: 1e-4 },
         uHideDisk: { value: 0 },
+        uDiskSlab: { value: new THREE.Vector4() },
+        uDiskSheet: { value: new THREE.Vector2(1, 0) },
         uHalo: { value: 0 },
       },
     });
@@ -428,7 +433,7 @@ export class RelativisticRenderer {
   setDetail(detail: number): void {
     this.settings.detail = detail;
     this.settings.drsMaxScale = detail;
-    this.settings.drsMinScale = Math.min(0.4, detail);
+    this.settings.drsMinScale = Math.min(0.5, detail);
     this.drsScale = this.settings.drsMaxScale;
     this.allocateRenderTargets(this.width, this.height);
   }
@@ -446,10 +451,21 @@ export class RelativisticRenderer {
     ripple.set(centre.x * 0.5 + 0.5, centre.y * 0.5 + 0.5, 1 - age / RIPPLE_SECONDS, this.camera.aspect);
   }
 
-  /** Render the cocoon wall once. Six passes at load replace per-pixel noise every frame. */
+  /** A star map; the sky stays black until it arrives, then bakes again. */
+  private loadSkyMap(url: string): THREE.Texture {
+    const map = new THREE.TextureLoader().load(url, () => this.bakeSky(),
+      undefined, () => console.error(`Sky map failed to load: ${url}`));
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.wrapS = THREE.RepeatWrapping;
+    map.generateMipmaps = false;
+    map.minFilter = THREE.LinearFilter;
+    return map;
+  }
+
+  /** Render the sky cube once from the star maps. */
   private bakeSky(): void {
     this.skyTarget?.dispose();
-    const size = window.matchMedia('(pointer: coarse)').matches ? 768 : 1024;
+    const size = 1024;
     this.skyTarget = new THREE.WebGLCubeRenderTarget(size, {
       type: THREE.HalfFloatType,
       generateMipmaps: true,
@@ -463,7 +479,10 @@ export class RelativisticRenderer {
       fragmentShader: SKY_BAKE_FRAG,
       depthTest: false,
       depthWrite: false,
-      uniforms: { uFace: { value: 0 }, uSize: { value: size } },
+      uniforms: {
+        uFace: { value: 0 }, uSize: { value: size },
+        uStars: { value: this.skyMaps[0] }, uMilkyWay: { value: this.skyMaps[1] },
+      },
     });
     const previous = this.quadMesh.material;
     this.quadMesh.material = bake;
@@ -931,6 +950,10 @@ export class RelativisticRenderer {
     const p2u = this.particleMaterial.uniforms;
     p2u.uCamPos.value.copy(this.camera.position);
     p2u.uBhCount.value = bhCount;
+    const slab = this.bhDiskNormalSpin[0];
+    p2u.uDiskSlab.value.set(slab.x, slab.y, slab.z, this.bhDiskParams[0].y);
+    p2u.uDiskSheet.value.set(Math.max(1e-3, this.bhPosRs[0].w * this.settings.diskThickness),
+      bhCount === 1 ? Math.min(1, this.settings.diskDensity * this.diskMassFactor) : 0);
     p2u.uTempScale.value = this.settings.diskTemperature;
     // Once several parcels share a pixel, draw one of them with their summed light.
     const pixelsPerUnit = fullH / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5))
@@ -1036,6 +1059,7 @@ export class RelativisticRenderer {
     this.pass1Material.dispose();
     this.diskGas.dispose();
     this.skyTarget.dispose();
+    this.skyMaps.forEach((map) => map.dispose());
     this.noiseTexture.dispose();
     this.blitMaterial.dispose();
     this.particleGeometry.dispose();

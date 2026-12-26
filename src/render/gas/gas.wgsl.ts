@@ -237,7 +237,7 @@ fn lensed(world: vec3f) -> vec3f {
   let node = clamp(vec3i(round(p.pos + vec3f(${GRID[0] / 2}, ${GRID[1] / 2}, ${GRID[2] / 2}))), vec3i(0),
     vec3i(${GRID[0] - 1}, ${GRID[1] - 1}, ${GRID[2] - 1}));
   let density = field[(node.x * ${GRID[1]} + node.y) * ${GRID[2]} + node.z].w;
-  out.color *= clamp(sqrt(density / view.extra.x), 0.55, 2.5);
+  out.color *= clamp(sqrt(density / view.extra.x), 0.15, 2.5);
   // Gravitational redshift dims what is deep in a well.
   for (var i = 0u; i < u32(view.camera.w); i++) {
     let q = distance(p.pos, view.holes[i].xyz) / view.holes[i].w;

@@ -98,7 +98,8 @@ class EinHoleApp {
         // on the visible slider, so that the fall can be watched.
         this.speedUp(SPAWN_TIME_SCALE);
         this.focusedBody = spawned;
-        this.hud.setSelectedBody(spawned);
+        // Selected for the settings, without its panel over the scene.
+        this.hud.setSelectedBody(spawned, false);
       }
     );
 

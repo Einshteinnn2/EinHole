@@ -41,8 +41,8 @@ try {
   assert(expectedHtml.equals(await response.body()), 'Demo HTML differs from the verified build');
 
   await page.locator('canvas#viewport').waitFor({ state: 'visible' });
-  await page.getByRole('button', { name: 'Gargantua Lab', exact: true }).waitFor({ state: 'visible' });
-  // Startup inserts the FPS label. Only the render loop updates its initial class.
+  await page.getByRole('button', { name: 'Сцени', exact: true }).waitFor({ state: 'visible' });
+  // The frame rate sits in telemetry. Only the render loop updates its initial class.
   await page.waitForFunction(() => {
     const fps = document.querySelector('#tel-fps');
     return fps && fps.className !== 'metric-value';
@@ -51,6 +51,18 @@ try {
     const gl = canvas.getContext('webgl2');
     return gl && !gl.isContextLost();
   }), 'Demo has no live WebGL 2 context');
+
+  // Over the scene there are controls only: not one caption, label or number.
+  assert.deepEqual(await page.evaluate(() => {
+    const seen = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const text = walker.currentNode.textContent.trim();
+      const box = walker.currentNode.parentElement;
+      if (text && box.checkVisibility({ opacityProperty: true, visibilityProperty: true })) seen.push(text);
+    }
+    return seen;
+  }), [], 'Text is visible over the scene');
 
   await page.locator('#btn-pause svg rect').first().waitFor({ state: 'visible' });
   await page.keyboard.press('Space');
@@ -72,6 +84,17 @@ try {
   await music(false);
   await page.locator('#btn-pause').click();
   await music(true);
+
+  // A new body does not cover the scene with its numbers.
+  await page.locator('[data-open="create"]').click();
+  await page.locator('[data-create="black_hole"]').click();
+  await page.mouse.move(300, 250);
+  await page.mouse.down();
+  await page.mouse.move(300, 235, { steps: 5 });
+  await page.mouse.up();
+  // The spawn happened: a thrown body speeds time up on the slider.
+  await page.waitForFunction(() => Number(document.querySelector('#ctl-timescale').value) > 1);
+  assert(await page.locator('#body-inspector').isHidden(), 'Creating a body opened its panel');
 } finally {
   await browser.close();
   if (errors.length) console.error(errors.join('\n'));

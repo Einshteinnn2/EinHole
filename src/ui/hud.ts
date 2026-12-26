@@ -189,14 +189,7 @@ export class HudController {
     this.root.innerHTML = `
       <button class="btn icon-only hud-reveal-pill" id="btn-reveal-hud" aria-label="Показати інтерфейс" title="Показати інтерфейс (H)">${ICONS.eye}</button>
       <header class="hud-topbar">
-        <div class="scene-status">
-          <span class="brand-mark" title="EinHole" aria-label="EinHole">${ICONS.brand}</span>
-          <button class="btn scene-picker" id="scene-name" data-open="scenes" aria-controls="sheet-scenes">${SCENE_PRESETS[0].title}</button>
-        </div>
         <div class="hud-actions">
-          <button class="btn telemetry-button" type="button" data-open="telemetry" aria-controls="sheet-telemetry" aria-label="Телеметрія">
-            <span class="status-dot"></span><span class="fps-readout"><span class="metric-value" id="tel-fps">—</span> <small>FPS</small></span>
-          </button>
           <button class="btn icon-only music-button" type="button" id="btn-music" data-music></button>
           <button class="btn icon-only playback-button" id="btn-pause">${ICONS.pause}</button>
           <button class="btn icon-only" type="button" data-open="simulation" aria-controls="sheet-simulation" aria-label="Керування симуляцією" title="Керування симуляцією">${ICONS.more}</button>
@@ -205,6 +198,7 @@ export class HudController {
       <section class="hud-sheet sheet-top" id="sheet-telemetry" data-sheet="telemetry" aria-labelledby="title-telemetry" hidden>
         ${sheetHeader('telemetry', 'Телеметрія')}
         <dl class="telemetry-grid">
+          <div class="metric-item"><dt>Кадрів за секунду</dt><dd><span class="metric-value" id="tel-fps">—</span></dd></div>
           <div class="metric-item"><dt>Масштаб рендерингу</dt><dd id="tel-drs">—</dd></div>
           <div class="metric-item"><dt>Частинки газу</dt><dd id="tel-particles">—</dd></div>
           <div class="metric-item" title="Відносна зміна енергії тіл без газу"><dt>|ΔE/E₀| тіл</dt><dd id="tel-drift">—</dd></div>
@@ -219,6 +213,7 @@ export class HudController {
           <button class="btn choice" id="btn-step">${ICONS.step} Призупинити й зробити крок</button>
           <button class="btn choice" id="btn-reset">${ICONS.reset} Перезапустити сцену</button>
           <button class="btn choice" id="btn-hide-hud" title="Приховати інтерфейс (H)">${ICONS.eye} Приховати інтерфейс</button>
+          <button class="btn choice" type="button" data-open="telemetry" aria-controls="sheet-telemetry">Телеметрія</button>
         </div>
       </section>
       <aside class="hud-sheet settings-sheet" id="settings-panel" data-sheet="settings" aria-labelledby="title-settings" hidden>
@@ -449,16 +444,15 @@ export class HudController {
         <button class="btn" id="btn-cancel-placement">Скасувати</button>
       </div>
       <div class="hud-timebar">
-        <label for="ctl-timescale">Час</label>
-        <input type="range" id="ctl-timescale" min="0.05" max="10" step="0.05" value="${p.timeScale}" />
-        <span class="control-val" id="val-timescale">${p.timeScale.toFixed(2)}×</span>
+        <input type="range" id="ctl-timescale" aria-label="Швидкість часу" title="Швидкість часу" min="0.05" max="10" step="0.05" value="${p.timeScale}" />
+        <span class="control-val" id="val-timescale" hidden>${p.timeScale.toFixed(2)}×</span>
         <button class="btn icon-only" type="button" id="btn-focus-hole" aria-label="До чорної діри №1" title="До чорної діри №1">${ICONS.brand}</button>
       </div>
       <nav class="hud-bottom-dock" aria-label="Керування сценою">
-        <button class="btn dock-button" data-open="scenes" aria-controls="sheet-scenes">${ICONS.scenes}<span>Сцени</span></button>
-        <button class="btn dock-button" data-open="camera" aria-controls="sheet-camera">${ICONS.camera}<span>Камера</span></button>
-        <button class="btn dock-button" data-open="create" aria-controls="sheet-create">${ICONS.create}<span>Створити</span></button>
-        <button class="btn dock-button" data-open="settings" aria-controls="settings-panel">${ICONS.sliders}<span>Параметри</span></button>
+        <button class="btn dock-button" data-open="scenes" aria-controls="sheet-scenes" aria-label="Сцени" title="Сцени">${ICONS.scenes}</button>
+        <button class="btn dock-button" data-open="camera" aria-controls="sheet-camera" aria-label="Камера" title="Камера">${ICONS.camera}</button>
+        <button class="btn dock-button" data-open="create" aria-controls="sheet-create" aria-label="Створити" title="Створити">${ICONS.create}</button>
+        <button class="btn dock-button" data-open="settings" aria-controls="settings-panel" aria-label="Параметри" title="Параметри">${ICONS.sliders}</button>
       </nav>
     `;
 
@@ -882,15 +876,14 @@ export class HudController {
 
   private setActiveScene(id: ScenePresetId): void {
     this.activeSceneId = id;
-    const scene = SCENE_PRESETS.find((preset) => preset.id === id);
-    if (scene) this.q('#scene-name').textContent = scene.title;
     this.setActiveChoice('[data-scene]', (button) => button.dataset.scene === id);
   }
 
   private toggleSheet(sheet: Sheet, close: boolean, trigger?: HTMLButtonElement): void {
     const previous = this.sheetTrigger;
     this.openSheet = close ? null : sheet;
-    this.sheetTrigger = close ? null : trigger ?? null;
+    // A sheet opened from another sheet gives focus back to the outer button.
+    this.sheetTrigger = close ? null : trigger?.closest('[data-sheet]') ? previous : trigger ?? null;
     this.root.classList.toggle('sheet-open', !close);
     this.root.querySelectorAll<HTMLElement>('[data-sheet]').forEach((panel) => {
       panel.hidden = panel.dataset.sheet !== this.openSheet;
@@ -939,9 +932,9 @@ export class HudController {
     this.q('#btn-step').innerHTML = ICONS.step + (paused ? ' Зробити один крок' : ' Призупинити й зробити крок');
   }
 
-  setSelectedBody(body: MassiveBody | null): void {
+  setSelectedBody(body: MassiveBody | null, showPanel = true): void {
     this.selectedBody = body;
-    this.elInspector.hidden = body === null;
+    this.elInspector.hidden = body === null || !showPanel;
     if (body) this.q('#insp-title').textContent = body.name;
     if (this.interactCtrl.tool === 'inspect' && !this.q('#placement-banner').hidden) this.setTool('inspect');
     this.syncMatterControls();
