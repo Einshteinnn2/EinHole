@@ -17,8 +17,8 @@ npm ci
 npm run dev
 ```
 
-Open the **Local** URL that Vite prints in the terminal. You should see
-**Gargantua Lab**. Keep the terminal open while you explore. Press
+Open the **Local** URL that Vite prints in the terminal. You should see a
+black hole against the Milky Way. Keep the terminal open while you explore. Press
 **Ctrl+C** there to stop the server.
 
 ## See the disk from two angles
@@ -69,6 +69,11 @@ The simulation uses softened Newtonian gravity for massive bodies. For test
 particles near black holes, it uses the Paczyński–Wiita approximation by
 default. A shader models how light bends. Treat the results as qualitative
 illustrations of these effects.
+
+## Sky data
+
+NASA/Goddard Space Flight Center Scientific Visualization Studio,
+[Deep Star Maps 2020](https://svs.gsfc.nasa.gov/4851). Gaia DR2: ESA/Gaia/DPAC.
 
 ## Get help or contribute
 

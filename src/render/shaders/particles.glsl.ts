@@ -26,6 +26,7 @@ uniform float uDopplerStrength;
 uniform float uMeanMass;
 uniform float uHalo; // 1: soft gas glow pass, so torn streams read as continuous gas
 uniform float uHideDisk; // 1: the graphics-card gas draws the disks, keep only debris
+uniform vec4 uDiskSlab;  // single hole: disk normal and outer radius of its ray-traced gas
 
 flat out int vKind; // 0 gas, 1 dust, 2 H II knot, 3 young star, 4 rock
 out float vWeight;
@@ -84,7 +85,12 @@ void main() {
     lensedPos = uCamPos + axis * ds + outward * image;
   }
 
-  if (uHideDisk > 0.5 && vTidal < 0.5) {
+  // Parcels inside the ray-traced disk already shape its column density;
+  // drawn again as dots they read as sand.
+  vec3 fromHole = position - uBhPosRs[0].xyz;
+  float height = dot(fromHole, uDiskSlab.xyz);
+  bool inSlab = abs(height) < 2.0 * uBhPosRs[0].w && length(fromHole - uDiskSlab.xyz * height) < uDiskSlab.w;
+  if (vTidal < 0.5 && (uHideDisk > 0.5 || inSlab)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     vCamDist = 1e6;

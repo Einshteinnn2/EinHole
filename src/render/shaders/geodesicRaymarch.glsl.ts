@@ -52,26 +52,18 @@ uniform float uNebulaBrightness;
 uniform float uStarBrightness;
 uniform float uAudioCorona;
 uniform float uAudioTurbulence;
-uniform highp samplerCube uSky;  // baked cocoon wall, see sky.glsl.ts
+uniform highp samplerCube uSky;  // baked star map, see sky.glsl.ts
 uniform sampler2D uNoise;  // tiling noise: coarse, medium, fine
 uniform vec4 uFlash[3];    // xyz = direction on the wall, w = intensity
 uniform float uJet[4];     // jet power of each hole, follows its accretion
 
 const float ESCAPE_DIST = 50000.0;
-// Light years away: the nebulae show no parallax while the camera moves.
-const float WALL_RADIUS = 20000.0;
 
 // --- Fast deterministic hashes & 3D value noise / fBM ---
 float hash13(vec3 p3) {
   p3 = fract(p3 * 0.1031);
   p3 += dot(p3, p3.zyx + 31.32);
   return fract((p3.x + p3.y) * p3.z);
-}
-
-vec3 hash33(vec3 p3) {
-  p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
-  p3 += dot(p3, p3.yxz + 33.33);
-  return fract((p3.xxy + p3.yxx) * p3.zyx);
 }
 
 float noise3D(vec3 p) {
@@ -132,54 +124,18 @@ vec3 blackbodyRGB(float tempK) {
   return pow(vec3(r, g, b), vec3(2.2));
 }
 
-// --- The cocoon: nebula walls at finite distance, stars far behind them ---
-vec3 sampleSky(vec3 pos, vec3 dir, float bend) {
-  // A finite wall gives parallax: the nebulae slide against the stars.
-  float along = dot(pos, dir);
-  // The wall retreats with the camera, so a zoomed-out view never crosses it.
-  float radius = max(WALL_RADIUS, 1.5 * length(uCamPos));
-  float disc = along * along - dot(pos, pos) + radius * radius;
-  vec3 wall = normalize(pos + dir * (sqrt(max(disc, 0.0)) - along));
-  vec4 sky = texture(uSky, wall);
-  // Regions brighten and fade out of phase, so the wall feels alive.
-  float breathe = 1.0 + 0.08 * sin(uTime * 0.03 + sky.a * 31.0) * sin(uTime * 0.012 + sky.a * 13.0);
-  // With no black hole the gas is the subject: the wall steps back.
-  float wallGain = uBhCount == 0 ? 0.3 : 1.0;
-  // Strongly lensed images of the wall stay dim so the shadow keeps contrast.
-  wallGain *= mix(0.35, 1.0, smoothstep(0.90, 0.999, bend));
-  // Natural interstellar gas is muted: most of its colour is washed out.
-  vec3 gas = mix(vec3(dot(sky.rgb, vec3(0.3, 0.6, 0.1))), sky.rgb, 0.45);
-  vec3 col = gas * breathe * uNebulaBrightness * wallGain;
-  // Lights igniting somewhere inside the clouds.
-  for (int i = 0; i < 3; i++) {
-    float c = max(dot(wall, uFlash[i].xyz), 0.0);
-    float near = pow(c, 18.0);
-    vec3 hue = i == 0 ? vec3(0.35, 0.75, 1.0) : i == 1 ? vec3(1.0, 0.38, 0.72) : vec3(1.0, 0.68, 0.30);
-    col += hue * uFlash[i].w * uNebulaBrightness * 0.5
-         * (near * (0.05 + sky.rgb * 7.0) + pow(c, 2500.0) * 3.5);
-  }
-
-  if (uStarBrightness > 0.001) {
-    for (int layer = 0; layer < 3; layer++) {
-      float scale = layer == 0 ? 38.0 : layer == 1 ? 120.0 : 260.0;
-      vec3 p = dir * scale;
-      vec3 cell = floor(p);
-      vec3 local = fract(p) - 0.5;
-      vec3 rnd = hash33(cell + float(layer) * 71.3);
-      float thresh = layer == 0 ? 0.965 : layer == 1 ? 0.945 : 0.955;
-      if (rnd.x > thresh) {
-        float d = length(local - (rnd - 0.5) * 0.6);
-        float size = layer == 0 ? 0.050 : layer == 1 ? 0.095 : 0.11;
-        float core = exp(-(d * d) / (size * size));
-        float halo = layer == 0 ? 0.10 * exp(-d * 11.0) : 0.0;
-        float mag = pow((rnd.x - thresh) / (1.0 - thresh), 2.0);
-        float starTemp = mix(2900.0, 19000.0, pow(rnd.y, 1.6));
-        col += blackbodyRGB(starTemp) * (core + halo)
-             * (0.35 + (layer == 0 ? 7.0 : 2.6) * mag) * uStarBrightness;
-      }
-    }
-  }
-  return col;
+// --- The sky: stars and galaxy from real data, see sky.glsl.ts ---
+vec3 sampleSky(vec3 dir, float bend) {
+  vec4 sky = texture(uSky, dir);
+  // Strongly lensed images stay dim so the shadow keeps contrast.
+  float gain = mix(0.35, 1.0, smoothstep(0.90, 0.999, bend));
+  // Now and then a region of the galaxy brightens, as clouds lit from inside.
+  float lit = 1.0;
+  for (int i = 0; i < 3; i++) lit += uFlash[i].w * pow(max(dot(dir, uFlash[i].xyz), 0.0), 18.0) * 4.0;
+  // Contrast as a camera exposed for the disk would record it.
+  vec3 stars = sky.rgb * (0.35 + 2.5 * sky.rgb) * uStarBrightness;
+  vec3 glow = vec3(1.0, 0.93, 0.86) * sky.a * sky.a * lit * uNebulaBrightness * 0.25;
+  return (stars + glow) * gain;
 }
 
 // Quadrupole ringdown: the horizon stretches along one axis, then the other.
@@ -208,18 +164,20 @@ vec3 photonAcceleration(vec3 pos, vec3 velDir) {
 
 // Orbiting gas. Two short-lived copies overlap so differential rotation
 // cannot wind the filaments without limit. omega = sqrt(GM/r^3).
-float gasPatch(float phi, float R, float cycle, float offset, float spinDir) {
+// texels: noise texels one screen pixel covers, per unit of log radius.
+float gasPatch(float phi, float R, float cycle, float offset, float spinDir, float texels) {
   float age = 32.0 * fract(cycle + offset);
   float birth = floor(cycle + offset);
   float turn = (phi - spinDir * age * inversesqrt(2.0 * R * R * R)) / 6.2831853;
   float lr = log(R + age * (0.045 / sqrt(R)));
   vec2 seed = vec2(0.37, 0.61) * birth + offset;
   // Few repeats around the orbit and many across it: long thin streaks.
-  float coarse = textureLod(uNoise, vec2(turn + lr * 0.55, lr * 0.9) + seed, 0.0).r;
-  float fine = textureLod(uNoise, vec2(turn * 2.0 - lr * 0.35, lr * 1.9 + coarse * 0.22) + seed, 0.0).g;
-  float thin = textureLod(uNoise, vec2(turn * 5.0 + fine * 0.1, lr * 4.6 + fine * 0.18) + seed, 0.0).b;
+  float coarse = textureLod(uNoise, vec2(turn + lr * 0.55, lr * 0.9) + seed, log2(max(1.0, texels))).r;
+  float fine = textureLod(uNoise, vec2(turn * 2.0 - lr * 0.35, lr * 1.9 + coarse * 0.22) + seed, log2(max(1.0, texels * 1.9))).g;
+  float thin = textureLod(uNoise, vec2(turn * 5.0 + fine * 0.1, lr * 4.6 + fine * 0.18) + seed, log2(max(1.0, texels * 4.6))).b;
+  float hair = textureLod(uNoise, vec2(turn * 7.0 + thin * 0.08, lr * 7.5 + fine * 0.3) + seed, log2(max(1.0, texels * 7.5))).b;
   float turbulent = 1.0 + uAudioTurbulence;
-  return 0.5 + (0.40 * (coarse - 0.5) + 0.65 * (fine - 0.5) + 0.80 * (thin - 0.5)) * turbulent;
+  return 0.5 + (0.40 * (coarse - 0.5) + 0.55 * (fine - 0.5) + 0.70 * (thin - 0.5) + 0.35 * (hair - 0.5)) * turbulent;
 }
 
 // Integral from -1 to x of the normalized profile 15/16 (1 - x²)².
@@ -283,8 +241,10 @@ void sampleAccretionDisk(
   float spinDir = uBhDiskNormalSpin[bhIdx].w >= 0.0 ? 1.0 : -1.0;
   float R = r / rs;
   float cycle = uTime * sqrt(2.0 * uBhGM[bhIdx] / (rs * rs * rs)) / 32.0;
-  float gas = mix(gasPatch(phi, R, cycle, 0.0, spinDir),
-                  gasPatch(phi, R, cycle, 0.5, spinDir),
+  float pixel = length(startPos + t * segment - uCamPos) * 2.0 * uTanHalfFov / uResolution.y;
+  float texels = 256.0 * pixel / r / sqrt(max(0.1, abs(dot(normalize(segment), normal))));
+  float gas = mix(gasPatch(phi, R, cycle, 0.0, spinDir, texels),
+                  gasPatch(phi, R, cycle, 0.5, spinDir, texels),
                   smoothstep(0.0, 0.5, abs(fract(cycle) - 0.5)));
   float taper = smoothstep(disk.x, disk.x + 0.6 * rs, r)
               * (1.0 - smoothstep(0.55 * disk.y, disk.y, r));
@@ -371,7 +331,7 @@ vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
   float beam = g * g * g;
   float light = 1.3 * beam / (1.0 + 0.4 * beam);
   // Well above display white, so bloom turns the disc into a light source.
-  return blackbodyRGB(temperature) * (2.4 * light * limb * exp2(2.6 * granules));
+  return blackbodyRGB(temperature) * (1.25 * light * limb * exp2(2.6 * granules));
 }
 
 // Polar jets. Magnetic fields fling a share of the accreting plasma out at
@@ -395,10 +355,10 @@ vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
     if (s <= 0.0 || s >= horizonDist || az < 1.2 || az > 70.0) continue;
     float side = sign(z);
     float grow = pow(az, 0.57);
-    float width = 0.34 * rs * grow;
+    float width = 0.22 * rs * grow;
     float lateral = dot(w0 + s * rayDir - z * n, normalize(cross(n, rayDir) + 1e-6));
-    // The twisted field makes the column wander.
-    float q = (lateral - 0.5 * width * sin(az * 0.55 - uTime * 0.7 + side * 1.7)) / width;
+    // The twisted field makes the column wander a little.
+    float q = (lateral - 0.12 * width * sin(az * 0.55 - uTime * 0.7 + side * 1.7)) / width;
     if (abs(q) > 3.0) continue;
     float knot = textureLod(uNoise, vec2(az * 0.035 - uTime * 0.2, 0.31 * float(i) + 0.19 * side), 0.0).r;
     float delta = 0.436 / (1.0 - 0.9 * dot(n * side, -rayDir));
@@ -408,7 +368,7 @@ vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
                  / ((0.5 * grow + 0.6) * max(sqrt(denom), 0.25));
     float fade = smoothstep(1.2, 5.0, az) * exp(-az / 24.0);
     vec3 color = mix(vec3(0.80, 0.90, 1.0), vec3(0.16, 0.36, 1.0), smoothstep(2.0, 20.0, az));
-    vec3 glow = color * column * fade * beam * (0.25 + 1.9 * smoothstep(0.42, 0.8, knot)) * uJet[i] * 2.2;
+    vec3 glow = color * column * fade * beam * (0.25 + 1.9 * smoothstep(0.42, 0.8, knot)) * uJet[i] * 0.3;
     // Gas in the disk plane dims what lies beyond it.
     float plane = abs(b) > 1e-4 ? -e / b : -1.0;
     if (plane > 0.0 && s > plane) glow *= mix(1.0, transmittance, 0.85);
@@ -556,7 +516,7 @@ void main() {
 
   // No emissive shell. An unresolved ray also receives no background.
   // Sampled outside the branch so the cube map keeps valid mip derivatives.
-  vec3 sky = sampleSky(pos, normalize(vel), dot(normalize(vel), rayDir));
+  vec3 sky = sampleSky(normalize(vel), dot(normalize(vel), rayDir));
   if (escaped) accumLight += transmittance * sky;
   // Stellar corona: light scattered around the photosphere along the view ray.
   if (traceStar) {

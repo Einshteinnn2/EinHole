@@ -33,7 +33,10 @@ export function createNoiseTexture(): THREE.DataTexture {
   }
   const texture = new THREE.DataTexture(data, SIZE, SIZE, THREE.RGBAFormat);
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  // Far away the fine streaks average out instead of shimmering.
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
   texture.needsUpdate = true;
   return texture;
 }

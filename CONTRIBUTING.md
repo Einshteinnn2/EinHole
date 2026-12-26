@@ -28,7 +28,7 @@ Use [Node.js 24 LTS][node] and npm. Run these commands from the project root.
 3. Run `npm run build`. TypeScript checks the source and Vite writes
    `dist/index.html` and the assets.
 4. Run `npm run preview` and open the local URL that [Vite][vite] prints.
-   Check that **Gargantua Lab** and the controls appear. Press **Space** to
+   Check that the black hole and the controls appear. Press **Space** to
    pause the simulation. The pause icon changes to play. Press **Space** again
    to resume. Stop the server with **Ctrl+C**.
 
