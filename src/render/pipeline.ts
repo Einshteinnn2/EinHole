@@ -290,6 +290,7 @@ export class RelativisticRenderer {
         uMeanMass: { value: 1e-4 },
         uHideDisk: { value: 0 },
         uDiskSlab: { value: new THREE.Vector4() },
+        uDiskSheet: { value: new THREE.Vector2(1, 0) },
         uHalo: { value: 0 },
       },
     });
@@ -950,8 +951,9 @@ export class RelativisticRenderer {
     p2u.uCamPos.value.copy(this.camera.position);
     p2u.uBhCount.value = bhCount;
     const slab = this.bhDiskNormalSpin[0];
-    const drawnDisk = bhCount === 1 && this.settings.diskDensity * this.diskMassFactor > 0.05;
-    p2u.uDiskSlab.value.set(slab.x, slab.y, slab.z, drawnDisk ? 1.25 * this.bhDiskParams[0].y : 0);
+    p2u.uDiskSlab.value.set(slab.x, slab.y, slab.z, this.bhDiskParams[0].y);
+    p2u.uDiskSheet.value.set(Math.max(1e-3, this.bhPosRs[0].w * this.settings.diskThickness),
+      bhCount === 1 ? Math.min(1, this.settings.diskDensity * this.diskMassFactor) : 0);
     p2u.uTempScale.value = this.settings.diskTemperature;
     // Once several parcels share a pixel, draw one of them with their summed light.
     const pixelsPerUnit = fullH / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5))

@@ -129,6 +129,8 @@ vec3 sampleSky(vec3 dir, float bend) {
   vec4 sky = texture(uSky, dir);
   // Strongly lensed images stay dim so the shadow keeps contrast.
   float gain = mix(0.35, 1.0, smoothstep(0.90, 0.999, bend));
+  // With no black hole the gas is the subject: the sky steps back.
+  if (uBhCount == 0) gain *= 0.5;
   // Now and then a region of the galaxy brightens, as clouds lit from inside.
   float lit = 1.0;
   for (int i = 0; i < 3; i++) lit += uFlash[i].w * pow(max(dot(dir, uFlash[i].xyz), 0.0), 18.0) * 4.0;

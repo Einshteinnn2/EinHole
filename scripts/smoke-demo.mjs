@@ -92,6 +92,8 @@ try {
   await page.mouse.down();
   await page.mouse.move(300, 235, { steps: 5 });
   await page.mouse.up();
+  // The spawn happened: a thrown body speeds time up on the slider.
+  await page.waitForFunction(() => Number(document.querySelector('#ctl-timescale').value) > 1);
   assert(await page.locator('#body-inspector').isHidden(), 'Creating a body opened its panel');
 } finally {
   await browser.close();

@@ -882,7 +882,8 @@ export class HudController {
   private toggleSheet(sheet: Sheet, close: boolean, trigger?: HTMLButtonElement): void {
     const previous = this.sheetTrigger;
     this.openSheet = close ? null : sheet;
-    this.sheetTrigger = close ? null : trigger ?? null;
+    // A sheet opened from another sheet gives focus back to the outer button.
+    this.sheetTrigger = close ? null : trigger?.closest('[data-sheet]') ? previous : trigger ?? null;
     this.root.classList.toggle('sheet-open', !close);
     this.root.querySelectorAll<HTMLElement>('[data-sheet]').forEach((panel) => {
       panel.hidden = panel.dataset.sheet !== this.openSheet;

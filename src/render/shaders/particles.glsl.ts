@@ -27,6 +27,7 @@ uniform float uMeanMass;
 uniform float uHalo; // 1: soft gas glow pass, so torn streams read as continuous gas
 uniform float uHideDisk; // 1: the graphics-card gas draws the disks, keep only debris
 uniform vec4 uDiskSlab;  // single hole: disk normal and outer radius of its ray-traced gas
+uniform vec2 uDiskSheet; // its half-height, and how strongly it shows (0..1)
 
 flat out int vKind; // 0 gas, 1 dust, 2 H II knot, 3 young star, 4 rock
 out float vWeight;
@@ -89,8 +90,11 @@ void main() {
   // drawn again as dots they read as sand.
   vec3 fromHole = position - uBhPosRs[0].xyz;
   float height = dot(fromHole, uDiskSlab.xyz);
-  bool inSlab = abs(height) < 2.0 * uBhPosRs[0].w && length(fromHole - uDiskSlab.xyz * height) < uDiskSlab.w;
-  if (vTidal < 0.5 && (uHideDisk > 0.5 || inSlab)) {
+  float radial = length(fromHole - uDiskSlab.xyz * height);
+  // The ray-traced gas fades out from 0.55 of its radius: the dots come back there, faintly.
+  float beside = (1.0 - smoothstep(uDiskSheet.x, 2.0 * uDiskSheet.x, abs(height))) * step(radial, 1.25 * uDiskSlab.w);
+  float asDot = 1.0 - uDiskSheet.y * beside * (1.0 - 0.3 * smoothstep(0.55 * uDiskSlab.w, uDiskSlab.w, radial));
+  if (vTidal < 0.5 && (uHideDisk > 0.5 || asDot < 0.02)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     vCamDist = 1e6;
@@ -188,6 +192,7 @@ void main() {
     vStreak = vec2(1.0, 0.0);
     gl_PointSize = clamp(uPointSize * atten * (uBhCount > 1 ? 10.0 : 7.0) * uPixelRatio, 4.0, 30.0 * uPixelRatio);
   }
+  if (vTidal < 0.5) vWeight *= asDot;
 }
 `;
 
