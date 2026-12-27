@@ -239,63 +239,64 @@ describe('EinHole Physics Core — Gate 1 Numerical Verification', () => {
       enableTidalDisruption: false,
     });
 
-    loadScenePreset(engine, 'binary', 30_000);
-    // Add 2 extra massive bodies to have exactly 4 massive bodies
-    engine.addBody({
-      name: 'Companion Star 1',
-      kind: 'star',
-      mass: 0.5,
-      radius: 0.6,
-      posX: 0,
-      posY: 0,
-      posZ: 28,
-      velX: -1.0,
-      velY: 0,
-      velZ: 0,
-      colorTemp: 6500,
-      diskNormalX: 0,
-      diskNormalY: 1,
-      diskNormalZ: 0,
-      diskInnerMul: 0,
-      diskOuterMul: 0,
-      spin: 0,
-    });
-    engine.addBody({
-      name: 'Companion Planet 2',
-      kind: 'planet',
-      mass: 0.1,
-      radius: 0.35,
-      posX: 0,
-      posY: 0,
-      posZ: -32,
-      velX: 0.95,
-      velY: 0,
-      velZ: 0,
-      colorTemp: 4000,
-      diskNormalX: 0,
-      diskNormalY: 1,
-      diskNormalZ: 0,
-      diskInnerMul: 0,
-      diskOuterMul: 0,
-      spin: 0,
-    });
-    engine.initializeState();
+    // At 30k parcels each 30-step cycle includes five body force updates
+    // and one gas solve. Start every sample from the same seeded scene.
+    const runs = 30;
+    const batch = () => {
+      loadScenePreset(engine, 'binary', 30_000);
+      // Add 2 extra massive bodies to have exactly 4 massive bodies
+      engine.addBody({
+        name: 'Companion Star 1',
+        kind: 'star',
+        mass: 0.5,
+        radius: 0.6,
+        posX: 0,
+        posY: 0,
+        posZ: 28,
+        velX: -1.0,
+        velY: 0,
+        velZ: 0,
+        colorTemp: 6500,
+        diskNormalX: 0,
+        diskNormalY: 1,
+        diskNormalZ: 0,
+        diskInnerMul: 0,
+        diskOuterMul: 0,
+        spin: 0,
+      });
+      engine.addBody({
+        name: 'Companion Planet 2',
+        kind: 'planet',
+        mass: 0.1,
+        radius: 0.35,
+        posX: 0,
+        posY: 0,
+        posZ: -32,
+        velX: 0.95,
+        velY: 0,
+        velZ: 0,
+        colorTemp: 4000,
+        diskNormalX: 0,
+        diskNormalY: 1,
+        diskNormalZ: 0,
+        diskInnerMul: 0,
+        diskOuterMul: 0,
+        spin: 0,
+      });
+      engine.initializeState();
 
-    expect(engine.bodies.length).toBe(4);
-    expect(engine.particles.count).toBe(30_000);
+      expect(engine.bodies.length).toBe(4);
+      expect(engine.particles.count).toBe(30_000);
 
-    // Warm up JIT
-    for (let w = 0; w < 10; w++) {
-      engine.step(1 / 120);
-    }
-
-    // Median of 5 batches: one slow batch from machine load does not decide the result.
-    const runs = 10;
-    const batches = Array.from({ length: 5 }, () => {
       const t0 = performance.now();
       for (let r = 0; r < runs; r++) engine.step(1 / 120);
-      return (performance.now() - t0) / runs;
-    });
+      const elapsed = (performance.now() - t0) / runs;
+      expect(engine.particles.aliveCount).toBe(30_000);
+      return elapsed;
+    };
+
+    batch(); // Warm up the full cycle, including the gas solver.
+    const batches = Array.from({ length: 5 }, batch);
     const elapsedMs = batches.sort((a, b) => a - b)[2];
     console.log(`[Gate 1.3] CPU perf (30,000 particles + 4 bodies): ${elapsedMs.toFixed(3)} ms/step`);
 

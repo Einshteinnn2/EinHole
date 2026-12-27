@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 
-const server = await createServer({ server: { port: 4199, strictPort: true }, logLevel: 'error' });
+const server = await createServer({ server: { port: 4199 }, logLevel: 'error' });
 await server.listen();
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH,
@@ -16,7 +16,7 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('http://localhost:4199/scripts/gas-check.html');
+  await page.goto(new URL('/scripts/gas-check.html', server.resolvedUrls.local[0]).href);
   await page.waitForFunction(() => typeof window.run === 'function', null, { timeout: 30_000 });
   const out = await page.evaluate(() => window.run());
   console.log(JSON.stringify(out, null, 1), errors.join('\n'));
