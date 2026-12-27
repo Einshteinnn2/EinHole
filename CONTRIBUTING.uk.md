@@ -19,21 +19,15 @@
 
 ## Як перевірити зміни
 
-Використовуйте [Node.js 24 LTS][node] і npm. Запускайте команди з кореня
-проєкту.
+Використовуйте [Node.js 24 LTS][node] і npm. Виконайте [`npm ci`][ci], один раз
+`npx playwright install chromium`, а далі:
 
-1. Виконайте [`npm ci`][ci], щоб установити версії з `package-lock.json`.
-2. Запустіть `npm test`. Vitest має підтвердити, що всі тести фізики пройшли.
-   У тесті CPU середній час кроку має бути меншим за 4 мс. Якщо тест не
-   пройшов під навантаженням, повторіть його на вільному комп’ютері та вкажіть
-   обидва результати.
-3. Запустіть `npm run build`. TypeScript перевірить код, а Vite створить
-   `dist/index.html` та файли ресурсів.
-4. Запустіть `npm run preview` і відкрийте локальну адресу, яку виведе
-   [Vite][vite]. Переконайтеся, що видно чорну діру й панель керування.
-   Натисніть **Пробіл**, щоб зупинити симуляцію. Замість значка паузи
-   з’явиться значок відтворення. Ще раз натисніть **Пробіл**, щоб продовжити.
-   Зупиніть сервер за допомогою **Ctrl+C**.
+```sh
+npm run gate
+```
+
+Це та сама перевірка, яку запускає пулреквест. Вона зберігає знімки екрана
+комп’ютера й телефона в `shots/`.
 
 Якщо змінюєте документацію, оновіть обидві мовні версії. Запустіть
 [markdownlint][lint] і виправте виявлені помилки.
@@ -57,7 +51,6 @@ npx --yes markdownlint-cli2@0.25.0 "*.md" ".github/**/*.md"
 [flow]: https://docs.github.com/en/get-started/using-github/github-flow
 [node]: https://nodejs.org/en/about/previous-releases
 [ci]: https://docs.npmjs.com/cli/v11/commands/npm-ci/
-[vite]: https://v6.vite.dev/guide/static-deploy
 [lint]: https://github.com/DavidAnson/markdownlint-cli2
 [outdated]: https://docs.npmjs.com/cli/v11/commands/npm-outdated/
 [audit]: https://docs.npmjs.com/cli/v11/commands/npm-audit/

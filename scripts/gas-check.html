@@ -1,7 +1,8 @@
 <!doctype html>
 <meta charset="utf-8">
 <script type="module">
-  import { GpuGas, GAS_STRIDE } from '../src/render/gas/gpuGas.ts';
+  import { GpuGas } from '../src/render/gas/gpuGas.ts';
+  import { GAS_STRIDE } from '../src/render/gas/seed.ts';
 
   const ring = (count, mass, rs, radius) => {
     const data = new Float32Array(count * GAS_STRIDE);

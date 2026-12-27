@@ -3,7 +3,7 @@ import { DEFAULT_MUFFLE, DEFAULT_VOLUME, TRACKS } from './tracks.ts';
 /**
  * Strictly isolated AudioSignalSource contract (default modulation = 0, pure physics mode).
  */
-export interface AudioSignalFrame {
+interface AudioSignalFrame {
   bass: number;      // 0..1
   mid: number;       // 0..1
   high: number;      // 0..1
@@ -35,15 +35,6 @@ export const DEFAULT_AUDIO_CONFIG: AudioModulationConfig = {
   turbulenceWeight: 0.55,
   bloomWeight: 0.45,
   fieldPulseWeight: 0.0,
-};
-
-export const SILENT_FRAME: AudioSignalFrame = {
-  bass: 0,
-  mid: 0,
-  high: 0,
-  energy: 0,
-  beatPulse: 0,
-  active: false,
 };
 
 abstract class BaseAnalyserAudioSource implements AudioSignalSource {

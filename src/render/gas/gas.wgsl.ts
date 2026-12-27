@@ -4,7 +4,7 @@
  * density and turns it into pressure: -∇(cs² ln ρ), plus a viscosity that acts
  * only where the flow is compressed, so streams shock and shear is left alone.
  */
-export const GRID = [80, 20, 80] as const;
+const GRID = [80, 20, 80] as const;
 export const CELLS = GRID[0] * GRID[1] * GRID[2];
 /** Fixed-point scale of the atomic grid: 2^31 / SCALE parcel masses per node. */
 const SCALE = 8192;

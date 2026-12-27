@@ -19,18 +19,15 @@ If you lack write access, fork the repository. Start a branch from the latest
 
 ## Check your change
 
-Use [Node.js 24 LTS][node] and npm. Run these commands from the project root.
+Use [Node.js 24 LTS][node] and npm. Run [`npm ci`][ci], then
+`npx playwright install chromium` once, then:
 
-1. Run [`npm ci`][ci] to install the versions in `package-lock.json`.
-2. Run `npm test`. Vitest should report that all physics tests passed.
-   The CPU test requires an average below 4 ms per step. If it fails under
-   load, rerun it on an idle machine and report both timings.
-3. Run `npm run build`. TypeScript checks the source and Vite writes
-   `dist/index.html` and the assets.
-4. Run `npm run preview` and open the local URL that [Vite][vite] prints.
-   Check that the black hole and the controls appear. Press **Space** to
-   pause the simulation. The pause icon changes to play. Press **Space** again
-   to resume. Stop the server with **Ctrl+C**.
+```sh
+npm run gate
+```
+
+The gate is the same check that the pull request runs. It writes a desktop and
+a phone screenshot to `shots/`.
 
 For documentation changes, update both languages. Run [markdownlint][lint]
 and resolve any reported issues.
@@ -52,7 +49,6 @@ For visual changes, add before and after images of the same scene.
 [flow]: https://docs.github.com/en/get-started/using-github/github-flow
 [node]: https://nodejs.org/en/about/previous-releases
 [ci]: https://docs.npmjs.com/cli/v11/commands/npm-ci/
-[vite]: https://v6.vite.dev/guide/static-deploy
 [lint]: https://github.com/DavidAnson/markdownlint-cli2
 [outdated]: https://docs.npmjs.com/cli/v11/commands/npm-outdated/
 [audit]: https://docs.npmjs.com/cli/v11/commands/npm-audit/
