@@ -3,36 +3,59 @@
 Physics simulation in the browser: TypeScript, Three.js, WebGPU gas, no backend.
 Live: <https://einhole-demo.web.app>. Code map: [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Start in Orca
+
+Keep the owner's chat on `main`. Clarify the goal only if needed.
+Run `git fetch origin main` and check the branch and working tree.
+
+- **Question** → read the relevant source. Answer with a file and line.
+- **Change** → reuse this task's workspace or create one from `origin/main`.
+  Work in the returned path. Leave unrelated work untouched. Outside Orca
+  use a branch from `origin/main`.
+- **Parallel work** → use Orca orchestration. Give each edit one owner.
+  Read-only reviewers can share the task workspace. Run one gate at a time.
+
+For a new task from `main`, pass these arguments to the session's Orca CLI.
+Skip the install hook and run `npm ci` in the new checkout.
+
+```text
+worktree create --name <task> --no-parent --base-branch origin/main --setup skip
+```
+
 ## Route
 
 ```text
-sync → sort → build → gate → PR → review → CI → merge → deploy → done
-                ↑      │ red          │ finding  │ red          │ red
-                └──────┴──────────────┴──────────┘              └→ read the log
+task → gate → PR → review + CI → squash → Firebase → live check
+          ↑           │ finding or failure             │
+          └───────────┘                      newer main? follow it
 ```
 
-1. **Sync.** Run `git fetch origin main`. A local clone is often old.
-2. **Sort.** Pick one row. A task that changes files gets a branch from
-   `origin/main`. Write the goal, non-goals and acceptance check in the PR.
+1. **Scope.** One problem per PR. Include the goal, non-goals and acceptance
+   check. Keep the owner's request in plain language.
+2. **Proof.** Pick the relevant check.
 
    | Task | First move | Proof |
    | --- | --- | --- |
-   | Question | Read code and sources. Make no branch. | file and line |
    | Bug | `superpowers:systematic-debugging` | a test fails, then passes |
    | Behaviour or physics | `superpowers:test-driven-development` | law test |
    | Scene visuals | Save gate `shots/` first | phone before and after |
    | Library or platform API | Context7, not memory | link |
 
 3. **Gate.** Run `npm run gate`. If it is red, fix the code. Never relax a check.
-4. **PR.** One problem per PR. `Verify demo` runs the same gate.
-5. **Review.** Run `code-review` on the diff. Fix each real finding.
+4. **PR.** Target `main`. [Verify demo](.github/workflows/demo.yml) runs the gate.
+5. **Review.** Run `code-review` on the diff. If unavailable, use an independent
+   reviewer agent. Fix real findings and recheck the final diff.
 6. **Merge.** Green `Verify demo` on the last commit and clean review: squash
    merge at once. It deploys to production. Send no preview and ask for no
    approval (owner, 2026-12-25).
 7. **Deploy.** Check `Deploy demo` on current `main`. If superseded, follow the
    newer run. Retry network or login failures. Revert a broken release by PR.
-8. **Done.** Require green deploy and the live smoke line for the current SHA.
-   Report the result and live link.
+8. **Done.** For current `main`, require a green deploy and its log line
+   `Demo smoke passed at https://einhole-demo.web.app`. Report result, PR and
+   live link. Mark the task workspace completed. From the main chat, remove
+   only your own temporary Orca worktree by exact ID after verifying the
+   merged head, clean files, no unsaved artifacts and no active sessions.
+   Never force removal or remove the owner's chat.
 
 ## Forks
 
@@ -45,7 +68,7 @@ sync → sort → build → gate → PR → review → CI → merge → deploy �
 
 `npm run gate` → lint, imports, tests → build → desktop + phone → gas laws.
 
-- Fresh checkout or lockfile change → `npm ci`.
+- Fresh checkout or lockfile change → `npm ci`. Let any setup hook finish first.
 - Gate uses Node from `.nvmrc` and installs Chromium inside the checkout.
 - Claude cloud session: set `CHROMIUM_PATH=/opt/pw-browsers/chromium`.
 

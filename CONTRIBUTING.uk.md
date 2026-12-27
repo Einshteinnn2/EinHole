@@ -2,6 +2,19 @@
 
 [English](CONTRIBUTING.md) · [Запуск EinHole](README.uk.md)
 
+## В Orca
+
+**EinHole → main → чат агента → опишіть бажаний результат.**
+Наприклад, «На телефоні кнопка паузи перекриває сцену. Зроби її доступною
+в обох орієнтаціях».
+
+Для запитання достатньо цього чату. Для змін [агент](AGENTS.md) створює
+окрему робочу копію й повертає посилання на пулреквест і
+[демо](https://einhole-demo.web.app/). Стан публікації видно в
+[GitHub Actions][runs]. Публікувати вручну не потрібно.
+
+## Вручну
+
 Якщо у вас немає прав на запис, створіть форк репозиторію. Почніть з нової
 гілки від актуальної версії `main`. Зосередьтеся на одній проблемі.
 [GitHub flow][flow]
@@ -13,7 +26,8 @@
 - [Фізичний рушій](src/physics/engine.ts) обчислює рух тіл і частинок.
   [Тести](src/physics/physics.test.ts) перевіряють результати обчислень.
 - [Рендерер](src/render/pipeline.ts) відтворює сцену за допомогою WebGL 2
-  і [шейдерів](src/render/shaders).
+  і [шейдерів](src/render/shaders). [Газ](src/render/gas/gasLayer.ts) може
+  використовувати WebGPU.
 - [Контролери](src/controls) керують камерою та обробляють дії вказівника.
   [Панель](src/ui/hud.ts) обробляє натискання кнопок і клавіш та показує дані.
 
@@ -49,6 +63,7 @@ npx --yes markdownlint-cli2@0.25.0 "*.md" ".github/**/*.md"
 Вкажіть команди, результати та пропущені перевірки. Для візуальних змін
 додайте знімки тієї самої сцени до й після змін.
 
+[runs]: https://github.com/Einshteinnn2/EinHole/actions/workflows/demo.yml
 [flow]: https://docs.github.com/en/get-started/using-github/github-flow
 [node]: https://nodejs.org/en/about/previous-releases
 [ci]: https://docs.npmjs.com/cli/v11/commands/npm-ci/
