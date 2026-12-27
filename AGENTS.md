@@ -19,8 +19,8 @@ sync → sort → build → gate → PR → review → CI → merge → deploy �
    | --- | --- | --- |
    | Question | Read code and sources. Make no branch. | file and line |
    | Bug | `superpowers:systematic-debugging` | a test fails, then passes |
-   | Behaviour or physics | `superpowers:test-driven-development` | a test of the law |
-   | Look of the scene | Save `shots/` from the gate before the change. | phone images before and after |
+   | Behaviour or physics | `superpowers:test-driven-development` | law test |
+   | Scene visuals | Save gate `shots/` first | phone before and after |
    | Library or platform API | Context7, not memory | link |
 
 3. **Gate.** Run `npm run gate`. If it is red, fix the code. Never relax a check.
@@ -29,25 +29,24 @@ sync → sort → build → gate → PR → review → CI → merge → deploy �
 6. **Merge.** Green `Verify demo` on the last commit and clean review: squash
    merge at once. It deploys to production. Send no preview and ask for no
    approval (owner, 2026-12-25).
-7. **Deploy.** `Deploy demo` must be green. It tests the live site. If it is red,
-   read the failed step. A network or login failure: run the failed job again.
-   A smoke failure: revert the merge in a new PR.
-8. **Done.** Report the result and the live link. GitHub deletes the branch.
+7. **Deploy.** Check `Deploy demo` on current `main`. If superseded, follow the
+   newer run. Retry network or login failures. Revert a broken release by PR.
+8. **Done.** Require green deploy and the live smoke line for the current SHA.
+   Report the result and live link.
 
 ## Forks
 
-- A skill asks for the owner's approval: do not wait. Choose, and say what you chose.
+- Skill asks for approval → choose and report the choice.
 - A step cannot be undone: ask the owner first.
-- A tool or connector is missing: ask with one ready-to-click step. Continue other work.
-- The gate fails and your change is not the cause: repair the gate in a separate PR.
+- Missing tool → ask with one ready-to-click step. Continue other work.
+- Unrelated gate failure → repair the gate in a separate PR.
 
 ## Gate
 
-`npm run gate`: skipped tests, unused code, extra documents → import boundaries and
-tests → build → browser smoke on desktop and phone → gas laws.
+`npm run gate` → lint, imports, tests → build → desktop + phone → gas laws.
 
-- New computer: `npm ci`, then `npx playwright install chromium`.
-- `package-lock.json` changed: `npm ci`.
+- Fresh checkout or lockfile change → `npm ci`.
+- Gate uses Node from `.nvmrc` and installs Chromium inside the checkout.
 - Claude cloud session: set `CHROMIUM_PATH=/opt/pw-browsers/chromium`.
 
 ## Rules

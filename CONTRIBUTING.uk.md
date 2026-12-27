@@ -19,8 +19,9 @@
 
 ## Як перевірити зміни
 
-Використовуйте [Node.js 24 LTS][node] і npm. Виконайте [`npm ci`][ci], один раз
-`npx playwright install chromium`, а далі:
+Використовуйте [Node.js 24 LTS][node] і npm. Виконайте [`npm ci`][ci] після
+клонування або зміни `package-lock.json`. Перевірка встановлює Chromium локально.
+Якщо версія Node відрізняється від `.nvmrc`, її завантажить `npm exec`.
 
 ```sh
 npm run gate

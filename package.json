@@ -11,7 +11,8 @@
     "test": "depcruise --config .dependency-cruiser.json src && vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "biome lint --error-on-warnings --only=suspicious/noSkippedTests --only=suspicious/noFocusedTests src && knip && node scripts/check-docs.mjs",
-    "gate": "npm run lint && npm test && npm run build && node scripts/smoke-demo.mjs && node scripts/check-gas.mjs"
+    "gate": "node scripts/gate.mjs",
+    "verify": "npm run lint && npm test && npm run build && node scripts/smoke-demo.mjs && node scripts/check-gas.mjs"
   },
   "dependencies": {
     "three": "^0.188.0"

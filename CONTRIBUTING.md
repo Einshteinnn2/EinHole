@@ -19,8 +19,9 @@ If you lack write access, fork the repository. Start a branch from the latest
 
 ## Check your change
 
-Use [Node.js 24 LTS][node] and npm. Run [`npm ci`][ci], then
-`npx playwright install chromium` once, then:
+Use [Node.js 24 LTS][node] and npm. Run [`npm ci`][ci] on a fresh checkout
+or after a lockfile change. The gate installs Chromium locally and uses
+`npm exec` to get the version in `.nvmrc` if your Node version differs.
 
 ```sh
 npm run gate

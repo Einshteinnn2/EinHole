@@ -6,8 +6,8 @@ import { preview } from 'vite';
 // Usage: node scripts/smoke-demo.mjs [URL]. Without a URL it serves dist/ itself.
 const server = process.argv[2]
   ? null
-  : await preview({ preview: { port: 4173, strictPort: true }, logLevel: 'error' });
-const url = process.argv[2] ?? 'http://localhost:4173/';
+  : await preview({ logLevel: 'error' });
+const url = process.argv[2] ?? server.resolvedUrls.local[0];
 const profiles = { desktop: { viewport: { width: 960, height: 540 } }, phone: devices['iPhone 15'] };
 await mkdir('shots', { recursive: true });
 const expectedHtml = await readFile('dist/index.html');
