@@ -2,6 +2,17 @@
 
 [Українською](CONTRIBUTING.uk.md) · [Run EinHole](README.md)
 
+## In Orca
+
+**EinHole → main → agent chat → describe the result you want.**
+For example, “Keep the pause button within reach when I rotate my phone.”
+
+Use the same chat for questions. For changes, the [agent](AGENTS.md) works
+in a separate checkout and returns the PR and [live demo](https://einhole-demo.web.app/).
+Track the release in [GitHub Actions][runs]. No manual publish step is needed.
+
+## By hand
+
 If you lack write access, fork the repository. Start a branch from the latest
 `main` and keep the change focused on one problem. [GitHub flow][flow]
 
@@ -13,7 +24,8 @@ If you lack write access, fork the repository. Start a branch from the latest
 - [Physics](src/physics/engine.ts) advances bodies and particles.
   [Physics tests](src/physics/physics.test.ts) check the numerical results.
 - [Rendering](src/render/pipeline.ts) draws the scene with WebGL 2 and
-  [shaders](src/render/shaders).
+  [shaders](src/render/shaders). [Gas](src/render/gas/gasLayer.ts) can also
+  use WebGPU.
 - [Controls](src/controls) handle camera movement and pointer tools.
   The [HUD](src/ui/hud.ts) binds buttons and shortcuts and displays metrics.
 
@@ -47,6 +59,7 @@ Push your branch and target `main`. Describe how to reproduce the change,
 link any related issue, and include commands, results and skipped checks.
 For visual changes, add before and after images of the same scene.
 
+[runs]: https://github.com/Einshteinnn2/EinHole/actions/workflows/demo.yml
 [flow]: https://docs.github.com/en/get-started/using-github/github-flow
 [node]: https://nodejs.org/en/about/previous-releases
 [ci]: https://docs.npmjs.com/cli/v11/commands/npm-ci/
