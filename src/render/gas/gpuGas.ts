@@ -2,7 +2,6 @@
 import { CELLS, CLEAR, DEPOSIT, DRAW, FIELD, MOVE, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
 import { GAS_STRIDE } from './seed.ts';
 
-export { GAS_STRIDE };
 
 export interface GasHole {
   x: number; y: number; z: number;

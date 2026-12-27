@@ -289,12 +289,14 @@ describe('EinHole Physics Core — Gate 1 Numerical Verification', () => {
       engine.step(1 / 120);
     }
 
-    const runs = 30;
-    const t0 = performance.now();
-    for (let r = 0; r < runs; r++) {
-      engine.step(1 / 120);
-    }
-    const elapsedMs = (performance.now() - t0) / runs;
+    // Median of 5 batches: one slow batch from machine load does not decide the result.
+    const runs = 10;
+    const batches = Array.from({ length: 5 }, () => {
+      const t0 = performance.now();
+      for (let r = 0; r < runs; r++) engine.step(1 / 120);
+      return (performance.now() - t0) / runs;
+    });
+    const elapsedMs = batches.sort((a, b) => a - b)[2];
     console.log(`[Gate 1.3] CPU perf (30,000 particles + 4 bodies): ${elapsedMs.toFixed(3)} ms/step`);
 
     expect(elapsedMs).toBeLessThan(4.0);
