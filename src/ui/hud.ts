@@ -4,16 +4,11 @@ import { RelativisticRenderer } from '../render/pipeline.ts';
 import { SCENE_PRESETS, type ScenePresetId } from '../scenes/presets.ts';
 import { CameraController, type CameraMode } from '../controls/cameraController.ts';
 import { InteractionController, type InteractionTool } from '../controls/interactionController.ts';
-import {
-  AudioModulationConfig,
-  FileAudioSource,
-  MicrophoneAudioSource,
-} from '../audio/audioSource.ts';
-import { DEFAULT_MUFFLE, DEFAULT_VOLUME, TRACKS } from '../audio/tracks.ts';
+import type { MusicPlayer } from '../audio/music.ts';
+import { DEFAULT_VOLUME, TRACKS } from '../audio/tracks.ts';
 
 const DEFAULT_CAMERA_SPEED = 18;
 const STORAGE_KEY = 'einhole_user_presets_v1';
-const PLAYLIST_KEY = 'einhole_youtube_playlist_v1';
 
 export interface UserPresetPayload {
   name: string;
@@ -40,13 +35,14 @@ export interface HudCallbacks {
   onFocusBarycenter: () => void;
   onFocusBlackHole: () => void;
   onResetSettings: () => void;
-  onSoundPaused: () => void;
-  onAudioSourceChange: (source: 'none' | 'file' | 'mic') => Promise<void>;
+  onSoundChosen: () => void;
 }
 
 const ICONS = {
-  music: '<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v11"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/></svg>',
-  mute: '<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v11"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/><path d="M3 3l18 18"/></svg>',
+  soundOn: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4Z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/></svg>',
+  soundOff: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4Z"/><path d="m16 9.5 5 5m0-5-5 5"/></svg>',
+  pulse: '<svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>',
+  chevron: '<svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>',
   brand: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><ellipse cx="12" cy="12" rx="11" ry="3.4" transform="rotate(-30 12 12)"/></svg>',
   play: '<svg viewBox="0 0 24 24"><polygon points="8,5 19,12 8,19"/></svg>',
   pause: '<svg viewBox="0 0 24 24"><rect x="7" y="5" width="3" height="14" rx="1"/><rect x="14" y="5" width="3" height="14" rx="1"/></svg>',
@@ -93,9 +89,7 @@ export class HudController {
   private readonly renderer: RelativisticRenderer;
   private readonly cameraCtrl: CameraController;
   private readonly interactCtrl: InteractionController;
-  private readonly audioConfig: AudioModulationConfig;
-  private readonly fileAudio: FileAudioSource;
-  private readonly micAudio: MicrophoneAudioSource;
+  private readonly music: MusicPlayer;
   private readonly cb: HudCallbacks;
 
   private activeSceneId: ScenePresetId = 'gargantua';
@@ -104,11 +98,12 @@ export class HudController {
   private openSheet: Sheet | null = null;
   private sheetTrigger: HTMLButtonElement | null = null;
   private revealTimer = 0;
-  private micActive = false;
+  /** Unrounded, so that small trackpad steps add up. */
+  private volume = DEFAULT_VOLUME;
+  private soundTimer = 0;
   /** Masses before the user moved the slider, for the defaults button. */
   private readonly editedMasses = new Map<MassiveBody, number>();
-  private microphonePermission: PermissionStatus | null = null;
-  private readonly permissionEvents = new AbortController();
+  private readonly soundEvents = new AbortController();
 
   // Cached telemetry DOM nodes for zero-layout-thrash updates
   private elFps!: HTMLElement;
@@ -121,8 +116,7 @@ export class HudController {
   private elPauseBtn!: HTMLButtonElement;
   private elInspector!: HTMLElement;
   private elInspectorBody!: HTMLElement;
-  private elAudioStatus!: HTMLElement;
-  private elAudioSeek!: HTMLInputElement;
+  private elSound!: HTMLElement;
   private elPresetSelect!: HTMLSelectElement;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
@@ -133,9 +127,7 @@ export class HudController {
     renderer: RelativisticRenderer,
     cameraCtrl: CameraController,
     interactCtrl: InteractionController,
-    audioConfig: AudioModulationConfig,
-    fileAudio: FileAudioSource,
-    micAudio: MicrophoneAudioSource,
+    music: MusicPlayer,
     cb: HudCallbacks
   ) {
     this.root = root;
@@ -143,20 +135,22 @@ export class HudController {
     this.renderer = renderer;
     this.cameraCtrl = cameraCtrl;
     this.interactCtrl = interactCtrl;
-    this.audioConfig = audioConfig;
-    this.fileAudio = fileAudio;
-    this.micAudio = micAudio;
+    this.music = music;
     this.cb = cb;
 
     this.buildDom();
     this.bindEvents();
     this.setPaused(false);
-    void this.watchMicrophonePermission();
-    this.syncAudioControls();
+    this.syncSound();
+    this.paintRanges();
 
     this.onKeyDownBound = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
-        if (this.openSheet) this.toggleSheet(this.openSheet, true);
+        if (this.elSound.classList.contains('open')) {
+          if (this.elSound.contains(document.activeElement)) this.q('#btn-sound-more').focus();
+          this.setSoundOpen(false);
+        }
+        else if (this.openSheet) this.toggleSheet(this.openSheet, true);
         else if (this.interactCtrl.tool !== 'inspect') this.setTool('inspect');
         else if (this.selectedBody) this.setSelectedBody(null);
         return;
@@ -190,8 +184,21 @@ export class HudController {
       <button class="btn icon-only hud-reveal-pill" id="btn-reveal-hud" aria-label="Показати інтерфейс" title="Показати інтерфейс (H)">${ICONS.eye}</button>
       <header class="hud-topbar">
         <div class="hud-actions">
-          <button class="btn icon-only music-button" type="button" id="btn-music" data-music></button>
-          <button class="btn icon-only playback-button" id="btn-pause">${ICONS.pause}</button>
+          <div class="sound" data-sound>
+            <button class="btn icon-only" type="button" id="btn-music"></button>
+            <button class="btn sound-more" type="button" id="btn-sound-more" aria-controls="sound-box" aria-expanded="false" aria-label="Налаштування звуку" title="Налаштування звуку">${ICONS.chevron}</button>
+            <div class="sound-box" id="sound-box" role="group" aria-label="Звук">
+              <div class="control-row">
+                <div class="control-row-head"><span>Гучність</span><span class="control-val" id="val-volume">${Math.round(DEFAULT_VOLUME * 100)}%</span></div>
+                <input type="range" id="ctl-volume" min="0" max="1" step="0.01" value="${DEFAULT_VOLUME}" />
+              </div>
+              <select class="ui-select" id="ctl-track" aria-label="Трек">
+                ${TRACKS.map((t, i) => `<option value="${i}">${t.title}</option>`).join('')}
+              </select>
+              <p class="note" id="audio-status" role="status" hidden></p>
+            </div>
+          </div>
+          <button class="btn icon-only" id="btn-pause">${ICONS.pause}</button>
           <button class="btn icon-only" type="button" data-open="simulation" aria-controls="sheet-simulation" aria-label="Керування симуляцією" title="Керування симуляцією">${ICONS.more}</button>
         </div>
       </header>
@@ -213,24 +220,24 @@ export class HudController {
           <button class="btn choice" id="btn-step">${ICONS.step} Призупинити й зробити крок</button>
           <button class="btn choice" id="btn-reset">${ICONS.reset} Перезапустити сцену</button>
           <button class="btn choice" id="btn-hide-hud" title="Приховати інтерфейс (H)">${ICONS.eye} Приховати інтерфейс</button>
-          <button class="btn choice" type="button" data-open="telemetry" aria-controls="sheet-telemetry">Телеметрія</button>
+          <button class="btn choice" type="button" data-open="telemetry" aria-controls="sheet-telemetry">${ICONS.pulse} Телеметрія</button>
         </div>
       </section>
       <aside class="hud-sheet settings-sheet" id="settings-panel" data-sheet="settings" aria-labelledby="title-settings" hidden>
         ${sheetHeader('settings', 'Налаштування')}
         <div class="mode-tabs" role="group" aria-label="Рівень налаштувань">
           <button class="mode-tab active" data-panel-mode="basic" aria-pressed="true">Основні</button>
-          <button class="mode-tab" data-panel-mode="advanced" aria-pressed="false">Розширені</button><button class="mode-tab" data-panel-mode="audio" aria-pressed="false">Звук</button>
+          <button class="mode-tab" data-panel-mode="advanced" aria-pressed="false">Розширені</button>
         </div>
         <div class="panel-body">
           <div class="control-group" data-basic>
             <div class="section-title" id="gas-title">Чорна діра й диск</div>
             <div class="control-row" title="Маса задає тяжіння та горизонт Rₛ = 2GM/c²">
-              <div class="control-row-head"><span id="mass-label">Маса чорної діри</span><span class="control-val" id="val-mass">25.0</span></div>
+              <div class="control-row-head"><span id="mass-label">Маса чорної діри</span><span class="readout"><span class="control-val" id="val-mass">25.0</span> <i>од.</i></span></div>
               <input type="range" id="ctl-mass" min="5" max="60" step="0.5" value="25" />
             </div>
             <div class="control-row" title="Скільки пилу, уламків і газу рахувати; сцена не перезапускається">
-              <div class="control-row-head"><span>Мікрообʼєкти</span><span class="control-val" id="val-pcount">${DEFAULT_PARTICLE_COUNT.toLocaleString('uk-UA')}</span></div>
+              <div class="control-row-head"><span>Мікрообʼєкти</span><span class="readout"><span class="control-val" id="val-pcount">${DEFAULT_PARTICLE_COUNT.toLocaleString('uk-UA')}</span> <i>шт.</i></span></div>
               <input type="range" id="ctl-pcount" min="2000" max="${MAX_PARTICLES}" step="1000" value="${DEFAULT_PARTICLE_COUNT}" />
             </div>
             <div class="control-row" title="Роздільність променів і дрібні деталі; нижче означає легше для пристрою">
@@ -253,7 +260,7 @@ export class HudController {
 
           <div class="control-group" data-advanced-only hidden>
             <div class="section-title">Фізична модель</div>
-            <div class="model-note">
+            <div class="note">
               Усі тіла та газ притягуються взаємно. Зорі й планети рве припливна сила біля межі Роша. Пари чорних дір втрачають енергію на гравітаційні хвилі та зливаються. Радіус сцени: ${SCENE_RADIUS} одиниць.
             </div>
 
@@ -311,7 +318,7 @@ export class HudController {
             </div>
 
             <div class="control-row" title="Швидкість вільного польоту камери">
-              <div class="control-row-head"><span>Швидкість камери</span><span class="control-val" id="val-camspeed">${this.cameraCtrl.moveSpeed.toFixed(0)}</span></div>
+              <div class="control-row-head"><span>Швидкість камери</span><span class="readout"><span class="control-val" id="val-camspeed">${this.cameraCtrl.moveSpeed.toFixed(0)}</span> <i>од./с</i></span></div>
               <input type="range" id="ctl-camspeed" min="2" max="120" step="1" value="${this.cameraCtrl.moveSpeed}" />
             </div>
 
@@ -319,51 +326,6 @@ export class HudController {
               <span>Динамічна роздільність</span>
               <input type="checkbox" id="ctl-drs" ${r.drsEnabled ? 'checked' : ''} />
             </label>
-          </div>
-
-          <div class="control-group" data-audio hidden>
-            <div class="section-title">Музика</div>
-            <div class="control-row">
-              <div class="control-row-head"><span>Трек</span></div>
-              <select class="ui-input" id="ctl-track" aria-label="Трек">
-                ${TRACKS.map((t, i) => `<option value="${i}">${t.title}</option>`).join('')}
-                <option value="-1" disabled>Власний файл</option>
-              </select>
-            </div>
-            <div class="control-row">
-              <div class="control-row-head"><span>Гучність</span><span class="control-val" id="val-volume">${Math.round(DEFAULT_VOLUME * 100)}%</span></div>
-              <input type="range" id="ctl-volume" min="0" max="1" step="0.02" value="${DEFAULT_VOLUME}" />
-            </div>
-            <div class="control-row">
-              <div class="control-row-head"><span>Приглушення</span><span class="control-val" id="val-muffle">${Math.round(DEFAULT_MUFFLE * 100)}%</span></div>
-              <input type="range" id="ctl-muffle" min="0" max="1" step="0.02" value="${DEFAULT_MUFFLE}" />
-            </div>
-            <div class="control-row" title="Звук змінює світіння та турбулентність диска">
-              <div class="control-row-head"><span>Чутливість до звуку</span><span class="control-val" id="val-audio-react">0%</span></div>
-              <input type="range" id="ctl-audio-react" min="0" max="1" step="0.02" value="0" />
-            </div>
-            <div class="row-inline">
-              <label class="btn file-button" title="Вибрати локальний аудіофайл">
-                Файл
-                <input type="file" id="ctl-audio-file" accept="audio/*" aria-label="Вибрати аудіофайл" />
-              </label>
-              <button class="btn" id="btn-audio-play" title="Відтворити або призупинити аудіофайл">Відтворити</button>
-              <button class="btn" id="btn-audio-mic" title="Підключити мікрофон">Мікрофон</button>
-              <button class="btn" id="btn-audio-stop" title="Вимкнути звук">Стоп</button>
-            </div>
-            <input type="range" id="ctl-audio-seek" aria-label="Позиція відтворення" min="0" max="1" step="0.005" value="0" title="Позиція відтворення" />
-            <div class="audio-status" id="audio-status" role="status">Виберіть аудіофайл або ввімкніть мікрофон</div>
-          </div>
-
-          <div class="control-group" data-audio hidden>
-            <div class="section-title">YouTube</div>
-            <label for="ctl-playlist">Посилання на плейлист або його ID</label>
-            <input class="ui-input" id="ctl-playlist" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="playlist-status" />
-            <p class="audio-status" id="playlist-status" role="status"></p>
-            <div class="row-inline">
-              <a class="btn" id="btn-playlist-open" role="link" target="_blank" rel="noopener noreferrer" aria-disabled="true" tabindex="-1">Відкрити в YouTube</a>
-              <button class="btn" id="btn-playlist-clear" disabled>Очистити</button>
-            </div>
           </div>
 
           <div class="control-group" data-advanced-only hidden>
@@ -444,7 +406,7 @@ export class HudController {
         <button class="btn" id="btn-cancel-placement">Скасувати</button>
       </div>
       <div class="hud-timebar">
-        <input type="range" id="ctl-timescale" aria-label="Швидкість часу" title="Швидкість часу" min="0.05" max="10" step="0.05" value="${p.timeScale}" />
+        <span class="time-scale"><input type="range" id="ctl-timescale" aria-label="Швидкість часу" title="Швидкість часу" min="0.05" max="10" step="0.05" value="${p.timeScale}" /></span>
         <span class="control-val" id="val-timescale" hidden>${p.timeScale.toFixed(2)}×</span>
         <button class="btn icon-only" type="button" id="btn-focus-hole" aria-label="До чорної діри №1" title="До чорної діри №1">${ICONS.brand}</button>
       </div>
@@ -466,8 +428,7 @@ export class HudController {
     this.elPauseBtn = this.q('#btn-pause') as HTMLButtonElement;
     this.elInspector = this.q('#body-inspector');
     this.elInspectorBody = this.q('#insp-content');
-    this.elAudioStatus = this.q('#audio-status');
-    this.elAudioSeek = this.q('#ctl-audio-seek') as HTMLInputElement;
+    this.elSound = this.q('.sound');
     this.elPresetSelect = this.q('#preset-select') as HTMLSelectElement;
 
     this.refreshPresetList();
@@ -496,11 +457,10 @@ export class HudController {
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-panel-mode]').forEach((button) => {
       button.addEventListener('click', () => {
-        const mode = button.dataset.panelMode;
+        const own = button.dataset.panelMode === 'basic' ? 'data-basic' : 'data-advanced-only';
         this.setActiveChoice('[data-panel-mode]', (option) => option === button);
-        this.root.querySelectorAll<HTMLElement>('[data-basic], [data-audio], [data-advanced-only]').forEach((group) => {
+        this.root.querySelectorAll<HTMLElement>('[data-basic], [data-advanced-only]').forEach((group) => {
           // Every tab shows only its own settings.
-          const own = mode === 'audio' ? 'data-audio' : mode === 'basic' ? 'data-basic' : 'data-advanced-only';
           group.hidden = !group.hasAttribute(own);
         });
         this.q('.panel-body').scrollTop = 0;
@@ -510,6 +470,8 @@ export class HudController {
       const label = input.closest('.control-row')?.querySelector('.control-row-head span');
       if (label?.textContent) input.setAttribute('aria-label', label.textContent);
     });
+
+    this.root.addEventListener('input', () => this.paintRanges());
 
     // Time controls
     this.elPauseBtn.addEventListener('click', () => this.setPaused(this.cb.onTogglePause()));
@@ -525,11 +487,7 @@ export class HudController {
       for (const [body, mass] of this.editedMasses) if (body.active) body.mass = mass;
       this.editedMasses.clear();
       this.cb.onResetSettings();
-      for (const [id, value] of [['#ctl-volume', DEFAULT_VOLUME], ['#ctl-muffle', DEFAULT_MUFFLE]] as const) {
-        const input = this.q(id) as HTMLInputElement;
-        input.value = String(value);
-        input.dispatchEvent(new Event('input'));
-      }
+      this.setVolume(DEFAULT_VOLUME);
       this.cameraCtrl.moveSpeed = DEFAULT_CAMERA_SPEED;
       (this.q('#ctl-camspeed') as HTMLInputElement).value = String(DEFAULT_CAMERA_SPEED);
       this.q('#val-camspeed').textContent = String(DEFAULT_CAMERA_SPEED);
@@ -599,13 +557,6 @@ export class HudController {
     bindRange('#ctl-camspeed', '#val-camspeed', (v) => `${Math.round(v)}`, (v) => {
       this.cameraCtrl.moveSpeed = v;
     });
-    bindRange('#ctl-audio-react', '#val-audio-react', (v) => `${Math.round(v * 100)}%`, (v) => {
-      this.audioConfig.reactivity = v;
-      if (v <= 0.001) {
-        this.elAudioStatus.textContent = 'Виберіть аудіофайл або ввімкніть мікрофон';
-      }
-    });
-
     // Recompute accelerations before the next half-kick, including manual
     // stepping from pause. Only do the full solve on committed slider edits.
     for (const id of ['#ctl-mass', '#ctl-g', '#ctl-density']) {
@@ -682,44 +633,7 @@ export class HudController {
     });
     this.q('#btn-cancel-placement').addEventListener('click', () => this.setTool('inspect'));
 
-    const track = this.q('#ctl-track') as HTMLSelectElement;
-    track.addEventListener('change', async () => {
-      this.fileAudio.loadTrack(Number(track.value));
-      await this.setAudioSource('file');
-    });
-    this.fileAudio.onTrackChange = () => { track.value = String(this.fileAudio.track); };
-    bindRange('#ctl-volume', '#val-volume', (v) => `${Math.round(v * 100)}%`, (v) => this.fileAudio.setVolume(v));
-    bindRange('#ctl-muffle', '#val-muffle', (v) => `${Math.round(v * 100)}%`, (v) => this.fileAudio.setMuffle(v));
-
-    (this.q('#ctl-audio-file') as HTMLInputElement).addEventListener('change', async (event) => {
-      const file = (event.target as HTMLInputElement).files?.[0];
-      if (!file) return;
-      this.fileAudio.loadFile(file);
-      this.prepareAudioReactivity();
-      await this.setAudioSource('file');
-    });
-    const toggleMusic = async () => {
-      if (this.fileAudio.on) {
-        this.cb.onSoundPaused();
-        this.fileAudio.stop();
-        this.elAudioStatus.textContent = 'Файл на паузі';
-        this.syncAudioControls();
-      } else {
-        await this.setAudioSource('file');
-      }
-    };
-    this.q('#btn-music').addEventListener('click', toggleMusic);
-    this.q('#btn-audio-play').addEventListener('click', toggleMusic);
-    this.fileAudio.onStateChange = () => this.syncAudioControls();
-    this.q('#btn-audio-mic').addEventListener('click', async () => {
-      this.prepareAudioReactivity();
-      await this.setAudioSource('mic');
-    });
-    this.q('#btn-audio-stop').addEventListener('click', () => void this.setAudioSource('none'));
-    this.elAudioSeek.addEventListener('input', () => {
-      this.fileAudio.seek(parseFloat(this.elAudioSeek.value));
-    });
-    this.bindPlaylist();
+    this.bindSound();
 
     // Presets (localStorage + JSON export/import)
     this.q('#btn-preset-save').addEventListener('click', () => this.saveCurrentPreset());
@@ -734,136 +648,121 @@ export class HudController {
 
   /** Background music: the default track, without touching the picture. */
   async startMusic(): Promise<boolean> {
-    if (!this.fileAudio.on) await this.setAudioSource('file');
-    return this.fileAudio.isPlaying();
+    if (!this.music.on) await this.playMusic();
+    return this.music.isPlaying();
   }
 
-  private prepareAudioReactivity(): void {
-    if (this.audioConfig.reactivity > 0.01) return;
-    this.audioConfig.reactivity = 0.65;
-    (this.q('#ctl-audio-react') as HTMLInputElement).value = '0.65';
-    this.q('#val-audio-react').textContent = '65%';
-  }
-
-  private async setAudioSource(source: 'file' | 'mic' | 'none'): Promise<void> {
+  private async playMusic(): Promise<void> {
+    const status = this.q('#audio-status');
+    status.hidden = true;
     try {
-      await this.cb.onAudioSourceChange(source);
-      this.micActive = source === 'mic' && !this.micAudio.lastError;
-      if (source === 'mic') {
-        this.elAudioStatus.textContent = this.micAudio.lastError
-          ? 'Не вдалося ввімкнути мікрофон. Перевірте дозвіл у браузері.'
-          : 'Мікрофон активний';
-      } else if (source === 'file') {
-        this.elAudioStatus.textContent = this.fileAudio.fileName;
-      } else {
-        this.elAudioStatus.textContent = 'Звук вимкнено';
-      }
+      await this.music.start();
     } catch {
-      this.micActive = false;
-      this.elAudioStatus.textContent = 'Не вдалося ввімкнути звук';
+      status.textContent = 'Не вдалося ввімкнути звук';
+      status.hidden = false;
     }
-    this.syncAudioControls();
+    this.syncSound();
   }
 
-  private async watchMicrophonePermission(): Promise<void> {
-    try {
-      const permission = await navigator.permissions?.query({ name: 'microphone' });
-      const { signal } = this.permissionEvents;
-      if (!permission || signal.aborted) return;
-      this.microphonePermission = permission;
-      const sync = () => {
-        this.syncAudioControls();
-        if (permission.state === 'denied') {
-          this.elAudioStatus.textContent = 'Доступ до мікрофона вимкнено в налаштуваннях браузера.';
-        }
-      };
-      permission.addEventListener('change', sync, { signal });
-      sync();
-    } catch {
-      // Some browsers can request microphone access without reporting permission in advance.
-    }
-  }
+  private bindSound(): void {
+    const { signal } = this.soundEvents;
+    const toggle = this.q('#btn-music');
+    const more = this.q('#btn-sound-more');
+    const slider = this.q('#ctl-volume') as HTMLInputElement;
+    const track = this.q('#ctl-track') as HTMLSelectElement;
 
-  private syncAudioControls(): void {
-    const hasFile = Boolean(this.fileAudio.fileName);
-    const playing = this.fileAudio.on;
-    const music = this.q('#btn-music');
-    const musicLabel = playing ? 'Вимкнути музику' : 'Увімкнути музику';
-    if (music.getAttribute('aria-label') !== musicLabel) {
-      music.innerHTML = playing ? ICONS.music : ICONS.mute;
-      music.setAttribute('aria-label', musicLabel);
-      music.title = musicLabel;
-      music.setAttribute('aria-pressed', String(playing));
-    }
-    const play = this.q('#btn-audio-play') as HTMLButtonElement;
-    const mic = this.q('#btn-audio-mic') as HTMLButtonElement;
-    const stop = this.q('#btn-audio-stop') as HTMLButtonElement;
-    play.disabled = !hasFile;
-    play.title = hasFile ? '' : 'Спочатку виберіть аудіофайл';
-    const playLabel = playing ? 'Пауза' : 'Відтворити';
-    if (play.textContent !== playLabel) play.textContent = playLabel;
-    this.elAudioSeek.disabled = !hasFile;
-    const micDenied = this.microphonePermission?.state === 'denied';
-    mic.disabled = !navigator.mediaDevices?.getUserMedia || this.micActive || micDenied;
-    mic.title = !navigator.mediaDevices?.getUserMedia ? 'Мікрофон недоступний у цьому браузері'
-      : micDenied ? 'Надайте доступ до мікрофона в налаштуваннях браузера'
-      : this.micActive ? 'Мікрофон уже активний' : '';
-    stop.disabled = !playing && !this.micActive;
-    stop.title = stop.disabled ? 'Активного джерела звуку немає' : '';
-  }
-
-  private bindPlaylist(): void {
-    const field = this.q('#ctl-playlist') as HTMLInputElement;
-    const link = this.q('#btn-playlist-open') as HTMLAnchorElement;
-    const clear = this.q('#btn-playlist-clear') as HTMLButtonElement;
-    const status = this.q('#playlist-status');
-    try {
-      field.value = localStorage.getItem(PLAYLIST_KEY) ?? '';
-    } catch {
-      // The current session still works when storage is unavailable.
-    }
-
-    const update = () => {
-      const value = field.value.trim();
-      const id = this.playlistId(value);
-      clear.disabled = field.value.length === 0;
-      link.setAttribute('aria-disabled', String(!id));
-      field.setAttribute('aria-invalid', String(Boolean(value) && !id));
-      link.tabIndex = id ? 0 : -1;
-      if (id) link.href = `https://www.youtube.com/playlist?list=${id}`;
-      else link.removeAttribute('href');
-      status.textContent = value && !id ? 'Введіть ID або посилання на плейлист YouTube.' : '';
-      try {
-        if (id) localStorage.setItem(PLAYLIST_KEY, id);
-        else if (!value) localStorage.removeItem(PLAYLIST_KEY);
-      } catch {
-        // The link remains available in this session.
-      }
-    };
-
-    field.addEventListener('input', update);
-    clear.addEventListener('click', () => {
-      field.value = '';
-      update();
-      field.focus();
+    toggle.addEventListener('click', () => {
+      this.cb.onSoundChosen();
+      if (this.music.on) this.music.stop();
+      else void this.playMusic();
     });
-    update();
+    this.music.onStateChange = () => this.syncSound();
+    this.music.onTrackChange = () => { track.value = String(this.music.track); };
+    // A mouse choice closes the box. Keyboard arrows also fire change, so they keep it open.
+    let mouseChoice = false;
+    track.addEventListener('pointerdown', (e) => { mouseChoice = e.pointerType === 'mouse'; });
+    track.addEventListener('keydown', () => { mouseChoice = false; });
+    track.addEventListener('change', () => {
+      this.cb.onSoundChosen();
+      this.music.loadTrack(Number(track.value));
+      void this.playMusic();
+      if (!mouseChoice) return;
+      track.blur();
+      this.setSoundOpen(false);
+    });
+    slider.addEventListener('input', () => this.setVolume(Number(slider.value)));
+    // A mouse drag must not keep the focus, or the box would stay open after it.
+    slider.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      slider.blur();
+      if (!this.elSound.matches(':hover')) this.setSoundOpen(false);
+    });
+
+    // Wheel and trackpad change the volume and never reach the page or the scene.
+    this.elSound.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? -e.deltaX : e.deltaY;
+      this.setVolume(this.volume - delta * (e.deltaMode === 1 ? 16 : 1) / 1000);
+      this.setSoundOpen(true);
+    }, { passive: false, signal });
+
+    // A mouse opens the box by pointing; touch and keyboard use the arrow button.
+    this.elSound.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'mouse') this.setSoundOpen(true);
+    }, { signal });
+    this.elSound.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      window.clearTimeout(this.soundTimer);
+      // Not while a slider or the track list still has the focus.
+      this.soundTimer = window.setTimeout(() => {
+        if (!this.q('#sound-box').contains(document.activeElement)) this.setSoundOpen(false);
+      }, 500);
+    }, { signal });
+    // A mouse has already opened the box by pointing, so its click must not close it.
+    more.addEventListener('click', (e) => {
+      this.setSoundOpen((e as PointerEvent).pointerType === 'mouse' || !this.elSound.classList.contains('open'));
+    });
+    window.addEventListener('pointerdown', (e) => {
+      if (!this.elSound.contains(e.target as Node)) this.setSoundOpen(false);
+    }, { capture: true, signal });
+    this.elSound.addEventListener('focusout', (e) => {
+      if (e.relatedTarget && !this.elSound.contains(e.relatedTarget as Node)) this.setSoundOpen(false);
+    }, { signal });
   }
 
-  private playlistId(value: string): string | null {
-    const isId = /^[A-Za-z0-9_-]{10,120}$/;
-    if (isId.test(value)) return value;
-    if (!value) return null;
-    try {
-      const url = new URL(value);
-      const hosts = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'];
-      if (url.protocol !== 'https:' || !hosts.includes(url.hostname) || url.username || url.password || url.port) return null;
-      if (url.pathname !== '/playlist' && url.pathname !== '/watch') return null;
-      const id = url.searchParams.get('list');
-      return id && isId.test(id) ? id : null;
-    } catch {
-      return null;
-    }
+  private setSoundOpen(open: boolean): void {
+    window.clearTimeout(this.soundTimer);
+    this.elSound.classList.toggle('open', open);
+    this.q('#btn-sound-more').setAttribute('aria-expanded', String(open));
+  }
+
+  private setVolume(value: number): void {
+    this.volume = Math.max(0, Math.min(1, value));
+    this.music.setVolume(this.volume);
+    (this.q('#ctl-volume') as HTMLInputElement).value = String(this.volume);
+    this.q('#val-volume').textContent = `${Math.round(this.volume * 100)}%`;
+    this.paintRanges();
+  }
+
+  private syncSound(): void {
+    const playing = this.music.on;
+    const button = this.q('#btn-music');
+    const label = playing ? 'Вимкнути музику' : 'Увімкнути музику';
+    if (button.getAttribute('aria-label') === label) return;
+    button.innerHTML = playing ? ICONS.soundOn : ICONS.soundOff;
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.setAttribute('aria-pressed', String(playing));
+  }
+
+  /** The filled part of every slider track follows its value. */
+  private paintRanges(): void {
+    this.root.querySelectorAll<HTMLInputElement>('input[type="range"]').forEach((input) => {
+      const min = Number(input.min);
+      const share = (Number(input.value) - min) / (Number(input.max) - min);
+      input.style.setProperty('--fill', `${Math.round(share * 1000) / 10}%`);
+    });
   }
 
   private setActiveChoice(selector: string, isActive: (button: HTMLButtonElement) => boolean): void {
@@ -881,6 +780,7 @@ export class HudController {
 
   private toggleSheet(sheet: Sheet, close: boolean, trigger?: HTMLButtonElement): void {
     const previous = this.sheetTrigger;
+    if (!close) this.setSoundOpen(false);
     this.openSheet = close ? null : sheet;
     // A sheet opened from another sheet gives focus back to the outer button.
     this.sheetTrigger = close ? null : trigger?.closest('[data-sheet]') ? previous : trigger ?? null;
@@ -920,6 +820,7 @@ export class HudController {
   toggleHud(): void {
     if (this.openSheet) this.toggleSheet(this.openSheet, true);
     if (this.interactCtrl.tool !== 'inspect') this.setTool('inspect');
+    this.setSoundOpen(false);
     this.hudHidden = !this.hudHidden;
     this.root.classList.toggle('hud-hidden', this.hudHidden);
     this.q(this.hudHidden ? '#btn-reveal-hud' : '#btn-pause').focus({ preventScroll: true });
@@ -952,6 +853,7 @@ export class HudController {
     mass.step = stellar ? '0.01' : '0.5';
     mass.value = String(body?.mass ?? 5);
     this.q('#val-mass').textContent = body?.mass.toFixed(4) ?? '—';
+    this.paintRanges();
     mass.closest<HTMLElement>('.control-row')!.style.display = body ? '' : 'none';
     this.q('#gas-title').textContent = hole ? 'Чорна діра й диск' : 'Самогравітація газу';
     for (const id of ['density', 'temp', 'visc', 'doppler', 'feed', 'tidal', 'pw', 'gw']) {
@@ -985,38 +887,34 @@ export class HudController {
     set('timescale', c.timeScale, `${c.timeScale.toFixed(2)}×`);
     (this.q('#ctl-feed') as HTMLInputElement).checked = c.enableAccretionFeed;
     (this.q('#ctl-gw') as HTMLInputElement).checked = c.enableGravitationalWaves;
+    this.paintRanges();
   }
 
   updateTelemetry(fps: number): void {
     const metrics = this.engine.computeMetrics();
     this.elFps.textContent = `${Math.round(fps)}`;
-    this.elFps.className = `metric-value ${fps >= 50 ? 'good' : fps >= 30 ? 'warn' : ''}`;
+    this.elFps.className = 'metric-value ready';
     this.elDrs.textContent = `${Math.round(this.renderer.drsScale * 100)}%`;
     this.elParticles.textContent = metrics.activeParticles.toLocaleString('uk-UA');
     const hole = this.selectedBody?.active && this.selectedBody.kind === 'black_hole'
       ? this.selectedBody : this.engine.bodies.find((b) => b.active && b.kind === 'black_hole');
     this.elMass.parentElement!.style.display = hole ? '' : 'none';
-    this.elMass.textContent = hole ? `${hole.mass.toFixed(4)} · ${hole.absorbedCount}` : '';
+    this.elMass.textContent = hole ? `${hole.mass.toFixed(4)} од. · ${hole.absorbedCount}` : '';
     this.elDrift.textContent = metrics.initialEnergy ? metrics.relativeEnergyDrift.toExponential(2) : '—';
     this.elDrift.className = 'metric-value';
     this.elModel.textContent = !hole ? 'Самогравітація'
       : this.engine.config.usePaczynskiWiita ? 'Пачинський–Віїта' : 'Ньютон';
-    this.elDistance.textContent = `${this.renderer.camera.position.length().toFixed(1)} / ${SCENE_RADIUS}`;
+    this.elDistance.textContent = `${this.renderer.camera.position.length().toFixed(1)} / ${SCENE_RADIUS} од.`;
     this.q('#val-mass').textContent = (this.selectedBody ?? hole)?.mass.toFixed(4) ?? '—';
-
-    if (this.openSheet === 'settings' && !this.q('[data-audio]').hidden) this.syncAudioControls();
-    if (this.fileAudio.isPlaying()) {
-      this.elAudioSeek.value = String(this.fileAudio.getProgress());
-    }
 
     if (this.selectedBody && this.selectedBody.active) {
       const b = this.selectedBody;
       const speed = Math.hypot(b.velX, b.velY, b.velZ);
       this.elInspectorBody.innerHTML = `
-        <div class="inspector-kv"><span>Маса</span><strong>${b.mass.toFixed(4)}</strong></div>
-        <div class="inspector-kv"><span>${b.kind === 'black_hole' ? 'Радіус Rₛ' : 'Радіус'}</span><strong>${b.radius.toFixed(3)}</strong></div>
-        <div class="inspector-kv"><span>Положення</span><strong>${b.posX.toFixed(1)}, ${b.posY.toFixed(1)}, ${b.posZ.toFixed(1)}</strong></div>
-        <div class="inspector-kv"><span>Швидкість</span><strong>${speed.toFixed(3)} (v/c=${(speed / this.engine.config.c).toFixed(2)})</strong></div>
+        <div class="inspector-kv"><span>Маса</span><strong>${b.mass.toFixed(4)} од.</strong></div>
+        <div class="inspector-kv"><span>${b.kind === 'black_hole' ? 'Радіус Rₛ' : 'Радіус'}</span><strong>${b.radius.toFixed(3)} од.</strong></div>
+        <div class="inspector-kv"><span>Положення</span><strong>${b.posX.toFixed(1)}, ${b.posY.toFixed(1)}, ${b.posZ.toFixed(1)} од.</strong></div>
+        <div class="inspector-kv"><span>Швидкість</span><strong>${speed.toFixed(3)} од./с (v/c=${(speed / this.engine.config.c).toFixed(2)})</strong></div>
         ${b.kind === 'black_hole' ? `<div class="inspector-kv"><span>Поглинуто</span><strong>${b.absorbedCount}</strong></div>` : ''}
       `;
     }
@@ -1128,7 +1026,8 @@ export class HudController {
   dispose(): void {
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.clearTimeout(this.revealTimer);
-    this.permissionEvents.abort();
+    window.clearTimeout(this.soundTimer);
+    this.soundEvents.abort();
     this.root.innerHTML = '';
   }
 }

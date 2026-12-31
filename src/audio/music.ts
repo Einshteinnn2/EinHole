@@ -1,0 +1,134 @@
+import { DEFAULT_MUFFLE, DEFAULT_VOLUME, TRACKS } from './tracks.ts';
+
+/** The built-in playlist: quiet, muffled, silent while the scene is paused. */
+export class MusicPlayer {
+  private ctx: AudioContext | null = null;
+  private active = false;
+  private audioEl: HTMLAudioElement | null = null;
+  private mediaNode: MediaElementAudioSourceNode | null = null;
+  /** Position in the playlist; -1 before the first load. */
+  track = -1;
+  onTrackChange: (() => void) | null = null;
+  private filter: BiquadFilterNode | null = null;
+  private gain: GainNode | null = null;
+  private volume = DEFAULT_VOLUME;
+  private wanted = false;
+  private held = false;
+  /** Numbers each start and stop, so a superseded play() is not an error. */
+  private attempt = 0;
+  onStateChange: (() => void) | null = null;
+
+  /** The user turned the music on and the scene does not hold it. */
+  get on(): boolean {
+    return this.wanted && !this.held;
+  }
+
+  private element(): HTMLAudioElement {
+    if (!this.audioEl) {
+      this.audioEl = new Audio();
+      this.audioEl.crossOrigin = 'anonymous';
+      this.audioEl.addEventListener('ended', () => {
+        this.loadTrack(this.track + 1);
+        void this.audioEl?.play();
+      });
+      // A pause from outside the page: headphones, a call, the media notification.
+      this.audioEl.addEventListener('pause', () => {
+        if (this.audioEl?.paused && !this.audioEl.ended && !this.held) this.wanted = false;
+        this.onStateChange?.();
+      });
+      // And the resume. A paused scene stays silent.
+      this.audioEl.addEventListener('play', () => {
+        if (!this.audioEl || this.audioEl.paused) return;
+        if (this.held) this.audioEl.pause();
+        else { this.wanted = true; this.active = true; }
+        this.onStateChange?.();
+      });
+    }
+    return this.audioEl;
+  }
+
+  loadTrack(index: number): void {
+    this.track = (index + TRACKS.length) % TRACKS.length;
+    const el = this.element();
+    el.src = TRACKS[this.track].url;
+    this.onTrackChange?.();
+  }
+
+  setVolume(value: number): void {
+    this.volume = value;
+    if (this.gain) this.gain.gain.value = value;
+    else if (this.audioEl) this.audioEl.volume = value;
+  }
+
+  async start(): Promise<void> {
+    if (!this.audioEl?.src) this.loadTrack(0);
+    const el = this.element();
+    const ctx = this.ensureContext();
+    if (!this.mediaNode) {
+      this.filter = ctx.createBiquadFilter();
+      this.filter.type = 'lowpass';
+      // Heard through the hull: a low-pass between 18 kHz (clear) and 500 Hz (thick wall).
+      this.filter.frequency.value = 18000 * Math.pow(500 / 18000, DEFAULT_MUFFLE);
+      this.gain = ctx.createGain();
+      this.mediaNode = ctx.createMediaElementSource(el);
+      this.mediaNode.connect(this.filter).connect(this.gain).connect(ctx.destination);
+      this.setVolume(this.volume);
+    }
+    // A start by hand overrides a paused scene.
+    const attempt = ++this.attempt;
+    this.wanted = true;
+    this.held = false;
+    // Both calls must start inside the user's gesture, so nothing is awaited between.
+    const resumed = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve();
+    const playing = el.play();
+    this.onStateChange?.();
+    try {
+      await Promise.all([resumed, playing]);
+    } catch (error) {
+      // Our own pause() cancels a song that is still loading: not a failure.
+      if (attempt !== this.attempt || this.held) return;
+      this.wanted = false;
+      this.onStateChange?.();
+      throw error;
+    }
+    if (attempt === this.attempt) this.active = true;
+  }
+
+  /** Silence while the scene is paused; the music returns with it. */
+  hold(held: boolean): void {
+    this.held = held;
+    if (this.wanted && this.audioEl) {
+      if (held) this.audioEl.pause();
+      // Refused only if held or stopped again meanwhile.
+      else void this.audioEl.play().then(() => { this.active = this.wanted; }, () => {});
+    }
+    this.onStateChange?.();
+  }
+
+  stop(): void {
+    this.attempt++;
+    this.wanted = false;
+    this.audioEl?.pause();
+    this.active = false;
+    this.onStateChange?.();
+  }
+
+  isPlaying(): boolean {
+    return this.active && !!this.audioEl && !this.audioEl.paused;
+  }
+
+  private ensureContext(): AudioContext {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    this.ctx ??= new AudioCtx();
+    return this.ctx;
+  }
+
+  dispose(): void {
+    this.stop();
+    void this.ctx?.close();
+    this.ctx = null;
+    this.mediaNode?.disconnect();
+    this.mediaNode = null;
+    this.audioEl = null;
+  }
+}
