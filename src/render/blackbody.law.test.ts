@@ -42,7 +42,7 @@ describe('black body colour', () => {
       reference(k).forEach((v, c) => { worst = Math.max(worst, Math.abs(srgb(rows[i][c] / top) - srgb(v))); });
     });
     console.log('black body colour: worst sRGB channel difference', worst.toFixed(3));
-    // Measured 0.062, in the faint green of 2000 K: the shader uses a curve fit and a 2.2 gamma.
+    // Measured 0.062, in the faint blue of 2000 K: the shader uses a curve fit and a 2.2 gamma.
     expect(worst).toBeLessThan(0.07);
   }, 120_000);
 });

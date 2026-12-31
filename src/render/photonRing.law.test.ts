@@ -1,6 +1,6 @@
 /**
- * @law Light that half-circles a non-spinning hole arrives in a ring just outside the critical
- *      impact parameter b_c = 3√3 M: the lensing ring lies between 5.02 M and 6.17 M.
+ * @law Lensed light of a non-spinning hole piles up around the critical impact parameter b_c = 3√3 M:
+ *      the lensing ring spans 5.02 M to 6.17 M. The engine draws a narrower ring just outside b_c.
  * Source: https://arxiv.org/abs/1906.00873 (Gralla, Holz & Wald 2019)
  */
 import { describe, expect, it } from 'vitest';
