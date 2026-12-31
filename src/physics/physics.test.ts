@@ -379,7 +379,7 @@ describe('Gargantua close passage', () => {
     expect(total).toBeCloseTo(initialMass, 6);
   });
 
-  it('keeps the regularized plunge and breakup below light speed in the live disk', () => {
+  it('keeps the plunge and breakup below light speed in the live disk', () => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'gargantua', 5000);
     const p = engine.particles;
@@ -389,7 +389,7 @@ describe('Gargantua close passage', () => {
     for (const r of [1.1, 2, 3, 4]) {
       const radius = r * bh.radius;
       const v = circularOrbitalSpeed(bh.mass, radius, G, c, true, true);
-      expect(v * v / radius).toBeCloseTo(G * bh.mass / Math.max(2 * bh.radius, radius - bh.radius) ** 2, 9);
+      expect(v * v / radius).toBeCloseTo(G * bh.mass / (radius - bh.radius) ** 2, 9);
     }
     let maxSpeed2 = 0;
     for (let s = 0; s < 960; s++) {
@@ -474,7 +474,7 @@ describe('Gas, recoil and world boundary', () => {
     star.active = false;
     const p = engine.particles;
     p.clear();
-    p.setParticle(0, bh.posX + 3, bh.posY, bh.posZ, -1, 0, 0, 4200, 0.01);
+    p.setParticle(0, bh.posX + 5, bh.posY, bh.posZ, -1, 0, 0, 4200, 0.01); // outside the capture radius, 4
     engine.initializeState();
     const initial = engine.computeMetrics();
     const mass = bh.mass;
@@ -655,15 +655,17 @@ describe('black holes act on each other and on the gas', () => {
       const before = engine.computeMetrics();
       for (let s = 0; s < 1200; s++) engine.step(engine.config.fixedDt);
       const p = engine.particles, bh = engine.bodies[0];
-      let sum = 0;
-      for (let i = 0; i < p.count; i++) {
-        if (p.flags[i]) sum += Math.hypot(p.posX[i] - bh.posX, p.posY[i] - bh.posY, p.posZ[i] - bh.posZ);
-      }
+      const radius = Array.from({ length: p.count }, (_, i) => (p.flags[i]
+        ? Math.hypot(p.posX[i] - bh.posX, p.posY[i] - bh.posY, p.posZ[i] - bh.posZ) : null));
       const after = engine.computeMetrics();
-      return { r: sum / p.aliveCount, dp: Math.abs(after.momentumMag - before.momentumMag) };
+      return { radius, dp: Math.abs(after.momentumMag - before.momentumMag) };
     };
-    const viscous = drift(0.5);
-    expect(viscous.r).toBeLessThan(drift(0).r - 0.1);
+    const viscous = drift(0.5), ideal = drift(0);
+    // The same parcels in both runs: a mean over the survivors of each run would rise when inner gas falls in.
+    const both = viscous.radius.flatMap((r, i) => (r === null || ideal.radius[i] === null ? [] : [[r, ideal.radius[i]!]]));
+    const mean = (k: 0 | 1) => both.reduce((sum, pair) => sum + pair[k], 0) / both.length;
+    console.log('viscous drift in the disk: parcels', both.length, 'radius', mean(0).toFixed(2), 'without viscosity', mean(1).toFixed(2));
+    expect(mean(0)).toBeLessThan(mean(1) - 0.1);
     expect(viscous.dp).toBeLessThan(1e-3);
   }, 60_000);
 

@@ -55,7 +55,7 @@ export interface PhysicsConfig {
   softening: number;
   /** Enable Paczynski-Wiita pseudo-Newtonian potential near black holes (r_ISCO = 3 R_s) */
   usePaczynskiWiita: boolean;
-  /** Absorption threshold in multiples of R_s (default 1.05) */
+  /** Absorption threshold in multiples of R_s (default 2, the marginally bound orbit) */
   absorptionRadiusMul: number;
   /** Supply new gas from an external reservoir after non-tidal capture */
   enableAccretionFeed: boolean;
@@ -114,7 +114,7 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
   c: 5.0,
   softening: 0.05,
   usePaczynskiWiita: true,
-  absorptionRadiusMul: 1.05,
+  absorptionRadiusMul: 2,
   enableAccretionFeed: false,
   enableTidalDisruption: true,
   enableGravitationalWaves: false,
@@ -142,7 +142,6 @@ export function schwarzschildRadius(mass: number, G: number, c: number): number 
 /**
  * Analytical circular orbital speed around mass M at radius r.
  * Under Paczynski-Wiita: a = GM / (r - Rs)^2 = v^2 / r => v = sqrt(GM * r) / (r - Rs)
- * Below 3 Rs the gas force stays at the ISCO value GM / (2 Rs)^2.
  * Under Newtonian: v = sqrt(GM / r)
  */
 export function circularOrbitalSpeed(
@@ -156,7 +155,7 @@ export function circularOrbitalSpeed(
   if (usePaczynskiWiita && isBlackHole) {
     const rs = schwarzschildRadius(centralMass, G, c);
     if (rs <= 0) return 0;
-    const denom = Math.max(r - rs, 2 * rs);
+    const denom = Math.max(r - rs, 0.05 * rs);
     return Math.sqrt(G * centralMass * r) / denom;
   }
   return Math.sqrt((G * centralMass) / Math.max(r, 1e-4));

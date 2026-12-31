@@ -42,8 +42,8 @@ export function createSeededRng(seed: number): () => number {
  * Pure TypeScript, headless-testable gravitational physics engine.
  * - Massive bodies (N <= 16): O(N^2) pairwise Newtonian gravity with symplectic KDK Leapfrog.
  * - Self-gravitating gas (up to 50,000 parcels): KDK Leapfrog with toggleable Paczynski-Wiita
- *   pseudo-Newtonian potential near black holes (exact outside 3 R_s, force held constant inside,
- *   capture at 1.05 R_s).
+ *   pseudo-Newtonian potential near black holes (exact down to 1.05 R_s; gas is captured at 2 R_s,
+ *   or inside 3 R_s when it reaches c).
  */
 /** Mirrored parcel pairs a fully disrupted star breaks into. */
 const DISRUPTION_PAIRS = 1200;
@@ -499,11 +499,6 @@ export class PhysicsEngine {
       const rs = isBH && usePaczynskiWiita ? b.radius : 0;
       const capture2 = isBH ? (b.radius * absorptionRadiusMul) ** 2 : 0;
       const surface2 = isBH ? 0 : b.radius * b.radius;
-      const isco2 = 9 * rs * rs;
-      // Match the PW force continuously to a constant magnitude at
-      // 3 Rs. This regularizes the divergent plunge in this Newtonian
-      // integrator. Outside the ISCO the PW acceleration is unchanged.
-      const interior = rs > 0 ? G / (4 * rs * rs) : 0;
       const x = b.posX, y = b.posY, z = b.posZ, m = b.mass;
       let ax = 0, ay = 0, az = 0;
       for (let i = 0; i < count; i++) {
@@ -514,8 +509,9 @@ export class PhysicsEngine {
         let kernel: number;
         if (rs > 0) {
           const r = Math.sqrt(d2);
-          const dr = r - rs;
-          kernel = d2 < isco2 ? interior / r : G / (r * dr * dr);
+          // Exact down to 1.05 rs; capture keeps gas at 2 rs or farther. The floor only guards r → rs.
+          const dr = Math.max(r - rs, 0.05 * rs);
+          kernel = G / (r * dr * dr);
         } else {
           // Uniform-density stellar interior avoids a point singularity.
           const inv = 1 / Math.sqrt(Math.max(d2, surface2) + eps2);
@@ -650,6 +646,7 @@ export class PhysicsEngine {
     const n = endPair ? count : this.tidal.length;
     let survivingTides = 0;
     const viscosity = this.config.viscosityAlpha;
+    const light2 = this.config.usePaczynskiWiita ? this.config.c ** 2 : Infinity;
     const dragDt = dt * (this.pairStride > 1 ? this.pairStride : 4);
     for (let k = 0; k < n; k++) {
       const i = endPair ? k : this.tidal[k];
@@ -681,7 +678,11 @@ export class PhysicsEngine {
         const d2 = dx * dx + dy * dy + dz * dz;
         if (heat && bh.mass / d2 > pull) { pull = bh.mass / d2; owner = bh; }
         const limit = bh.radius * absorptionRadiusMul;
-        if (d2 <= limit * limit) {
+        // A model limit, not a law: Paczynski-Wiita has no speed limit, so a parcel that reaches
+        // c inside 3 rs is captured. Only unbound parcels can do that outside 2 rs.
+        const superluminal = d2 < 9 * bh.radius ** 2
+          && (vx - bh.velX) ** 2 + (vy - bh.velY) ** 2 + (vz - bh.velZ) ** 2 >= light2;
+        if (d2 <= limit * limit || superluminal) {
           const pm = p.mass[i];
           this.accrete(bh, pm, vx, vy, vz);
           if (enableAccretionFeed && !(flags[i] & PARTICLE_FLAG_TIDAL)) {

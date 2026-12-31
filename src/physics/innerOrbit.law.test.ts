@@ -1,9 +1,9 @@
 /**
  * @law Paczynski-Wiita gas, a = GM / (r − rs)²: circular orbits are stable only outside 3 rs.
- *      The engine holds the force constant inside 3 rs, a deliberate simplification: the exact
- *      plunge passes the speed of light. So a parcel started at 2.5 or 2.9 rs near the
- *      Paczynski-Wiita circular speed moves outward instead of falling in. Starts at 5 and 6 rs
- *      agree; a start at 4 rs dips inside 3 rs and differs.
+ *      A parcel nudged inward inside that radius falls into the hole; outside it, it keeps orbiting.
+ *      The marginally bound orbit is 2 rs: a parcel falling from afar with zero energy and angular
+ *      momentum below 2 rs c reaches it, above it turns back outside. The engine takes a parcel there;
+ *      the reference of the orbit test integrates the fall on to 1.05 rs.
  * Source: https://arxiv.org/abs/0904.0913 (Abramowicz 2009 on the Paczynski-Wiita potential)
  */
 import { describe, expect, it } from 'vitest';
@@ -37,33 +37,51 @@ function simulated(q: number) {
   const p = engine.particles;
   p.setParticle(0, start(q).r, 0, 0, 0, 0, start(q).v, 6000, 0);
   engine.initializeState();
-  let low = q, high = q;
+  let low = q;
   for (let t = 0; t < 40; t += engine.config.fixedDt) {
     engine.step(engine.config.fixedDt);
-    if (!(p.flags[0] & 1)) return { low: 1.05, high };
+    if (!(p.flags[0] & 1)) return 1.05;
     const r = Math.hypot(p.posX[0] - bh.posX, p.posZ[0] - bh.posZ) / RS;
-    low = Math.min(low, r); high = Math.max(high, r);
+    low = Math.min(low, r);
   }
-  return { low, high };
+  return low;
 }
 
-const run = (q: number) => {
-  const expected = reference(q), { low: actual, high } = simulated(q);
-  console.log('start', q, 'rs: closest approach, reference', expected.toFixed(3), 'engine', actual.toFixed(3), 'farthest', high.toFixed(3));
-  return { expected, actual, high };
-};
-
 describe('innermost stable orbit', () => {
-  it.each([5, 6])('a parcel nudged at %d rs orbits as the reference says', (q) => {
-    const { expected, actual } = run(q);
+  it.each([2.5, 2.9, 4, 5, 6])('a parcel nudged at %d rs comes as close as the reference', (q) => {
+    const expected = reference(q), actual = simulated(q);
+    console.log('start', q, 'rs: closest approach, reference', expected.toFixed(3), 'engine', actual.toFixed(3));
     expect(Math.abs(actual / expected - 1)).toBeLessThan(0.02);
   }, 60_000);
+});
 
-  // The known gap, pinned: [start, exact closest, engine closest, engine farthest] in rs.
-  it.each([[2.5, 1.05, 2.5, 7.907], [2.9, 1.05, 2.9, 3.03], [4, 2.761, 2.939, 4]])('nudged at %d rs: known gap', (q, exact, held, far) => {
-    const { expected, actual, high } = run(q);
-    expect(Math.abs(high / far - 1)).toBeLessThan(0.02);
-    expect(Math.abs(expected / exact - 1)).toBeLessThan(0.02);
-    expect(Math.abs(actual / held - 1)).toBeLessThan(0.02);
-  }, 60_000);
+describe('marginally bound orbit', () => {
+  // Zero energy, angular momentum in units of 2 rs c. Turning point from L^2 / 2r^2 = GM / (r - rs).
+  const fall = (l: number) => {
+    const engine = new PhysicsEngine();
+    engine.reset(1);
+    const bh = hole(engine, MASS, 0, 0);
+    const p = engine.particles;
+    const r0 = 8 * RS, momentum = l * 2 * RS * engine.config.c, vt = momentum / r0;
+    p.setParticle(0, r0, 0, 0, -Math.sqrt((2 * MASS) / (r0 - RS) - vt * vt), 0, vt, 6000, 0);
+    engine.initializeState();
+    let low = r0 / RS;
+    for (let t = 0; t < 10 && p.flags[0] & 1; t += engine.config.fixedDt) {
+      low = Math.min(low, Math.hypot(p.posX[0] - bh.posX, p.posZ[0] - bh.posZ) / RS);
+      engine.step(engine.config.fixedDt);
+    }
+    return { low, alive: !!(p.flags[0] & 1) };
+  };
+
+  it('captures a parcel below it and returns one above it', () => {
+    const below = fall(0.95), above = fall(1.05);
+    const b = (1.05 * 2 * RS * 5) ** 2 / (2 * MASS);
+    const turn = (b + Math.sqrt(b * b - 4 * b * RS)) / 2 / RS;
+    console.log('below: captured at', below.low.toFixed(3), 'rs; above: turns at', above.low.toFixed(3), 'rs, reference', turn.toFixed(3));
+    expect(below.alive).toBe(false);
+    expect(below.low).toBeGreaterThan(2);
+    expect(below.low).toBeLessThan(2.1);
+    expect(above.alive).toBe(true);
+    expect(Math.abs(above.low / turn - 1)).toBeLessThan(0.02);
+  });
 });

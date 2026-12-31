@@ -390,12 +390,13 @@ export function loadScenePreset(
   const mB = 11.0;
   const M = mA + mB;
 
-  // A bound ellipse, met on the way in: a = 20, e = 0.45, 22 apart. The holes pass 11
+  // A bound ellipse, met on the way in: a = 26, e = 0.45, 28 apart. The holes pass 14.3
   // apart, inside both disks, so each pass tears tails and bridges out. A
   // closer pass swallows most of the gas. Gravitational waves end it in a merger.
-  // The disks start at 8 rs: at 5 rs the gas already sits at the capture threshold,
-  // and any pull from the companion drops it into its hole.
-  const e = 0.45, far = 22, p = 20 * (1 - e * e);
+  // The disks start at 11 rs: gas disturbed closer in falls past the marginally
+  // bound orbit and is lost. The second disk counter-rotates, as colliding disks
+  // may: it keeps its shape while the first one throws the tail.
+  const e = 0.45, far = 28, p = 26 * (1 - e * e);
   const anomaly = -Math.acos((p / far - 1) / e);
   const speed = Math.sqrt((engine.config.G * M) / p);
   const radial = speed * e * Math.sin(anomaly);
@@ -445,7 +446,7 @@ export function loadScenePreset(
     diskNormalZ: -0.22,
     diskInnerMul: 2.6,
     diskOuterMul: 8.5,
-    spin: 0.78,
+    spin: -0.78,
   })!;
 
   const countA = Math.floor(clampedCount * 0.56);
@@ -457,8 +458,8 @@ export function loadScenePreset(
     countA,
     { x: coreA.posX, y: coreA.posY, z: coreA.posZ, vx: coreA.velX, vy: coreA.velY, vz: coreA.velZ, mass: coreA.mass, isBH: true },
     [coreA.diskNormalX, coreA.diskNormalY, coreA.diskNormalZ],
-    coreA.radius * 8,
-    18.0,
+    coreA.radius * 11,
+    19.5,
     0.5,
     1,
     rng,
@@ -471,10 +472,10 @@ export function loadScenePreset(
     countB,
     { x: coreB.posX, y: coreB.posY, z: coreB.posZ, vx: coreB.velX, vy: coreB.velY, vz: coreB.velZ, mass: coreB.mass, isBH: true },
     [coreB.diskNormalX, coreB.diskNormalY, coreB.diskNormalZ],
-    coreB.radius * 8,
-    15.0,
+    coreB.radius * 11,
+    16.0,
     0.45,
-    1,
+    -1,
     rng,
     5400, 0.44
   );
