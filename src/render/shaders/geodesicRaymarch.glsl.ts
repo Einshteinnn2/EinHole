@@ -34,6 +34,7 @@ uniform float uLightSpeed;
 uniform float uBhGM[4];
 uniform highp sampler2D uDiskGas; // simulated column density, single hole only
 uniform vec4 uStarPosRadius;     // w = 0 when rendering ordinary body meshes
+uniform float uStarGone;         // > 0: only the glow of a released star remains
 uniform vec4 uStarAxisStretch;
 uniform vec4 uStarVelocityTemp;
 
@@ -311,7 +312,7 @@ float starIntersection(vec3 pos, vec3 segment) {
     starMiss = length(nearest) / uStarPosRadius.w;
     starOffset = nearest;
   }
-  if (dot(nearest, nearest) > radius2) return 2.0;
+  if (uStarGone > 0.0 || dot(nearest, nearest) > radius2) return 2.0;
   vec3 offset = p + closest * v;
   return max(0.0, closest - sqrt(max(0.0, radius2 - dot(offset, offset)) / a));
 }
@@ -587,8 +588,8 @@ void main() {
   if (traceStar && starMiss < 1e3) {
     float rays = 0.75 + 0.5 * noise3D(normalize(starOffset) * 7.0 + uTime * 0.4);
     accumLight += blackbodyRGB(uStarVelocityTemp.w * 1.25)
-                * (1.1 * exp(-max(starMiss - 1.0, 0.0) * 2.4 * rays) * step(1.0, starMiss)
-                   + 0.10 / (1.0 + starMiss * starMiss * 0.3));
+                * (1.1 * exp(-max(starMiss - 1.0, 0.0) * 2.4 * rays) * max(step(1.0, starMiss), uStarGone)
+                   + 0.10 / (1.0 + starMiss * starMiss * 0.3)) * (1.0 - uStarGone);
   }
   // One hole: the pixel average already holds the part of a pixel that is shadow.
   if (!captured || (uBhCount == 1 && !starVisible)) accumLight += transmittance * photonRing(rayDir);
