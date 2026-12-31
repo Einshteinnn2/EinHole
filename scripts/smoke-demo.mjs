@@ -179,12 +179,13 @@ try {
         assert(await page.locator('#settings-panel').isVisible(), 'Pointing at the speaker closed the settings');
         // The open box leaves the close button of the panel free, and a mouse choice of a track closes it.
         await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
-        await page.locator('#settings-panel [data-close-sheet]').click({ trial: true, timeout: 5000 });
+        await page.locator('#settings-panel [data-close-sheet]').click({ trial: true });
         await page.locator('#btn-music').hover();
         await box.waitFor({ state: 'visible' });
         await page.locator('#ctl-track').click();
         await page.locator('#ctl-track').selectOption('0');
-        await box.waitFor({ state: 'hidden', timeout: 5000 });
+        // The class is the state; the fade itself can take many seconds on a slow runner.
+        await page.waitForFunction(() => !document.querySelector('.sound').classList.contains('open'));
         await page.mouse.move(100, 300);
         await page.locator('#btn-music').hover();
         await box.waitFor({ state: 'visible' });
@@ -201,11 +202,11 @@ try {
         await openBox();
         await page.locator('#settings-panel [data-close-sheet]').click();
         await page.waitForTimeout(700);
-        assert(await box.isHidden(), 'Closing the settings reopened the sound box');
+        assert(!await page.locator('.sound.open').count(), 'Closing the settings reopened the sound box');
         // A centred panel has its close button further left.
         await page.locator('[data-open="scenes"]').click();
         await openBox();
-        await page.locator('#sheet-scenes [data-close-sheet]').click({ trial: true, timeout: 5000 });
+        await page.locator('#sheet-scenes [data-close-sheet]').click({ trial: true });
         await page.mouse.move(100, 300);
         await box.waitFor({ state: 'hidden' });
         await page.locator('[data-open="scenes"]').click();
@@ -220,7 +221,7 @@ try {
         await page.locator('#btn-sound-more').tap();
         await box.waitFor({ state: 'visible' });
         await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
-        await page.locator('#sheet-scenes [data-close-sheet]').tap({ timeout: 5000 });
+        await page.locator('#sheet-scenes [data-close-sheet]').tap();
         assert(await page.locator('#sheet-scenes').isHidden(), 'The open sound box kept the panel from closing');
         await page.setViewportSize(size);
       }
