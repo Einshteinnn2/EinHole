@@ -712,7 +712,10 @@ export class HudController {
         if (!this.q('#sound-box').contains(document.activeElement)) this.setSoundOpen(false);
       }, 500);
     }, { signal });
-    more.addEventListener('click', () => this.setSoundOpen(!this.elSound.classList.contains('open')));
+    // A mouse has already opened the box by pointing, so its click must not close it.
+    more.addEventListener('click', (e) => {
+      this.setSoundOpen((e as PointerEvent).pointerType === 'mouse' || !this.elSound.classList.contains('open'));
+    });
     window.addEventListener('pointerdown', (e) => {
       if (!this.elSound.contains(e.target as Node)) this.setSoundOpen(false);
     }, { capture: true, signal });
