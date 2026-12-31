@@ -296,6 +296,9 @@ vec3 inverseTide(vec3 v) {
 
 // First intersection as a fraction of this curved ray's short chord.
 // Projecting to the closest point avoids subtracting large squared lengths.
+float starMiss;  // closest approach of the bent ray to the star, in stellar radii
+vec3 starOffset; // from the star to that point
+
 float starIntersection(vec3 pos, vec3 segment) {
   vec3 p = inverseTide(pos - uStarPosRadius.xyz);
   vec3 v = inverseTide(segment);
@@ -303,6 +306,11 @@ float starIntersection(vec3 pos, vec3 segment) {
   float closest = -dot(p, v) / a;
   vec3 nearest = p + clamp(closest, 0.0, 1.0) * v;
   float radius2 = uStarPosRadius.w * uStarPosRadius.w;
+  // Only what lies ahead counts: looking away from the star, the camera is not an approach.
+  if (closest > 0.0 && dot(nearest, nearest) < starMiss * starMiss * radius2) {
+    starMiss = length(nearest) / uStarPosRadius.w;
+    starOffset = nearest;
+  }
   if (dot(nearest, nearest) > radius2) return 2.0;
   vec3 offset = p + closest * v;
   return max(0.0, closest - sqrt(max(0.0, radius2 - dot(offset, offset)) / a));
@@ -473,6 +481,8 @@ void main() {
   captured = false;
   escaped = uBhCount == 0;
   starVisible = false;
+  starMiss = 1e4;
+  starOffset = vec3(1.0);
 
   // A static observer measures the local direction. Convert it to spatial
   // derivatives with respect to the affine parameter at unit energy.
@@ -489,7 +499,9 @@ void main() {
     // photon sphere only the outward escape cone reaches the sky.
     bool inCone = dot(transverse, transverse) * d * d < 6.75 * rs * rs;
     captured = d > 1.5 * rs ? cosine < 0.0 && inCone : cosine <= 0.0 || !inCone;
-    if (captured) horizonDist = d - rs;
+    // Matter stays visible up to the near side of the horizon, or up to the
+    // hole's plane for rays that wrap around it first.
+    if (captured) horizonDist = max(d - rs, -d * cosine - sqrt(max(0.0, rs * rs - d * d * (1.0 - cosine * cosine))));
   }
 
   for (int stepIdx = 0; stepIdx < 192; ++stepIdx) {
@@ -570,17 +582,13 @@ void main() {
   // Sampled outside the branch so the cube map keeps valid mip derivatives.
   vec3 sky = sampleSky(normalize(vel), dot(normalize(vel), rayDir));
   if (escaped) accumLight += transmittance * sky;
-  // Stellar corona: light scattered around the photosphere along the view ray.
-  if (traceStar) {
-    vec3 toStar = uStarPosRadius.xyz - uCamPos;
-    float along = dot(toStar, rayDir);
-    float miss = length(toStar - rayDir * along) / uStarPosRadius.w;
-    if (along > 0.0 && along < horizonDist) {
-      float rays = 0.75 + 0.5 * noise3D(normalize(rayDir * along - toStar) * 7.0 + uTime * 0.4);
-      accumLight += blackbodyRGB(uStarVelocityTemp.w * 1.25)
-                  * (1.1 * exp(-max(miss - 1.0, 0.0) * 2.4 * rays) * step(0.9, miss)
-                     + 0.10 / (1.0 + miss * miss * 0.3));
-    }
+  // Stellar corona: light scattered around the photosphere. It follows the bent
+  // ray, so it surrounds the star where the star is seen.
+  if (traceStar && starMiss < 1e3) {
+    float rays = 0.75 + 0.5 * noise3D(normalize(starOffset) * 7.0 + uTime * 0.4);
+    accumLight += blackbodyRGB(uStarVelocityTemp.w * 1.25)
+                * (1.1 * exp(-max(starMiss - 1.0, 0.0) * 2.4 * rays) * step(1.0, starMiss)
+                   + 0.10 / (1.0 + starMiss * starMiss * 0.3));
   }
   // One hole: the pixel average already holds the part of a pixel that is shadow.
   if (!captured || (uBhCount == 1 && !starVisible)) accumLight += transmittance * photonRing(rayDir);
