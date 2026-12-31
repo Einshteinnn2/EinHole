@@ -291,12 +291,8 @@ void main() {
     float e2 = u * u + v * v;
     float fade = 1.0 - smoothstep(0.12, 0.25, max(e2, r2));
     float tau = vDepth * exp(-13.0 * e2) * fade * uOpacity * (1.0 - smoothstep(0.7, 1.0, vAge / uDebrisLife));
-    // Gas that has just left the star shows its surface: the star's temperature
-    // (the parcel holds 1.35 x it) and brightness. The hotter inside shows as the
-    // cloud comes apart over about a dynamical time, then it cools towards embers.
-    float young = 1.0 - smoothstep(0.0, 4.0, vAge);
-    float temperature = mix(mix(vTemp, 3000.0, clamp(vAge / 9.0, 0.0, 1.0)), vTemp / 1.35, young);
-    vec3 source = blackbodyRGB(temperature) * mix(DEBRIS_SOURCE, 1.5, young) * vShift;
+    // Stellar gas cools from its breakup temperature towards embers.
+    vec3 source = blackbodyRGB(mix(vTemp, 3000.0, clamp(vAge / 9.0, 0.0, 1.0))) * DEBRIS_SOURCE * vShift;
     outColor = debrisLight(tau, source);
     return;
   }
