@@ -25,7 +25,7 @@ uniform float uLightSpeed;
 uniform float uDopplerStrength;
 uniform float uMeanMass;
 uniform vec2 uResolution;
-uniform float uHalo; // 1: soft gas glow pass, so torn streams read as continuous gas
+uniform float uHalo; // 1: soft glow pass for disk gas
 uniform float uHideDisk; // 1: the graphics-card gas draws the disks, keep only debris
 uniform vec4 uDiskSlab;  // single hole: disk normal and outer radius of its ray-traced gas
 uniform vec2 uDiskSheet; // its half-height, and how strongly it shows (0..1)
@@ -166,7 +166,6 @@ void main() {
     // Stripped stellar plasma: stretched along its motion, spreading with age.
     float expansion = 1.0 + 0.12 * min(aGas.z, 6.0);
     spread = 4.0 * expansion;
-    vEmission = (0.24 / (expansion * expansion) + 0.05) * (1.0 - smoothstep(0.7, 1.0, aGas.z / uDebrisLife));
     vec4 ahead = projectionMatrix * modelViewMatrix * vec4(displacedPos + aVelocity * 0.16, 1.0);
     vec2 flow = (ahead.xy / ahead.w - gl_Position.xy / gl_Position.w) * vec2(uAspect, 1.0);
     float speed = length(flow);

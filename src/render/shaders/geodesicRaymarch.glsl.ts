@@ -306,7 +306,8 @@ float starIntersection(vec3 pos, vec3 segment) {
   float closest = -dot(p, v) / a;
   vec3 nearest = p + clamp(closest, 0.0, 1.0) * v;
   float radius2 = uStarPosRadius.w * uStarPosRadius.w;
-  if (dot(nearest, nearest) < starMiss * starMiss * radius2) {
+  // Only what lies ahead counts: looking away from the star, the camera is not an approach.
+  if (closest > 0.0 && dot(nearest, nearest) < starMiss * starMiss * radius2) {
     starMiss = length(nearest) / uStarPosRadius.w;
     starOffset = nearest;
   }

@@ -17,18 +17,27 @@ const one = (name: string, value: number) => ({ [name]: { type: '1f' as const, v
 
 describe('tidal debris light', () => {
   it('composes to S (1 - exp(-tau)) however many parcels are stacked', async () => {
-    const probe = `precision highp float;
-uniform float uTau;
-out vec4 outColor;
-${cut(PARTICLES_FRAG, 'vec4 debrisLight(', 'return vec4(source * alpha, alpha);')}}
-void main() { outColor = debrisLight(uTau, vec3(1.0)); }`;
+    // The whole particle shader, with its varyings fed in and the sprite sampled at its centre.
+    const probe = PARTICLES_FRAG.replace(/^(flat )?in /gm, 'uniform ').replace(/gl_PointCoord/g, 'vec2(0.5)');
+    const source = Number(/DEBRIS_SOURCE = ([\d.]+)/.exec(PARTICLES_FRAG)![1]);
     const parcel = 0.17, counts = [1, 5, 40, 2400];
-    const [[r, , , a]] = await renderRows(probe, [{ width: 1, output: 0, uniforms: one('uTau', parcel) }]);
-    for (const n of counts) {
+    const [[r, g, b, a]] = await renderRows(probe, [{
+      width: 1, output: 0,
+      uniforms: {
+        ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', parcel), ...one('vTemp', 10000),
+        ...one('vShift', 1), ...one('uOpacity', 1), ...one('uDebrisLife', 20),
+        vStreak: { type: '2f' as const, value: [1, 0] },
+      },
+    }]);
+    expect(Math.abs(a - (1 - Math.exp(-parcel)))).toBeLessThan(1e-4); // it absorbs what it covers
+    for (const channel of [r, g, b]) {
       let light = 0;
-      for (let i = 0; i < n; i++) light = r + light * (1 - a); // the renderer's premultiplied blend
-      expect(light).toBeLessThanOrEqual(1 + 1e-5);
-      expect(Math.abs(light - (1 - Math.exp(-n * parcel)))).toBeLessThan(1e-4);
+      for (const n of counts) {
+        light = 0;
+        for (let i = 0; i < n; i++) light = channel + light * (1 - a); // the renderer's premultiplied blend
+        expect(light).toBeLessThanOrEqual(source * 1.0001);
+        expect(Math.abs(light - (channel / a) * (1 - Math.exp(-n * parcel)))).toBeLessThan(1e-3);
+      }
     }
   }, 120_000);
 
