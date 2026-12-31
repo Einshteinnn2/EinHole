@@ -320,7 +320,8 @@ export class CameraController {
     this.keys.delete(e.code);
   }
 
-  update(dt: number): void {
+  /** `drift`: the slow turn of an idle view. A paused scene stands still. */
+  update(dt: number, drift = true): void {
     const safeDt = Math.min(dt, 0.05);
     const damp = 1 - Math.exp(-8.5 * safeDt);
     // Follow fast bodies and focus changes at a bounded speed.
@@ -335,7 +336,7 @@ export class CameraController {
         this.spinTheta *= decay;
         this.spinPhi *= decay;
         this.idleTime += safeDt;
-        if (this.idleTime > 6) this.desiredTheta += 0.004 * safeDt;
+        if (drift && this.idleTime > 6) this.desiredTheta += 0.004 * safeDt;
       }
       this.radius += (this.desiredRadius - this.radius) * damp;
       this.theta += (this.desiredTheta - this.theta) * damp;
