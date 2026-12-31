@@ -1,8 +1,9 @@
 /**
  * @law Paczynski-Wiita gas, a = GM / (r − rs)²: circular orbits are stable only outside 3 rs.
  *      The engine holds the force constant inside 3 rs, a deliberate simplification: the exact
- *      plunge passes the speed of light. So a parcel nudged inside 3 rs drifts outward instead of
- *      falling in. Starts at 5 and 6 rs agree; a start at 4 rs dips inside 3 rs and differs.
+ *      plunge passes the speed of light. So a parcel started at 2.5 or 2.9 rs near the
+ *      Paczynski-Wiita circular speed moves outward instead of falling in. Starts at 5 and 6 rs
+ *      agree; a start at 4 rs dips inside 3 rs and differs.
  * Source: https://arxiv.org/abs/0904.0913 (Abramowicz 2009 on the Paczynski-Wiita potential)
  */
 import { describe, expect, it } from 'vitest';
@@ -11,7 +12,7 @@ import { hole } from './law.fixture.ts';
 
 const MASS = 25, RS = 2; // G = 1, c = 5
 
-/** Closest approach, in rs, of a parcel started 2% slower than the circular speed. */
+/** Initial radius and speed at q rs: 2% below the Paczynski-Wiita circular speed. */
 const start = (q: number) => ({ r: q * RS, v: (0.98 * Math.sqrt(MASS * q * RS)) / (q * RS - RS) });
 
 /** Independent integrator: fixed tiny step, the unmodified potential, capture at 1.05 rs. */
