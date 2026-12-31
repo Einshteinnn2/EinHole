@@ -54,6 +54,10 @@ const MERGE_AT = 0.3;
 
 /** Simulated seconds in which colliding parcels lose most relative motion. */
 const COLLISION_TIME = 0.8;
+/** CPU time a frame may spend on physics; leaves drawing room at 60 frames a second. */
+const STEP_BUDGET_MS = 12;
+/** Ten times speed at 60 frames a second. The GPU gas follows at most 0.2 s a frame. */
+const MAX_SUBSTEPS = 20;
 
 /**
  * The new hole's horizon swings as cos(ωt)·e^(-t/τ): the fundamental
@@ -90,6 +94,11 @@ export class PhysicsEngine {
   targetParticleCount = DEFAULT_PARTICLE_COUNT;
 
   private accumulator = 0;
+  /** Milliseconds clock of the physics time budget. */
+  now: () => number = () => performance.now();
+  /** Smoothed physics milliseconds and steps of a frame. */
+  private frameMs = 0;
+  private frameSteps = 0;
   private initialEnergy = 0;
   private energyInitialized = false;
   private nextBodyId = 1;
@@ -247,15 +256,25 @@ export class PhysicsEngine {
 
     const dt = this.config.fixedDt;
     let steps = 0;
-    const maxSubsteps = this.particles.count > 4096 ? 6 : 16;
+    // These many steps always run; a count alone held large scenes at 3x
+    // whatever the speed slider said. More follow while the average frame has
+    // time for them: the average, because the gas solve costs a burst now and then.
+    const sure = this.particles.count > 4096 ? 6 : 16;
+    const fits = this.frameSteps ? Math.floor(STEP_BUDGET_MS * this.frameSteps / Math.max(this.frameMs, 1e-9)) : 0;
+    const limit = Math.max(sure, Math.min(MAX_SUBSTEPS, fits));
+    const start = this.now();
 
-    while (this.accumulator >= dt && steps < maxSubsteps) {
+    while (this.accumulator >= dt && steps < limit) {
       this.step(dt);
       this.accumulator -= dt;
       steps++;
     }
-    if (this.accumulator > dt * maxSubsteps) {
-      this.accumulator = dt * maxSubsteps;
+    if (steps) {
+      this.frameMs += 0.05 * (this.now() - start - this.frameMs);
+      this.frameSteps += 0.05 * (steps - this.frameSteps);
+    }
+    if (this.accumulator > dt * sure) {
+      this.accumulator = dt * sure;
     }
     return steps;
   }
