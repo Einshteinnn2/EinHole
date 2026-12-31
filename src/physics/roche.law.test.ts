@@ -1,7 +1,7 @@
 /**
  * @law Fluid Roche limit: a self-gravitating fluid body loses matter inside
  *      d = 2.455 R (M/m)^(1/3) and keeps it outside.
- *      The engine uses 2.44 (the textbook rounding), 0.6% inside Chandrasekhar's value, which is for a
+ *      The engine uses 2.44 (Roche's classical approximate value), 0.6% inside Chandrasekhar's value, which is for a
  *      star in a synchronous circular orbit. This test holds a star at rest and brackets ±2%.
  * Source: https://doi.org/10.1086/147716 (Chandrasekhar 1963, Roche ellipsoids)
  */
