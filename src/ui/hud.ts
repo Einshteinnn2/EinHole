@@ -678,10 +678,17 @@ export class HudController {
     });
     this.music.onStateChange = () => this.syncSound();
     this.music.onTrackChange = () => { track.value = String(this.music.track); };
+    // A mouse choice closes the box. Keyboard arrows also fire change, so they keep it open.
+    let mouseChoice = false;
+    track.addEventListener('pointerdown', (e) => { mouseChoice = e.pointerType === 'mouse'; });
+    track.addEventListener('keydown', () => { mouseChoice = false; });
     track.addEventListener('change', () => {
       this.cb.onSoundChosen();
       this.music.loadTrack(Number(track.value));
       void this.playMusic();
+      if (!mouseChoice) return;
+      track.blur();
+      this.setSoundOpen(false);
     });
     slider.addEventListener('input', () => this.setVolume(Number(slider.value)));
     // A mouse drag must not keep the focus, or the box would stay open after it.

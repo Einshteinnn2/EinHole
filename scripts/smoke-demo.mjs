@@ -168,6 +168,7 @@ try {
       await page.locator('#ctl-track').selectOption('2');
       assert(await page.evaluate(() => window.musicSource().includes('401a9265')), `${name}: the track did not change`);
       await music(true);
+      assert(await box.isVisible(), `${name}: a track chosen without a mouse closed the box`);
       await page.keyboard.press('Escape');
       await box.waitFor({ state: 'hidden' });
       if (name === 'desktop') {
@@ -176,6 +177,18 @@ try {
         await page.locator('#btn-music').hover();
         await box.waitFor({ state: 'visible' });
         assert(await page.locator('#settings-panel').isVisible(), 'Pointing at the speaker closed the settings');
+        // The open box leaves the close button of the panel free, and a mouse choice of a track closes it.
+        await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
+        await page.locator('#settings-panel [data-close-sheet]').click({ trial: true, timeout: 5000 });
+        await page.locator('#btn-music').hover();
+        await box.waitFor({ state: 'visible' });
+        await page.locator('#ctl-track').click();
+        await page.locator('#ctl-track').selectOption('0');
+        await box.waitFor({ state: 'hidden', timeout: 5000 });
+        await page.mouse.move(100, 300);
+        await page.locator('#btn-music').hover();
+        await box.waitFor({ state: 'visible' });
+        await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
         await page.mouse.click(at(0.5).x, at(0.5).y);
         await page.mouse.move(100, 300);
         await box.waitFor({ state: 'hidden' });
