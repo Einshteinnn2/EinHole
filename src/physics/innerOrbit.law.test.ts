@@ -1,0 +1,65 @@
+/**
+ * @law Paczynski-Wiita gas, a = GM / (r − rs)²: circular orbits are stable only outside 3 rs.
+ *      The engine holds the force constant inside 3 rs, a deliberate simplification: the exact
+ *      plunge passes the speed of light. So parcels there stay where the exact law lets them fall.
+ * Source: https://arxiv.org/abs/0904.0913 (Abramowicz 2009 on the Paczynski-Wiita potential)
+ */
+import { describe, expect, it } from 'vitest';
+import { PhysicsEngine } from './engine.ts';
+import { hole } from './law.fixture.ts';
+
+const MASS = 25, RS = 2; // G = 1, c = 5
+
+/** Closest approach, in rs, of a parcel started 2% slower than the circular speed. */
+const start = (q: number) => ({ r: q * RS, v: (0.98 * Math.sqrt(MASS * q * RS)) / (q * RS - RS) });
+
+/** Independent integrator: fixed tiny step, the unmodified potential, capture at 1.05 rs. */
+function reference(q: number) {
+  let x = start(q).r, z = 0, vx = 0, vz = start(q).v, low = q;
+  const dt = 1e-4;
+  for (let t = 0; t < 40 && low > 1.05; t += dt) {
+    for (const half of [true, false]) {
+      const r = Math.hypot(x, z), k = (dt / 2) * (MASS / (r * (r - RS) ** 2));
+      vx -= k * x; vz -= k * z;
+      if (half) { x += dt * vx; z += dt * vz; }
+    }
+    low = Math.min(low, Math.hypot(x, z) / RS);
+  }
+  return Math.max(low, 1.05);
+}
+
+function simulated(q: number) {
+  const engine = new PhysicsEngine();
+  engine.reset(1);
+  const bh = hole(engine, MASS, 0, 0);
+  const p = engine.particles;
+  p.setParticle(0, start(q).r, 0, 0, 0, 0, start(q).v, 6000, 0);
+  engine.initializeState();
+  let low = q;
+  for (let t = 0; t < 40; t += engine.config.fixedDt) {
+    engine.step(engine.config.fixedDt);
+    if (!(p.flags[0] & 1)) return 1.05;
+    low = Math.min(low, Math.hypot(p.posX[0] - bh.posX, p.posZ[0] - bh.posZ) / RS);
+  }
+  return low;
+}
+
+const run = (q: number) => {
+  const expected = reference(q), actual = simulated(q);
+  console.log('start', q, 'rs: closest approach, reference', expected.toFixed(3), 'engine', actual.toFixed(3));
+  return { expected, actual };
+};
+
+describe('innermost stable orbit', () => {
+  it.each([5, 6])('a parcel nudged at %d rs orbits as the reference says', (q) => {
+    const { expected, actual } = run(q);
+    expect(Math.abs(actual / expected - 1)).toBeLessThan(0.02);
+  }, 60_000);
+
+  // The known gap, pinned: [start, exact closest approach, engine closest approach] in rs.
+  it.each([[2.5, 1.05, 2.5], [2.9, 1.05, 2.9], [4, 2.761, 2.939]])('nudged at %d rs: known gap', (q, exact, held) => {
+    const { expected, actual } = run(q);
+    expect(Math.abs(expected / exact - 1)).toBeLessThan(0.02);
+    expect(Math.abs(actual / held - 1)).toBeLessThan(0.02);
+  }, 60_000);
+});
