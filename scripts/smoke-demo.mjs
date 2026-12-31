@@ -105,6 +105,17 @@ try {
     await page.locator('#btn-pause').click();
     await music(true);
 
+    // A still camera: pause, end the fly-in with one wheel step, wait until it settles.
+    const distance = async () => parseFloat(await page.locator('#tel-distance').textContent());
+    await page.locator('#btn-pause').click();
+    await page.locator('#viewport').dispatchEvent('wheel', { deltaY: 1, bubbles: true, cancelable: true });
+    await page.waitForFunction(() => {
+      const now = parseFloat(document.querySelector('#tel-distance').textContent);
+      const still = Math.abs(now - window.lastDistance) < 0.2;
+      window.lastDistance = now;
+      return still;
+    }, null, { polling: 2000, timeout: 90_000 });
+
     // The sound box: opens by mouse, touch and keyboard; volume by drag or wheel.
     const box = page.locator('#sound-box');
     const volume = async () => Number(await page.locator('#ctl-volume').inputValue());
@@ -130,8 +141,10 @@ try {
     const dragged = await volume();
     assert(dragged > 0.7, `${name}: drag left the volume at ${dragged}`);
     // Wheel notches and small trackpad steps change the volume, not the camera.
-    const distance = () => page.locator('#tel-distance').textContent();
-    await page.waitForTimeout(1500);
+    await page.evaluate(() => {
+      window.leakedWheels = 0;
+      window.addEventListener('wheel', () => { window.leakedWheels++; });
+    });
     const before = await distance();
     await page.locator('#ctl-volume').dispatchEvent('wheel', { deltaY: 200, bubbles: true, cancelable: true });
     for (let i = 0; i < 25; i++) await page.locator('#ctl-volume').dispatchEvent('wheel', { deltaY: 4, bubbles: true, cancelable: true });
@@ -142,7 +155,9 @@ try {
       await page.waitForFunction((v) => Number(document.querySelector('#ctl-volume').value) > v, dragged - 0.3);
     }
     await page.waitForTimeout(1500);
-    assert.equal(await distance(), before, `${name}: scrolling over the volume moved the camera`);
+    assert.equal(await page.evaluate(() => window.leakedWheels), 0, `${name}: a wheel over the volume reached the page`);
+    // One wheel step on the scene moves it by a quarter of this distance.
+    assert(Math.abs(await distance() - before) < 2, `${name}: scrolling over the volume moved the camera`);
     await page.locator('#ctl-volume').focus();
     const keyed = await volume();
     await page.keyboard.press('ArrowLeft');
@@ -175,6 +190,8 @@ try {
     await box.waitFor({ state: 'visible' });
     await page.keyboard.press('Enter');
     await box.waitFor({ state: 'hidden' });
+
+    await page.locator('#btn-pause').click();
 
     // A new body does not cover the scene with its numbers.
     await page.locator('[data-open="create"]').click();
