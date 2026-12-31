@@ -369,6 +369,8 @@ input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 1.5px s
     max-height: min(52dvh, calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-stack) - 70px));
   }
   .ui-select { font-size: 16px; }
+  /* Narrow screens: every panel is full width, so the box steps left beside all of them. */
+  #hud-root.sheet-open .sound-box { right: 52px; width: min(272px, calc(100vw - var(--edge-left) - var(--edge-right) - 52px)); }
 }
 
 @media (max-height: 400px) {

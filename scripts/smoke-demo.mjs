@@ -215,6 +215,13 @@ try {
         await page.setViewportSize({ width: 320, height: 640 });
         const side = await box.evaluate((el) => el.getBoundingClientRect().left);
         assert(side >= 0, `The sound box starts ${side}px off the screen`);
+        // Here the centred panels are full width, so their close button is under the box too.
+        await page.locator('[data-open="scenes"]').click();
+        await page.locator('#btn-sound-more').tap();
+        await box.waitFor({ state: 'visible' });
+        await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
+        await page.locator('#sheet-scenes [data-close-sheet]').tap({ timeout: 5000 });
+        assert(await page.locator('#sheet-scenes').isHidden(), 'The open sound box kept the panel from closing');
         await page.setViewportSize(size);
       }
       await page.locator('#btn-sound-more').focus();
