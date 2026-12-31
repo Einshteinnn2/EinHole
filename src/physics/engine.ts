@@ -42,7 +42,8 @@ export function createSeededRng(seed: number): () => number {
  * Pure TypeScript, headless-testable gravitational physics engine.
  * - Massive bodies (N <= 16): O(N^2) pairwise Newtonian gravity with symplectic KDK Leapfrog.
  * - Self-gravitating gas (up to 50,000 parcels): KDK Leapfrog with toggleable Paczynski-Wiita
- *   pseudo-Newtonian potential near black holes (reproducing r_ISCO = 3 R_s and capture at 1.05 R_s).
+ *   pseudo-Newtonian potential near black holes (exact outside 3 R_s, force held constant inside,
+ *   capture at 1.05 R_s).
  */
 /** Mirrored parcel pairs a fully disrupted star breaks into. */
 const DISRUPTION_PAIRS = 1200;
