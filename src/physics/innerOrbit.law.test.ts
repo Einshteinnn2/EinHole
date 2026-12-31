@@ -1,7 +1,8 @@
 /**
  * @law Paczynski-Wiita gas, a = GM / (r − rs)²: circular orbits are stable only outside 3 rs.
  *      The engine holds the force constant inside 3 rs, a deliberate simplification: the exact
- *      plunge passes the speed of light. So parcels there stay where the exact law lets them fall.
+ *      plunge passes the speed of light. So a parcel nudged inside 3 rs drifts outward instead of
+ *      falling in. Starts at 5 and 6 rs agree; a start at 4 rs dips inside 3 rs and differs.
  * Source: https://arxiv.org/abs/0904.0913 (Abramowicz 2009 on the Paczynski-Wiita potential)
  */
 import { describe, expect, it } from 'vitest';
@@ -35,19 +36,20 @@ function simulated(q: number) {
   const p = engine.particles;
   p.setParticle(0, start(q).r, 0, 0, 0, 0, start(q).v, 6000, 0);
   engine.initializeState();
-  let low = q;
+  let low = q, high = q;
   for (let t = 0; t < 40; t += engine.config.fixedDt) {
     engine.step(engine.config.fixedDt);
-    if (!(p.flags[0] & 1)) return 1.05;
-    low = Math.min(low, Math.hypot(p.posX[0] - bh.posX, p.posZ[0] - bh.posZ) / RS);
+    if (!(p.flags[0] & 1)) return { low: 1.05, high };
+    const r = Math.hypot(p.posX[0] - bh.posX, p.posZ[0] - bh.posZ) / RS;
+    low = Math.min(low, r); high = Math.max(high, r);
   }
-  return low;
+  return { low, high };
 }
 
 const run = (q: number) => {
-  const expected = reference(q), actual = simulated(q);
-  console.log('start', q, 'rs: closest approach, reference', expected.toFixed(3), 'engine', actual.toFixed(3));
-  return { expected, actual };
+  const expected = reference(q), { low: actual, high } = simulated(q);
+  console.log('start', q, 'rs: closest approach, reference', expected.toFixed(3), 'engine', actual.toFixed(3), 'farthest', high.toFixed(3));
+  return { expected, actual, high };
 };
 
 describe('innermost stable orbit', () => {
@@ -56,9 +58,10 @@ describe('innermost stable orbit', () => {
     expect(Math.abs(actual / expected - 1)).toBeLessThan(0.02);
   }, 60_000);
 
-  // The known gap, pinned: [start, exact closest approach, engine closest approach] in rs.
-  it.each([[2.5, 1.05, 2.5], [2.9, 1.05, 2.9], [4, 2.761, 2.939]])('nudged at %d rs: known gap', (q, exact, held) => {
-    const { expected, actual } = run(q);
+  // The known gap, pinned: [start, exact closest, engine closest, engine farthest] in rs.
+  it.each([[2.5, 1.05, 2.5, 7.907], [2.9, 1.05, 2.9, 3.03], [4, 2.761, 2.939, 4]])('nudged at %d rs: known gap', (q, exact, held, far) => {
+    const { expected, actual, high } = run(q);
+    expect(Math.abs(high / far - 1)).toBeLessThan(0.02);
     expect(Math.abs(expected / exact - 1)).toBeLessThan(0.02);
     expect(Math.abs(actual / held - 1)).toBeLessThan(0.02);
   }, 60_000);
