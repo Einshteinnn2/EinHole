@@ -168,6 +168,7 @@ try {
       await page.locator('#ctl-track').selectOption('2');
       assert(await page.evaluate(() => window.musicSource().includes('401a9265')), `${name}: the track did not change`);
       await music(true);
+      assert(await box.isVisible(), `${name}: a track chosen without a mouse closed the box`);
       await page.keyboard.press('Escape');
       await box.waitFor({ state: 'hidden' });
       if (name === 'desktop') {
@@ -176,16 +177,52 @@ try {
         await page.locator('#btn-music').hover();
         await box.waitFor({ state: 'visible' });
         assert(await page.locator('#settings-panel').isVisible(), 'Pointing at the speaker closed the settings');
+        // The open box leaves the close button of the panel free, and a mouse choice of a track closes it.
+        await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
+        await page.locator('#settings-panel [data-close-sheet]').click({ trial: true });
+        await page.locator('#btn-music').hover();
+        await box.waitFor({ state: 'visible' });
+        await page.locator('#ctl-track').click();
+        await page.locator('#ctl-track').selectOption('0');
+        // The class is the state; the fade itself can take many seconds on a slow runner.
+        await page.waitForFunction(() => !document.querySelector('.sound').classList.contains('open'));
+        await page.mouse.move(100, 300);
+        await page.locator('#btn-music').hover();
+        await box.waitFor({ state: 'visible' });
+        await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
         await page.mouse.click(at(0.5).x, at(0.5).y);
         await page.mouse.move(100, 300);
         await box.waitFor({ state: 'hidden' });
-        await page.locator('[data-open="settings"]').click();
+        // Closing the panel from under the open box must not bring the box back.
+        const openBox = async () => {
+          await page.locator('#btn-music').hover();
+          await box.waitFor({ state: 'visible' });
+          await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
+        };
+        await openBox();
+        await page.locator('#settings-panel [data-close-sheet]').click();
+        await page.waitForTimeout(700);
+        assert(!await page.locator('.sound.open').count(), 'Closing the settings reopened the sound box');
+        // A centred panel has its close button further left.
+        await page.locator('[data-open="scenes"]').click();
+        await openBox();
+        await page.locator('#sheet-scenes [data-close-sheet]').click({ trial: true });
+        await page.mouse.move(100, 300);
+        await box.waitFor({ state: 'hidden' });
+        await page.locator('[data-open="scenes"]').click();
       } else {
         // The box fits the narrowest phones.
         const size = page.viewportSize();
         await page.setViewportSize({ width: 320, height: 640 });
         const side = await box.evaluate((el) => el.getBoundingClientRect().left);
         assert(side >= 0, `The sound box starts ${side}px off the screen`);
+        // Here the centred panels are full width, so their close button is under the box too.
+        await page.locator('[data-open="scenes"]').click();
+        await page.locator('#btn-sound-more').tap();
+        await box.waitFor({ state: 'visible' });
+        await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
+        await page.locator('#sheet-scenes [data-close-sheet]').tap();
+        assert(await page.locator('#sheet-scenes').isHidden(), 'The open sound box kept the panel from closing');
         await page.setViewportSize(size);
       }
       await page.locator('#btn-sound-more').focus();

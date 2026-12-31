@@ -128,6 +128,12 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   transition: opacity .18s var(--ease), translate .18s var(--ease), visibility .18s;
 }
 .sound.open .sound-box { opacity: 1; visibility: visible; translate: 0 0; }
+/* A closing box must not catch the pointer, or it opens itself again. */
+.sound:not(.open) .sound-box { pointer-events: none; }
+/* Right-edge panels have their close button under the box: it steps left of them. */
+#hud-root:has(:is(.settings-sheet, .sheet-top):not([hidden])) .sound-box {
+  right: 52px; width: min(272px, calc(100vw - var(--edge-left) - var(--edge-right) - 52px));
+}
 /* Bridges the gap, so that the pointer does not leave on the way down. */
 .sound.open .sound-box::before { content: ''; position: absolute; inset: -16px 0 auto; height: 16px; }
 
@@ -363,6 +369,8 @@ input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 1.5px s
     max-height: min(52dvh, calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-stack) - 70px));
   }
   .ui-select { font-size: 16px; }
+  /* Narrow screens: every panel is full width, so the box steps left beside all of them. */
+  #hud-root.sheet-open .sound-box { right: 52px; width: min(272px, calc(100vw - var(--edge-left) - var(--edge-right) - 52px)); }
 }
 
 @media (max-height: 400px) {
