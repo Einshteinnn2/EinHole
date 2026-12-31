@@ -3,15 +3,10 @@ import { PhysicsEngine } from './physics/engine.ts';
 import { DEBRIS_LIFE, DEFAULT_PARTICLE_COUNT, DEFAULT_PHYSICS_CONFIG, type MassiveBody } from './physics/types.ts';
 import { addDiskAround, loadScenePreset, spawnInfallingStar, SCENE_PRESETS, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
-import { DEFAULT_RENDER_SETTINGS, ZERO_AUDIO_MODULATION, type AudioModulation } from './render/types.ts';
+import { DEFAULT_RENDER_SETTINGS } from './render/types.ts';
 import { CameraController } from './controls/cameraController.ts';
 import { InteractionController } from './controls/interactionController.ts';
-import {
-  DEFAULT_AUDIO_CONFIG,
-  FileAudioSource,
-  MicrophoneAudioSource,
-  type AudioSignalSource,
-} from './audio/audioSource.ts';
+import { MusicPlayer } from './audio/music.ts';
 import { HudController } from './ui/hud.ts';
 
 const DEFAULT_TIME_SCALE = 0.35;
@@ -42,13 +37,9 @@ class EinHoleApp {
   private touchMultiGesture = false;
   private readonly touchEventAbort = new AbortController();
 
-  private readonly audioConfig = { ...DEFAULT_AUDIO_CONFIG };
-  private readonly fileAudio = new FileAudioSource();
-  private readonly micAudio = new MicrophoneAudioSource();
-  /** Once the music runs or the user picks a source, gestures no longer start it. */
+  private readonly music = new MusicPlayer();
+  /** Once the music runs or the user touches the sound control, gestures no longer start it. */
   private soundChosen = false;
-  private activeAudio: AudioSignalSource | null = null;
-  private readonly audioMod: AudioModulation = { ...ZERO_AUDIO_MODULATION };
 
   private currentSceneId: ScenePresetId = 'gargantua';
   private particleCount = DEFAULT_PARTICLE_COUNT;
@@ -109,9 +100,7 @@ class EinHoleApp {
       this.renderer,
       this.cameraCtrl,
       this.interactCtrl,
-      this.audioConfig,
-      this.fileAudio,
-      this.micAudio,
+      this.music,
       {
         onSelectScene: (id) => this.loadScene(id),
         onResetScene: () => this.loadScene(this.currentSceneId),
@@ -141,29 +130,14 @@ class EinHoleApp {
           this.cameraCtrl.glideTo(info.defaultCameraPos, hole ? [hole.posX, hole.posY, hole.posZ] : [0, 0, 0]);
         },
         onResetSettings: () => this.resetSettings(),
-        onSoundPaused: () => { this.soundChosen = true; },
-        onAudioSourceChange: async (source) => {
-          if (source !== 'file') this.soundChosen = true;
-          this.fileAudio.stop();
-          this.micAudio.stop();
-          this.activeAudio = null;
-          if (source === 'file') {
-            await this.fileAudio.start();
-            this.activeAudio = this.fileAudio;
-          } else if (source === 'mic') {
-            await this.micAudio.start();
-            if (!this.micAudio.lastError) {
-              this.activeAudio = this.micAudio;
-            }
-          }
-        },
+        onSoundChosen: () => { this.soundChosen = true; },
       }
     );
     const touchListenerOptions = { signal: this.touchEventAbort.signal };
     // Browsers allow sound only after a gesture: the first one starts the music.
-    // A gesture on the sound controls themselves is left to those controls.
+    // A gesture on the sound control itself is left to that control.
     const startMusic = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest('[data-audio], [data-music]')) return;
+      if (event.target instanceof Element && event.target.closest('[data-sound]')) return;
       if (this.soundChosen || this.paused) return;
       // A key that is no user gesture leaves play() rejected: try again next time.
       void this.hud.startMusic().then((playing) => { if (playing) this.soundChosen = true; });
@@ -223,7 +197,7 @@ class EinHoleApp {
   /** The music belongs to the scene: it stops and resumes with it. */
   private setScenePaused(paused: boolean): void {
     this.paused = paused;
-    this.fileAudio.hold(paused);
+    this.music.hold(paused);
   }
 
   private loadScene(id: ScenePresetId): void {
@@ -324,28 +298,6 @@ class EinHoleApp {
     this.fpsEma = this.fpsEma * 0.9 + (1000 / frameMs) * 0.1;
     this.renderer.updateDrs(frameMs);
 
-    // Sample isolated audio contract (0 modulation when reactivity == 0 or inactive)
-    const react = this.audioConfig.reactivity;
-    if (this.activeAudio && react > 0.001) {
-      const sig = this.activeAudio.sample(frameDt);
-      if (sig.active) {
-        this.audioMod.coronaBoost = (sig.bass * 0.7 + sig.beatPulse * 0.6) * react * this.audioConfig.coronaWeight;
-        this.audioMod.diskTurbulence = (sig.mid * 0.8 + sig.high * 0.4) * react * this.audioConfig.turbulenceWeight;
-        this.audioMod.bloomBoost = (sig.energy * 0.35 + sig.beatPulse * 0.25) * react * this.audioConfig.bloomWeight;
-        this.audioMod.fieldPulse = sig.beatPulse * react * this.audioConfig.fieldPulseWeight;
-      } else {
-        this.audioMod.coronaBoost = 0;
-        this.audioMod.diskTurbulence = 0;
-        this.audioMod.bloomBoost = 0;
-        this.audioMod.fieldPulse = 0;
-      }
-    } else {
-      this.audioMod.coronaBoost = 0;
-      this.audioMod.diskTurbulence = 0;
-      this.audioMod.bloomBoost = 0;
-      this.audioMod.fieldPulse = 0;
-    }
-
     // Step physics engine (independent fixedDt accumulator)
     if (!this.paused) {
       this.engine.update(frameDt);
@@ -369,7 +321,7 @@ class EinHoleApp {
     }
 
     this.cameraCtrl.update(frameDt);
-    this.renderer.render(this.engine, this.engine.simTime + this.engine.frameLag, this.audioMod);
+    this.renderer.render(this.engine, this.engine.simTime + this.engine.frameLag);
 
     this.telemetryTimer += frameMs;
     if (this.telemetryTimer >= 200) {
@@ -384,8 +336,7 @@ class EinHoleApp {
     document.removeEventListener('visibilitychange', this.onVisibilityBound);
     window.removeEventListener('beforeunload', this.onBeforeUnloadBound);
     this.touchEventAbort.abort();
-    this.fileAudio.dispose();
-    this.micAudio.dispose();
+    this.music.dispose();
     this.interactCtrl.dispose();
     this.cameraCtrl.dispose();
     this.hud.dispose();

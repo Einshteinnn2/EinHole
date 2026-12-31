@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { FileAudioSource } from './audioSource.ts';
+import { MusicPlayer } from './music.ts';
 import { TRACKS } from './tracks.ts';
 
 /** A media element whose play() stays pending until the test settles it. */
@@ -36,20 +36,19 @@ const node = () => ({ connect: (next: unknown) => next, disconnect() {}, gain: {
 class FakeContext {
   state = 'running';
   destination = {};
-  createAnalyser = () => ({ ...node(), fftSize: 0, smoothingTimeConstant: 0, frequencyBinCount: 512 });
   createBiquadFilter = node;
   createGain = node;
   createMediaElementSource = node;
 }
 
 describe('music with the scene', () => {
-  let music: FileAudioSource;
+  let music: MusicPlayer;
 
   beforeEach(() => {
     FakeAudio.slow = false;
     vi.stubGlobal('Audio', FakeAudio);
     vi.stubGlobal('window', { AudioContext: FakeContext });
-    music = new FileAudioSource();
+    music = new MusicPlayer();
   });
 
   it('plays the playlist "instrumental" in its order, starting with the first track', async () => {
@@ -64,7 +63,7 @@ describe('music with the scene', () => {
       '2313ecf7 Blackened Monolith (27.12)',
     ]);
     await music.start();
-    expect(music.fileName).toBe(TRACKS[0].title);
+    expect(FakeAudio.last.src).toBe(TRACKS[0].url);
   });
 
   it('goes quiet while the scene is paused and returns with it', async () => {

@@ -23,7 +23,7 @@ The interface is in Ukrainian. Use these labels to find each control.
 | Inspect a body | Cancel any active tool (**Скасувати**), then tap the body |
 | Free flight | **Камера → Вільний політ**, WASD, Q/E, Shift to speed up |
 | Disturb the gas | **Створити → Імпульс для газу → Увімкнути**, then drag |
-| Choose an audio file or microphone | **Параметри → Звук** |
+| Music: play or stop, volume, track | speaker icon, top right |
 | Save a preset or JSON | **Параметри → Розширені → Збережені набори** |
 
 **Space** pauses and resumes when the scene has focus. On touch devices
