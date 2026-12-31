@@ -192,7 +192,23 @@ try {
         await page.mouse.click(at(0.5).x, at(0.5).y);
         await page.mouse.move(100, 300);
         await box.waitFor({ state: 'hidden' });
-        await page.locator('[data-open="settings"]').click();
+        // Closing the panel from under the open box must not bring the box back.
+        const openBox = async () => {
+          await page.locator('#btn-music').hover();
+          await box.waitFor({ state: 'visible' });
+          await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
+        };
+        await openBox();
+        await page.locator('#settings-panel [data-close-sheet]').click();
+        await page.waitForTimeout(700);
+        assert(await box.isHidden(), 'Closing the settings reopened the sound box');
+        // A centred panel has its close button further left.
+        await page.locator('[data-open="scenes"]').click();
+        await openBox();
+        await page.locator('#sheet-scenes [data-close-sheet]').click({ trial: true, timeout: 5000 });
+        await page.mouse.move(100, 300);
+        await box.waitFor({ state: 'hidden' });
+        await page.locator('[data-open="scenes"]').click();
       } else {
         // The box fits the narrowest phones.
         const size = page.viewportSize();

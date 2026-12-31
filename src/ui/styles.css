@@ -128,8 +128,12 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   transition: opacity .18s var(--ease), translate .18s var(--ease), visibility .18s;
 }
 .sound.open .sound-box { opacity: 1; visibility: visible; translate: 0 0; }
-/* An open panel has its close button at the right edge: the box steps left of it. */
-.sheet-open .sound-box { right: 52px; width: min(272px, calc(100vw - var(--edge-left) - var(--edge-right) - 52px)); }
+/* A closing box must not catch the pointer, or it opens itself again. */
+.sound:not(.open) .sound-box { pointer-events: none; }
+/* Right-edge panels have their close button under the box: it steps left of them. */
+#hud-root:has(:is(.settings-sheet, .sheet-top):not([hidden])) .sound-box {
+  right: 52px; width: min(272px, calc(100vw - var(--edge-left) - var(--edge-right) - 52px));
+}
 /* Bridges the gap, so that the pointer does not leave on the way down. */
 .sound.open .sound-box::before { content: ''; position: absolute; inset: -16px 0 auto; height: 16px; }
 
