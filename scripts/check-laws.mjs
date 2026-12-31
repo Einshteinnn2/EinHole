@@ -1,9 +1,10 @@
 // Physics and the look of bodies change only with a law test that names its source.
+// It cannot tell whether the source is right or whether the touched test covers the change.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 
-const governed = /^src\/(physics|scenes|render\/(shaders|gas|sky))\//;
+const governed = /^src\/(physics|scenes|render)\//;
 const lawTest = /^src\/.+\.law\.test\.ts$/;
 const source = /^ \* Source: https:\/\/(doi\.org\/10\.\d{4,}\/\S+|arxiv\.org\/abs\/\S+)/m;
 
