@@ -54,6 +54,10 @@ const MERGE_AT = 0.3;
 
 /** Simulated seconds in which colliding parcels lose most relative motion. */
 const COLLISION_TIME = 0.8;
+/** CPU time a frame may spend on physics; leaves drawing room at 60 frames a second. */
+const STEP_BUDGET_MS = 12;
+/** The longest frame at the top time speed: 0.05 s × 10 × 120 steps a second. */
+const MAX_SUBSTEPS = 60;
 
 /**
  * The new hole's horizon swings as cos(ωt)·e^(-t/τ): the fundamental
@@ -90,6 +94,8 @@ export class PhysicsEngine {
   targetParticleCount = DEFAULT_PARTICLE_COUNT;
 
   private accumulator = 0;
+  /** Milliseconds clock of the physics time budget. */
+  now: () => number = () => performance.now();
   private initialEnergy = 0;
   private energyInitialized = false;
   private nextBodyId = 1;
@@ -247,15 +253,19 @@ export class PhysicsEngine {
 
     const dt = this.config.fixedDt;
     let steps = 0;
-    const maxSubsteps = this.particles.count > 4096 ? 6 : 16;
+    // These many steps always run. More follow while the frame has time: a
+    // count alone held large scenes at 3x whatever the speed slider said.
+    const sure = this.particles.count > 4096 ? 6 : 16;
+    const start = this.now();
 
-    while (this.accumulator >= dt && steps < maxSubsteps) {
+    while (this.accumulator >= dt && steps < MAX_SUBSTEPS
+      && (steps < sure || this.now() - start < STEP_BUDGET_MS)) {
       this.step(dt);
       this.accumulator -= dt;
       steps++;
     }
-    if (this.accumulator > dt * maxSubsteps) {
-      this.accumulator = dt * maxSubsteps;
+    if (this.accumulator > dt * sure) {
+      this.accumulator = dt * sure;
     }
     return steps;
   }
