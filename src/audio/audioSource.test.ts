@@ -52,18 +52,19 @@ describe('music with the scene', () => {
     music = new FileAudioSource();
   });
 
-  it('plays the playlist "hit" in its order, starting with Cosmic Horizon', async () => {
+  it('plays the playlist "instrumental" in its order, starting with the first track', async () => {
     expect(TRACKS.map((t) => `${t.url.slice(-40, -32)} ${t.title}`)).toEqual([
-      '4264897c Останній Поріг',
-      'bd6a6c9c Срібна Отрута',
-      'b9094ecd Антрацит (Rhythmic Edit)',
-      '49a64a21 Тече ріка',
-      '91318288 Cosmic Horizon (lyric instrumental)',
-      'd348a5c0 Останній Поріг',
-      '85219d89 Teche Rika',
+      '5fb00a40 Blackened Monolith (25.12)',
+      '2568351f Cosmic Abyss (0:40)',
+      '401a9265 Cosmic Depths',
+      '618fcaec Cosmic Decay',
+      '2a786f97 Cosmic Abyss (3:46)',
+      '5e1bdade Cosmic Void',
+      '65e6b435 Blackened Monolith (Bass Boost)',
+      '2313ecf7 Blackened Monolith (27.12)',
     ]);
     await music.start();
-    expect(music.fileName).toBe('Cosmic Horizon (lyric instrumental)');
+    expect(music.fileName).toBe(TRACKS[0].title);
   });
 
   it('goes quiet while the scene is paused and returns with it', async () => {
