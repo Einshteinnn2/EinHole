@@ -56,8 +56,8 @@ const MERGE_AT = 0.3;
 const COLLISION_TIME = 0.8;
 /** CPU time a frame may spend on physics; leaves drawing room at 60 frames a second. */
 const STEP_BUDGET_MS = 12;
-/** The longest frame at the top time speed: 0.05 s × 10 × 120 steps a second. */
-const MAX_SUBSTEPS = 60;
+/** Ten times speed at 60 frames a second. The GPU gas follows at most 0.2 s a frame. */
+const MAX_SUBSTEPS = 20;
 
 /**
  * The new hole's horizon swings as cos(ωt)·e^(-t/τ): the fundamental
@@ -96,6 +96,9 @@ export class PhysicsEngine {
   private accumulator = 0;
   /** Milliseconds clock of the physics time budget. */
   now: () => number = () => performance.now();
+  /** Smoothed physics milliseconds and steps of a frame. */
+  private frameMs = 0;
+  private frameSteps = 0;
   private initialEnergy = 0;
   private energyInitialized = false;
   private nextBodyId = 1;
@@ -253,16 +256,22 @@ export class PhysicsEngine {
 
     const dt = this.config.fixedDt;
     let steps = 0;
-    // These many steps always run. More follow while the frame has time: a
-    // count alone held large scenes at 3x whatever the speed slider said.
+    // These many steps always run; a count alone held large scenes at 3x
+    // whatever the speed slider said. More follow while the average frame has
+    // time for them: the average, because the gas solve costs a burst now and then.
     const sure = this.particles.count > 4096 ? 6 : 16;
+    const fits = this.frameSteps ? Math.floor(STEP_BUDGET_MS * this.frameSteps / Math.max(this.frameMs, 1e-9)) : 0;
+    const limit = Math.max(sure, Math.min(MAX_SUBSTEPS, fits));
     const start = this.now();
 
-    while (this.accumulator >= dt && steps < MAX_SUBSTEPS
-      && (steps < sure || this.now() - start < STEP_BUDGET_MS)) {
+    while (this.accumulator >= dt && steps < limit) {
       this.step(dt);
       this.accumulator -= dt;
       steps++;
+    }
+    if (steps) {
+      this.frameMs += 0.05 * (this.now() - start - this.frameMs);
+      this.frameSteps += 0.05 * (steps - this.frameSteps);
     }
     if (this.accumulator > dt * sure) {
       this.accumulator = dt * sure;
