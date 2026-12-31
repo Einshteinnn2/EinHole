@@ -36,7 +36,14 @@ try {
       media.pause = function () { playing.delete(this); };
       Object.defineProperty(media, 'paused', { configurable: true, get() { return !playing.has(this); } });
       Object.defineProperty(media, 'src', { configurable: true,
-        get() { return this.dataset.src ?? ''; }, set(url) { this.dataset.src = url; } });
+        get() { return this.dataset.src ?? ''; },
+        set(url) { this.dataset.src = url; this.dataset.time = 0; this.dispatchEvent(new Event('durationchange')); } });
+      // A 200 s track: enough to seek in.
+      Object.defineProperty(media, 'duration', { configurable: true, get() { return this.dataset.src ? 200 : NaN; } });
+      Object.defineProperty(media, 'currentTime', { configurable: true,
+        get() { return Number(this.dataset.time ?? 0); },
+        set(time) { this.dataset.time = time; this.dispatchEvent(new Event('timeupdate')); } });
+      window.musicTime = () => [...playing][0]?.currentTime ?? -1;
       window.musicPlaying = () => playing.size > 0;
       window.musicSource = () => [...playing][0]?.src ?? '';
     });
@@ -73,13 +80,15 @@ try {
     await page.screenshot({ path: `shots/${name}.png`, timeout: 90_000 });
 
     // Over the scene there are controls only: not one caption, label or number.
+    // The one exception: the time bar says so when the scene cannot keep up with the chosen speed.
     assert.deepEqual(await page.evaluate(() => {
       const seen = [];
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const text = walker.currentNode.textContent.trim();
         const box = walker.currentNode.parentElement;
-        if (text && box.checkVisibility({ opacityProperty: true, visibilityProperty: true })) seen.push(text);
+        const lag = box.id === 'val-timescale' && /^[\d.]+× із [\d.]+×$/.test(text);
+        if (text && !lag && box.checkVisibility({ opacityProperty: true, visibilityProperty: true })) seen.push(text);
       }
       return seen;
     }), [], 'Text is visible over the scene');
@@ -108,6 +117,16 @@ try {
     // Controls are checked on the local build. A deployed URL serves the same HTML,
     // and repeating them there pushes the deploy job past its time limit.
     if (server) {
+      const phone = name === 'phone';
+      const press = (selector) => (phone ? page.locator(selector).tap() : page.locator(selector).click());
+      const still = (selector) => page.locator(selector).evaluate((el) => el.getAnimations({ subtree: true }).forEach((a) => a.finish()));
+      // One start control for the scene, in the time bar; no frame stepping; three buttons at the top.
+      assert.equal(await page.locator('.hud-timebar #btn-pause').count(), 1, 'The start control is not in the time bar');
+      assert.equal(await page.locator('#btn-step').count(), 0, 'The step item is back');
+      assert.equal(await page.getByText('крок').count(), 0, 'A step item is back');
+      assert.deepEqual(await page.locator('.hud-actions button').evaluateAll((all) => all.map((b) => b.id || b.dataset.open)),
+        ['btn-music', 'tracks', 'menu']);
+
       // A still camera: pause, end the fly-in with one wheel step, wait until it settles.
       const distance = async () => parseFloat(await page.locator('#tel-distance').textContent());
       await page.locator('#btn-pause').click();
@@ -118,29 +137,45 @@ try {
         window.lastDistance = now;
         return still;
       }, null, { polling: 2000, timeout: 90_000 });
+      await page.locator('#btn-pause').click();
 
-      // The sound box: opens by mouse, touch and keyboard; volume by drag or wheel.
+      // The speaker: volume only. Its slider slides out by mouse, finger or keyboard.
       const box = page.locator('#sound-box');
       const volume = async () => Number(await page.locator('#ctl-volume').inputValue());
-      assert(await box.isHidden(), 'The sound box is open at rest');
-      if (name === 'phone') await page.locator('#btn-sound-more').tap();
-      else await page.locator('#btn-music').hover();
-      await box.waitFor({ state: 'visible' });
-      await page.locator('#ctl-volume').evaluate((el) => el.closest('.sound-box').getAnimations().forEach((a) => a.finish()));
-      const bar = await page.locator('#ctl-volume').boundingBox();
-      const at = (share) => ({ x: bar.x + bar.width * share, y: bar.y + bar.height / 2 });
-      if (name === 'phone') {
-        const cdp = await page.context().newCDPSession(page);
-        const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
-        await touch('touchStart', [at(0.25)]);
-        for (const share of [0.4, 0.6, 0.8]) await touch('touchMove', [at(share)]);
-        await touch('touchEnd', []);
-      } else {
-        await page.mouse.move(at(0.25).x, at(0.25).y);
-        await page.mouse.down();
-        await page.mouse.move(at(0.8).x, at(0.8).y, { steps: 5 });
-        await page.mouse.up();
-      }
+      await press('#btn-music');
+      await page.mouse.move(100, 300);
+      await page.locator('#viewport').dispatchEvent('pointerdown');
+      await box.waitFor({ state: 'hidden' });
+      await music(false);
+      const at = async (selector, share) => {
+        const bar = await page.locator(selector).boundingBox();
+        return { x: bar.x + bar.width * share, y: bar.y + bar.height / 2 };
+      };
+      const cdp = phone ? await page.context().newCDPSession(page) : null;
+      const line = async (selector, from, to) => {
+        const [a, b] = [await at(selector, from), await at(selector, to)];
+        return Array.from({ length: 9 }, (_, i) => ({ x: a.x + (b.x - a.x) * i / 8, y: a.y }));
+      };
+      const drag = async (points) => {
+        if (phone) {
+          const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+          await touch('touchStart', [points[0]]);
+          for (const point of points.slice(1)) await touch('touchMove', [point]);
+          await touch('touchEnd', []);
+        } else {
+          await page.mouse.move(points[0].x, points[0].y);
+          await page.mouse.down();
+          for (const point of points.slice(1)) await page.mouse.move(point.x, point.y);
+          await page.mouse.up();
+        }
+      };
+      // Measured while hidden: after a tap the volume stays only a few seconds, and software rendering is slow.
+      const sweep = await line('#ctl-volume', 0.25, 0.85);
+      if (phone) await press('#btn-music');
+      else { await page.locator('#btn-music').hover(); await box.waitFor({ state: 'visible' }); await press('#btn-music'); }
+      await drag(sweep);
+      await music(true);
+      assert.equal(await page.locator('.sound input').count(), 1, 'The speaker holds more than the volume');
       const dragged = await volume();
       assert(dragged > 0.7, `${name}: drag left the volume at ${dragged}`);
       // Wheel notches and small trackpad steps change the volume, not the camera.
@@ -152,86 +187,77 @@ try {
       await page.locator('#ctl-volume').dispatchEvent('wheel', { deltaY: 200, bubbles: true, cancelable: true });
       for (let i = 0; i < 25; i++) await page.locator('#ctl-volume').dispatchEvent('wheel', { deltaY: 4, bubbles: true, cancelable: true });
       assert(Math.abs(await volume() - (dragged - 0.3)) < 0.02, `${name}: wheel gave ${await volume()}`);
-      if (name === 'desktop') {
-        await page.mouse.move(at(0.5).x, at(0.5).y);
-        await page.mouse.wheel(0, -100);
-        await page.waitForFunction((v) => Number(document.querySelector('#ctl-volume').value) > v, dragged - 0.3);
-      }
       await page.waitForTimeout(1500);
       assert.equal(await page.evaluate(() => window.leakedWheels), 0, `${name}: a wheel over the volume reached the page`);
-      // One wheel step on the scene moves it by a quarter of this distance.
       assert(Math.abs(await distance() - before) < 2, `${name}: scrolling over the volume moved the camera`);
       await page.locator('#ctl-volume').focus();
       const keyed = await volume();
       await page.keyboard.press('ArrowLeft');
       assert(await volume() < keyed, `${name}: the keyboard did not change the volume`);
-      await page.locator('#ctl-track').selectOption('2');
-      assert(await page.evaluate(() => window.musicSource().includes('401a9265')), `${name}: the track did not change`);
-      await music(true);
-      assert(await box.isVisible(), `${name}: a track chosen without a mouse closed the box`);
       await page.keyboard.press('Escape');
       await box.waitFor({ state: 'hidden' });
-      if (name === 'desktop') {
-        // Pointing at the speaker keeps the open panel; the box closes after a drag and leave.
-        await page.locator('[data-open="settings"]').click();
-        await page.locator('#btn-music').hover();
-        await box.waitFor({ state: 'visible' });
-        assert(await page.locator('#settings-panel').isVisible(), 'Pointing at the speaker closed the settings');
-        // The open box leaves the close button of the panel free, and a mouse choice of a track closes it.
-        await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
-        await page.locator('#settings-panel [data-close-sheet]').click({ trial: true });
-        await page.locator('#btn-music').hover();
-        await box.waitFor({ state: 'visible' });
-        await page.locator('#ctl-track').click();
-        await page.locator('#ctl-track').selectOption('0');
-        // The class is the state; the fade itself can take many seconds on a slow runner.
-        await page.waitForFunction(() => !document.querySelector('.sound').classList.contains('open'));
-        await page.mouse.move(100, 300);
-        await page.locator('#btn-music').hover();
-        await box.waitFor({ state: 'visible' });
-        await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
-        await page.mouse.click(at(0.5).x, at(0.5).y);
-        await page.mouse.move(100, 300);
-        await box.waitFor({ state: 'hidden' });
-        // Closing the panel from under the open box must not bring the box back.
-        const openBox = async () => {
-          await page.locator('#btn-music').hover();
-          await box.waitFor({ state: 'visible' });
-          await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
-        };
-        await openBox();
-        await page.locator('#settings-panel [data-close-sheet]').click();
-        await page.waitForTimeout(700);
-        assert(!await page.locator('.sound.open').count(), 'Closing the settings reopened the sound box');
-        // A centred panel has its close button further left.
-        await page.locator('[data-open="scenes"]').click();
-        await openBox();
-        await page.locator('#sheet-scenes [data-close-sheet]').click({ trial: true });
-        await page.mouse.move(100, 300);
-        await box.waitFor({ state: 'hidden' });
-        await page.locator('[data-open="scenes"]').click();
-      } else {
-        // The box fits the narrowest phones.
-        const size = page.viewportSize();
-        await page.setViewportSize({ width: 320, height: 640 });
-        const side = await box.evaluate((el) => el.getBoundingClientRect().left);
-        assert(side >= 0, `The sound box starts ${side}px off the screen`);
-        // Here the centred panels are full width, so their close button is under the box too.
-        await page.locator('[data-open="scenes"]').click();
-        await page.locator('#btn-sound-more').tap();
-        await box.waitFor({ state: 'visible' });
-        await box.evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
-        await page.locator('#sheet-scenes [data-close-sheet]').tap();
-        assert(await page.locator('#sheet-scenes').isHidden(), 'The open sound box kept the panel from closing');
-        await page.setViewportSize(size);
-      }
-      await page.locator('#btn-sound-more').focus();
-      await page.keyboard.press('Enter');
-      await box.waitFor({ state: 'visible' });
-      await page.keyboard.press('Enter');
-      await box.waitFor({ state: 'hidden' });
 
-      await page.locator('#btn-pause').click();
+      // The glow shows while the track plays and fades out when it stops.
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('#sound-glow')).opacity === '1');
+      await press('#btn-music');
+      await music(false);
+      // A fade, not a switch: judged by the style, because a slow runner reads it late.
+      await page.locator('#sound-glow:not(.on)').waitFor({ state: 'attached' });
+      assert(await page.locator('#sound-glow').evaluate((el) => parseFloat(getComputedStyle(el).transitionDuration) >= 1),
+        `${name}: the glow does not fade out`);
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('#sound-glow')).opacity === '0');
+
+      // The tracks: the list and the seek bar, no volume. A choice plays.
+      await page.locator('#viewport').dispatchEvent('pointerdown');
+      await press('[data-open="tracks"]');
+      await still('#sheet-tracks');
+      assert.equal(await page.locator('#sheet-tracks input').count(), 1, 'The track panel holds more than the seek bar');
+      await page.locator('[data-track="2"]').click();
+      await music(true);
+      assert(await page.evaluate(() => window.musicSource().includes('401a9265')), `${name}: the track did not change`);
+      await page.waitForFunction(() => document.querySelector('#seek-total').textContent === '3:20');
+      const time = () => page.evaluate(() => window.musicTime());
+      const tap = await at('#ctl-seek', 0.75);
+      if (phone) await page.touchscreen.tap(tap.x, tap.y);
+      else await page.mouse.click(tap.x, tap.y);
+      assert(Math.abs(await time() - 150) < 12, `${name}: a press on the seek bar gave ${await time()} s`);
+      assert.match(await page.locator('#seek-now').textContent(), /^2:[234]\d$/);
+      await drag(await line('#ctl-seek', 0.75, 0.25));
+      assert(Math.abs(await time() - 50) < 12, `${name}: a drag on the seek bar gave ${await time()} s`);
+      await page.locator('#ctl-seek').focus();
+      const sought = await time();
+      await page.keyboard.press('ArrowRight');
+      assert(await time() > sought, `${name}: the keyboard did not seek`);
+      await page.locator('#sheet-tracks [data-close-sheet]').click();
+
+      // No open panel hides the black hole, and the open volume covers no close button.
+      const size = page.viewportSize();
+      for (const view of phone ? [size, { width: 360, height: 640 }] : [size]) {
+        await page.setViewportSize(view);
+        for (const sheet of ['scenes', 'camera', 'create', 'settings', 'menu', 'tracks']) {
+          await page.locator(`#hud-root [data-open="${sheet}"]`).first().click();
+          const panel = page.locator(`[data-sheet="${sheet}"]`);
+          await still(`[data-sheet="${sheet}"]`);
+          const r = await panel.evaluate((el) => el.getBoundingClientRect().toJSON());
+          const x = view.width / 2, y = view.height / 2, hole = 36;
+          assert(r.right < x - hole || r.left > x + hole || r.bottom < y - hole || r.top > y + hole,
+            `${name} ${view.width}x${view.height}: ${sheet} hides the black hole (${JSON.stringify(r)})`);
+          assert(r.left >= 0 && r.right <= view.width && r.top >= 0 && r.bottom <= view.height, `${name}: ${sheet} is cut`);
+          await page.locator('#btn-music').focus();
+          await page.keyboard.press('Shift+Tab');
+          await page.keyboard.press('Tab');
+          await box.waitFor({ state: 'visible' });
+          await still('.sound');
+          await panel.locator('[data-close-sheet]').click({ trial: true });
+          const volumeLeft = await box.evaluate((el) => el.getBoundingClientRect().left);
+          assert(volumeLeft >= 0, `${name}: the volume starts ${volumeLeft}px off the screen`);
+          await panel.locator('[data-close-sheet]').click();
+        }
+      }
+      await page.setViewportSize(size);
+      // Buttons are large enough for a finger.
+      if (phone) assert.deepEqual(await page.locator('.hud-actions button, .hud-timebar button, .dock-button')
+        .evaluateAll((all) => all.map((b) => b.getBoundingClientRect()).filter((r) => r.width < 44 || r.height < 44).length), 0);
     }
 
     // A new body does not cover the scene with its numbers.

@@ -7,7 +7,7 @@
 
 1. Open **Сцени → Binary Singularity** at the bottom. Watch two black
    holes orbit their common center of mass.
-2. Use the pause button at the top. Drag to see the disk edge-on.
+2. Use the pause button beside the time slider. Drag to see the disk edge-on.
    Scroll to zoom.
 3. Resume. Choose **Створити → Зоря** and drag across the scene to set
    the star’s velocity. Release to launch it.
@@ -19,12 +19,13 @@ The interface is in Ukrainian. Use these labels to find each control.
 | Action | Where to go |
 | --- | --- |
 | Toggle the controls | **H** or double-tap the scene in inspect mode |
-| Step, restart or view telemetry | **…** beside pause |
+| Restart the scene | **Сцени** → **Перезапустити сцену** |
+| View telemetry or hide the panels | **…** at the top right |
 | Inspect a body | Cancel any active tool (**Скасувати**), then tap the body |
 | Free flight | **Камера → Вільний політ**, WASD, Q/E, Shift to speed up |
 | Disturb the gas | **Створити → Імпульс для газу → Увімкнути**, then drag |
 | Music: play or stop, volume, track | speaker icon, top right |
-| Save a preset or JSON | **Параметри → Розширені → Збережені набори** |
+| Save a preset or JSON | **Налаштування → Розширені → Збережені набори** |
 
 **Space** pauses and resumes when the scene has focus. On touch devices
 without a mouse, press W, A, S or D on a keyboard to unlock free flight.
@@ -54,7 +55,7 @@ black hole against the Milky Way. Keep the terminal open while you explore. Pres
   **Local** URL in the Vite terminal.
 - **Keys have no effect.** Leave the input or menu and click empty space
   in inspect mode.
-- **Slow animation.** Under **Параметри → Основні**, lower **Деталізація**
+- **Slow animation.** Under **Налаштування → Основні**, lower **Деталізація**
   or **Мікрообʼєкти**. The scene keeps running.
 
 ## Model limits

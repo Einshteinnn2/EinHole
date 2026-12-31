@@ -1,3 +1,4 @@
+import { TimeRate } from './time-rate';
 import { PhysicsEngine } from '../physics/engine.ts';
 import { DEFAULT_PARTICLE_COUNT, MAX_PARTICLES, SCENE_RADIUS, type BodyKind, type ImpulseMode, type MassiveBody } from '../physics/types.ts';
 import { RelativisticRenderer } from '../render/pipeline.ts';
@@ -30,7 +31,6 @@ export interface HudCallbacks {
   onSelectScene: (id: ScenePresetId) => void;
   onResetScene: () => void;
   onTogglePause: () => boolean;
-  onStepForward: () => void;
   onParticleCountChange: (count: number) => void;
   onFocusBarycenter: () => void;
   onFocusBlackHole: () => void;
@@ -41,12 +41,12 @@ export interface HudCallbacks {
 const ICONS = {
   soundOn: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4Z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/></svg>',
   soundOff: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4Z"/><path d="m16 9.5 5 5m0-5-5 5"/></svg>',
+  speed: '<svg viewBox="0 0 24 24"><path d="M4.5 17a9 9 0 1 1 15 0"/><path d="M12 14l4-4"/></svg>',
+  tracks: '<svg viewBox="0 0 24 24"><path d="M4 6h11M4 11h8M4 16h5"/><path d="M19 16.5V8l2.5 1.5"/><circle cx="16.6" cy="16.5" r="2.4"/></svg>',
   pulse: '<svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>',
-  chevron: '<svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>',
   brand: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><ellipse cx="12" cy="12" rx="11" ry="3.4" transform="rotate(-30 12 12)"/></svg>',
   play: '<svg viewBox="0 0 24 24"><polygon points="8,5 19,12 8,19"/></svg>',
   pause: '<svg viewBox="0 0 24 24"><rect x="7" y="5" width="3" height="14" rx="1"/><rect x="14" y="5" width="3" height="14" rx="1"/></svg>',
-  step: '<svg viewBox="0 0 24 24"><path d="m6 5 10 7-10 7Zm13 1v12"/></svg>',
   reset: '<svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 1.5 6M4 5v6h6"/></svg>',
   sliders: '<svg viewBox="0 0 24 24"><path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>',
   eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3-6 10-6 10 6 10 6-3 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>',
@@ -75,7 +75,11 @@ const CAMERAS: Record<CameraMode, string> = {
   static: 'Нерухома',
   cinematic: 'Автопілот',
 };
-type Sheet = 'scenes' | 'camera' | 'create' | 'settings' | 'telemetry' | 'simulation';
+type Sheet = 'scenes' | 'camera' | 'create' | 'settings' | 'telemetry' | 'menu' | 'tracks';
+
+const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+/** A touch has no hover: the volume leaves by itself after this time. */
+const TOUCH_VOLUME_MS = 4000;
 
 function sheetHeader(id: Sheet, title: string): string {
   return `<div class="sheet-header"><h2 id="title-${id}">${title}</h2>
@@ -117,6 +121,12 @@ export class HudController {
   private elInspector!: HTMLElement;
   private elInspectorBody!: HTMLElement;
   private elSound!: HTMLElement;
+  private elGlow!: HTMLElement;
+  private glowFrame = 0;
+  private glowLevel = 0;
+  private seeking = false;
+  private paused = false;
+  private readonly timeRate = new TimeRate();
   private elPresetSelect!: HTMLSelectElement;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
@@ -147,7 +157,7 @@ export class HudController {
     this.onKeyDownBound = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         if (this.elSound.classList.contains('open')) {
-          if (this.elSound.contains(document.activeElement)) this.q('#btn-sound-more').focus();
+          if (this.elSound.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
           this.setSoundOpen(false);
         }
         else if (this.openSheet) this.toggleSheet(this.openSheet, true);
@@ -185,23 +195,29 @@ export class HudController {
       <header class="hud-topbar">
         <div class="hud-actions">
           <div class="sound" data-sound>
-            <button class="btn icon-only" type="button" id="btn-music"></button>
-            <button class="btn sound-more" type="button" id="btn-sound-more" aria-controls="sound-box" aria-expanded="false" aria-label="Налаштування звуку" title="Налаштування звуку">${ICONS.chevron}</button>
-            <div class="sound-box" id="sound-box" role="group" aria-label="Звук">
-              <div class="control-row">
-                <div class="control-row-head"><span>Гучність</span><span class="control-val" id="val-volume">${Math.round(DEFAULT_VOLUME * 100)}%</span></div>
-                <input type="range" id="ctl-volume" min="0" max="1" step="0.01" value="${DEFAULT_VOLUME}" />
-              </div>
-              <select class="ui-select" id="ctl-track" aria-label="Трек">
-                ${TRACKS.map((t, i) => `<option value="${i}">${t.title}</option>`).join('')}
-              </select>
-              <p class="note" id="audio-status" role="status" hidden></p>
+            <button class="btn icon-only" type="button" id="btn-music" aria-controls="sound-box"></button>
+            <div class="sound-box" id="sound-box" role="group" aria-label="Гучність">
+              <input type="range" id="ctl-volume" aria-label="Гучність" min="0" max="1" step="0.01" value="${DEFAULT_VOLUME}" />
+              <span class="control-val" id="val-volume">${Math.round(DEFAULT_VOLUME * 100)}%</span>
             </div>
           </div>
-          <button class="btn icon-only" id="btn-pause">${ICONS.pause}</button>
-          <button class="btn icon-only" type="button" data-open="simulation" aria-controls="sheet-simulation" aria-label="Керування симуляцією" title="Керування симуляцією">${ICONS.more}</button>
+          <button class="btn icon-only" type="button" data-sound data-open="tracks" aria-controls="sheet-tracks" aria-label="Треки" title="Треки">${ICONS.tracks}</button>
+          <button class="btn icon-only" type="button" data-open="menu" aria-controls="sheet-menu" aria-label="Меню" title="Меню">${ICONS.more}</button>
         </div>
+        <div class="sound-glow" id="sound-glow" aria-hidden="true"><i></i></div>
       </header>
+      <section class="hud-sheet sheet-top" id="sheet-tracks" data-sheet="tracks" data-sound aria-label="Треки" hidden>
+        <div class="sheet-header seek">
+          <span class="control-val" id="seek-now">0:00</span>
+          <input type="range" id="ctl-seek" aria-label="Позиція в треку" min="0" max="1" step="1" value="0" disabled />
+          <span class="control-val" id="seek-total">0:00</span>
+          <button class="btn icon-only" type="button" data-close-sheet aria-label="Закрити">${ICONS.close}</button>
+        </div>
+        <p class="note" id="audio-status" role="status" hidden></p>
+        <div class="sheet-body">
+          ${TRACKS.map((t, i) => `<button class="btn choice" type="button" data-track="${i}" aria-pressed="false">${t.title}</button>`).join('')}
+        </div>
+      </section>
       <section class="hud-sheet sheet-top" id="sheet-telemetry" data-sheet="telemetry" aria-labelledby="title-telemetry" hidden>
         ${sheetHeader('telemetry', 'Телеметрія')}
         <dl class="telemetry-grid">
@@ -214,11 +230,9 @@ export class HudController {
           <div class="metric-item"><dt>Відстань · межа</dt><dd id="tel-distance">—</dd></div>
         </dl>
       </section>
-      <section class="hud-sheet sheet-top" id="sheet-simulation" data-sheet="simulation" aria-labelledby="title-simulation" hidden>
-        ${sheetHeader('simulation', 'Симуляція')}
+      <section class="hud-sheet sheet-top" id="sheet-menu" data-sheet="menu" aria-labelledby="title-menu" hidden>
+        ${sheetHeader('menu', 'Меню')}
         <div class="sheet-body">
-          <button class="btn choice" id="btn-step">${ICONS.step} Призупинити й зробити крок</button>
-          <button class="btn choice" id="btn-reset">${ICONS.reset} Перезапустити сцену</button>
           <button class="btn choice" id="btn-hide-hud" title="Приховати інтерфейс (H)">${ICONS.eye} Приховати інтерфейс</button>
           <button class="btn choice" type="button" data-open="telemetry" aria-controls="sheet-telemetry">${ICONS.pulse} Телеметрія</button>
         </div>
@@ -345,8 +359,8 @@ export class HudController {
               </label>
             </div>
           </div>
+          <button class="btn choice" type="button" id="btn-defaults">Скинути налаштування</button>
         </div>
-        <button class="btn choice" type="button" id="btn-defaults">${ICONS.reset} Скинути налаштування</button>
       </aside>
 
       <section class="hud-inspector hud-sheet" id="body-inspector" aria-labelledby="insp-title" hidden>
@@ -356,7 +370,6 @@ export class HudController {
         </div>
         <div class="sheet-body">
           <div id="insp-content"></div>
-          <button class="btn choice" id="btn-insp-bary">${ICONS.camera} До центра мас</button>
         </div>
       </section>
       <section class="hud-sheet dock-sheet" id="sheet-scenes" data-sheet="scenes" aria-labelledby="title-scenes" hidden>
@@ -367,6 +380,7 @@ export class HudController {
               <span class="choice-symbol">${ICONS.scenes}</span>
               <span class="choice-text"><strong>${scene.title}</strong><small>${SCENE_NOTES[scene.id]}</small></span>
             </button>`).join('')}
+          <button class="btn choice" id="btn-reset">${ICONS.reset} Перезапустити сцену</button>
         </div>
       </section>
       <section class="hud-sheet dock-sheet" id="sheet-camera" data-sheet="camera" aria-labelledby="title-camera" hidden>
@@ -377,6 +391,7 @@ export class HudController {
               ${label}
               ${mode === 'free' ? '<small id="flight-hint">WASD · Q/E · Shift</small>' : ''}
             </button>`).join('')}
+          <button class="btn choice" id="btn-focus-hole">${ICONS.camera} До чорної діри №1</button>
           <button class="btn choice" id="btn-cam-bary">${ICONS.camera} До центра мас</button>
         </div>
       </section>
@@ -406,15 +421,16 @@ export class HudController {
         <button class="btn" id="btn-cancel-placement">Скасувати</button>
       </div>
       <div class="hud-timebar">
+        <button class="btn icon-only" type="button" id="btn-pause">${ICONS.pause}</button>
+        <span class="time-mark" aria-hidden="true">${ICONS.speed}</span>
         <span class="time-scale"><input type="range" id="ctl-timescale" aria-label="Швидкість часу" title="Швидкість часу" min="0.05" max="10" step="0.05" value="${p.timeScale}" /></span>
-        <span class="control-val" id="val-timescale" hidden>${p.timeScale.toFixed(2)}×</span>
-        <button class="btn icon-only" type="button" id="btn-focus-hole" aria-label="До чорної діри №1" title="До чорної діри №1">${ICONS.brand}</button>
+        <span class="control-val" id="val-timescale" hidden>${p.timeScale}×</span>
       </div>
       <nav class="hud-bottom-dock" aria-label="Керування сценою">
         <button class="btn dock-button" data-open="scenes" aria-controls="sheet-scenes" aria-label="Сцени" title="Сцени">${ICONS.scenes}</button>
         <button class="btn dock-button" data-open="camera" aria-controls="sheet-camera" aria-label="Камера" title="Камера">${ICONS.camera}</button>
         <button class="btn dock-button" data-open="create" aria-controls="sheet-create" aria-label="Створити" title="Створити">${ICONS.create}</button>
-        <button class="btn dock-button" data-open="settings" aria-controls="settings-panel" aria-label="Параметри" title="Параметри">${ICONS.sliders}</button>
+        <button class="btn dock-button" data-open="settings" aria-controls="settings-panel" aria-label="Налаштування" title="Налаштування">${ICONS.sliders}</button>
       </nav>
     `;
 
@@ -429,6 +445,7 @@ export class HudController {
     this.elInspector = this.q('#body-inspector');
     this.elInspectorBody = this.q('#insp-content');
     this.elSound = this.q('.sound');
+    this.elGlow = this.q('#sound-glow');
     this.elPresetSelect = this.q('#preset-select') as HTMLSelectElement;
 
     this.refreshPresetList();
@@ -475,13 +492,13 @@ export class HudController {
 
     // Time controls
     this.elPauseBtn.addEventListener('click', () => this.setPaused(this.cb.onTogglePause()));
-    this.q('#btn-step').addEventListener('click', () => this.cb.onStepForward());
     this.q('#btn-reset').addEventListener('click', () => this.cb.onResetScene());
     this.q('#btn-focus-hole').addEventListener('click', () => {
       this.setTool('inspect');
       this.setSelectedBody(null);
       this.setActiveChoice('[data-cam]', (option) => option.dataset.cam === 'orbit');
       this.cb.onFocusBlackHole();
+      this.toggleSheet('camera', true);
     });
     this.q('#btn-defaults').addEventListener('click', () => {
       for (const [body, mass] of this.editedMasses) if (body.active) body.mass = mass;
@@ -505,7 +522,7 @@ export class HudController {
       });
     };
 
-    bindRange('#ctl-timescale', '#val-timescale', (v) => `${v.toFixed(2)}×`, (v) => {
+    bindRange('#ctl-timescale', '#val-timescale', (v) => `${v}×`, (v) => {
       this.engine.config.timeScale = v;
     });
     bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(4), (v) => {
@@ -613,7 +630,6 @@ export class HudController {
       this.toggleSheet('camera', true);
     });
     this.q('#btn-insp-close').addEventListener('click', () => this.setSelectedBody(null));
-    this.q('#btn-insp-bary').addEventListener('click', centerCamera);
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-create]').forEach((button) => {
       button.addEventListener('click', () => {
@@ -667,36 +683,26 @@ export class HudController {
   private bindSound(): void {
     const { signal } = this.soundEvents;
     const toggle = this.q('#btn-music');
-    const more = this.q('#btn-sound-more');
     const slider = this.q('#ctl-volume') as HTMLInputElement;
-    const track = this.q('#ctl-track') as HTMLSelectElement;
 
-    toggle.addEventListener('click', () => {
+    toggle.addEventListener('click', (e) => {
       this.cb.onSoundChosen();
       if (this.music.on) this.music.stop();
       else void this.playMusic();
+      this.setSoundOpen(true);
+      // Enter or Space keep the focus, so the volume stays; a finger lets it go by itself.
+      if ((e as PointerEvent).pointerType === 'touch') this.closeSoundSoon(TOUCH_VOLUME_MS);
     });
     this.music.onStateChange = () => this.syncSound();
-    this.music.onTrackChange = () => { track.value = String(this.music.track); };
-    // A mouse choice closes the box. Keyboard arrows also fire change, so they keep it open.
-    let mouseChoice = false;
-    track.addEventListener('pointerdown', (e) => { mouseChoice = e.pointerType === 'mouse'; });
-    track.addEventListener('keydown', () => { mouseChoice = false; });
-    track.addEventListener('change', () => {
-      this.cb.onSoundChosen();
-      this.music.loadTrack(Number(track.value));
-      void this.playMusic();
-      if (!mouseChoice) return;
-      track.blur();
-      this.setSoundOpen(false);
-    });
     slider.addEventListener('input', () => this.setVolume(Number(slider.value)));
-    // A mouse drag must not keep the focus, or the box would stay open after it.
+    // A mouse drag must not keep the focus, or the volume would stay open after it.
     slider.addEventListener('pointerup', (e) => {
+      if (e.pointerType === 'touch') this.closeSoundSoon(TOUCH_VOLUME_MS);
       if (e.pointerType !== 'mouse') return;
       slider.blur();
       if (!this.elSound.matches(':hover')) this.setSoundOpen(false);
     });
+    slider.addEventListener('pointerdown', () => window.clearTimeout(this.soundTimer));
 
     // Wheel and trackpad change the volume and never reach the page or the scene.
     this.elSound.addEventListener('wheel', (e) => {
@@ -707,34 +713,95 @@ export class HudController {
       this.setSoundOpen(true);
     }, { passive: false, signal });
 
-    // A mouse opens the box by pointing; touch and keyboard use the arrow button.
+    // A mouse opens the volume by pointing, the keyboard by focus, a finger by the tap.
     this.elSound.addEventListener('pointerenter', (e) => {
       if (e.pointerType === 'mouse') this.setSoundOpen(true);
     }, { signal });
     this.elSound.addEventListener('pointerleave', (e) => {
-      if (e.pointerType !== 'mouse') return;
-      window.clearTimeout(this.soundTimer);
-      // Not while a slider or the track list still has the focus.
-      this.soundTimer = window.setTimeout(() => {
-        if (!this.q('#sound-box').contains(document.activeElement)) this.setSoundOpen(false);
-      }, 500);
+      if (e.pointerType === 'mouse') this.closeSoundSoon(500);
     }, { signal });
-    // A mouse has already opened the box by pointing, so its click must not close it.
-    more.addEventListener('click', (e) => {
-      this.setSoundOpen((e as PointerEvent).pointerType === 'mouse' || !this.elSound.classList.contains('open'));
-    });
+    this.elSound.addEventListener('focusin', (e) => {
+      if ((e.target as Element).matches(':focus-visible')) this.setSoundOpen(true);
+    }, { signal });
+    this.elSound.addEventListener('focusout', (e) => {
+      if (!this.elSound.contains(e.relatedTarget as Node | null)) this.closeSoundSoon(500);
+    }, { signal });
     window.addEventListener('pointerdown', (e) => {
       if (!this.elSound.contains(e.target as Node)) this.setSoundOpen(false);
     }, { capture: true, signal });
-    this.elSound.addEventListener('focusout', (e) => {
-      if (e.relatedTarget && !this.elSound.contains(e.relatedTarget as Node)) this.setSoundOpen(false);
-    }, { signal });
+
+    this.bindTracks();
+  }
+
+  private bindTracks(): void {
+    const seek = this.q('#ctl-seek') as HTMLInputElement;
+    const rows = this.root.querySelectorAll<HTMLButtonElement>('[data-track]');
+    const mark = () => rows.forEach((row) => {
+      const current = Number(row.dataset.track) === this.music.track;
+      row.classList.toggle('active', current);
+      row.setAttribute('aria-pressed', String(current));
+    });
+    rows.forEach((row) => row.addEventListener('click', () => {
+      this.cb.onSoundChosen();
+      if (Number(row.dataset.track) !== this.music.track) this.music.loadTrack(Number(row.dataset.track));
+      void this.playMusic();
+    }));
+    this.music.onTrackChange = mark;
+    this.music.onTimeChange = () => this.syncSeek();
+    mark();
+
+    // While a finger or a mouse holds the bar, playback must not pull the thumb away.
+    seek.addEventListener('pointerdown', () => { this.seeking = true; });
+    const release = () => { this.seeking = false; this.syncSeek(); };
+    seek.addEventListener('pointerup', release);
+    seek.addEventListener('pointercancel', release);
+    seek.addEventListener('input', () => {
+      this.music.seek(Number(seek.value));
+      this.q('#seek-now').textContent = clock(Number(seek.value));
+    });
+  }
+
+  private syncSeek(): void {
+    const seek = this.q('#ctl-seek') as HTMLInputElement;
+    const total = this.music.duration;
+    seek.disabled = !total;
+    seek.max = String(total || 1);
+    if (!this.seeking) seek.value = String(this.music.position);
+    this.q('#seek-now').textContent = clock(Number(seek.value) && total ? Number(seek.value) : 0);
+    this.q('#seek-total').textContent = clock(total);
+    this.paintRanges();
   }
 
   private setSoundOpen(open: boolean): void {
     window.clearTimeout(this.soundTimer);
     this.elSound.classList.toggle('open', open);
-    this.q('#btn-sound-more').setAttribute('aria-expanded', String(open));
+  }
+
+  private closeSoundSoon(delay: number): void {
+    window.clearTimeout(this.soundTimer);
+    // Not while the keyboard is on the control.
+    this.soundTimer = window.setTimeout(() => {
+      if (!this.elSound.querySelector(':focus-visible')) this.setSoundOpen(false);
+    }, delay);
+  }
+
+  /** A faint light under the sound control that follows the loudness of the signal. */
+  private glow(playing: boolean): void {
+    this.elGlow.classList.toggle('on', playing);
+    if (!playing || this.glowFrame || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let last = 0;
+    const step = (now: number) => {
+      // Runs on while the light fades out, then stops.
+      if (!this.music.isPlaying() && this.glowLevel < 0.01) { this.glowFrame = 0; return; }
+      this.glowFrame = requestAnimationFrame(step);
+      if (now - last < 33) return;
+      last = now;
+      const target = Math.min(1, this.music.level() * 4);
+      // Slow rise and slower fall: it breathes, it does not flicker.
+      this.glowLevel += (target - this.glowLevel) * (target > this.glowLevel ? 0.12 : 0.05);
+      this.elGlow.style.setProperty('--level', this.glowLevel.toFixed(3));
+    };
+    this.glowFrame = requestAnimationFrame(step);
   }
 
   private setVolume(value: number): void {
@@ -747,6 +814,7 @@ export class HudController {
 
   private syncSound(): void {
     const playing = this.music.on;
+    this.glow(this.music.on);
     const button = this.q('#btn-music');
     const label = playing ? 'Вимкнути музику' : 'Увімкнути музику';
     if (button.getAttribute('aria-label') === label) return;
@@ -827,10 +895,10 @@ export class HudController {
   }
 
   setPaused(paused: boolean): void {
+    this.paused = paused;
     this.elPauseBtn.innerHTML = paused ? ICONS.play : ICONS.pause;
     this.elPauseBtn.title = paused ? 'Продовжити (пробіл)' : 'Пауза (пробіл)';
     this.elPauseBtn.setAttribute('aria-label', paused ? 'Продовжити' : 'Пауза');
-    this.q('#btn-step').innerHTML = ICONS.step + (paused ? ' Зробити один крок' : ' Призупинити й зробити крок');
   }
 
   setSelectedBody(body: MassiveBody | null, showPanel = true): void {
@@ -884,7 +952,7 @@ export class HudController {
     (this.q('#ctl-tidal') as HTMLInputElement).checked = c.enableTidalDisruption;
     (this.q('#ctl-drs') as HTMLInputElement).checked = r.drsEnabled;
     set('visc', c.viscosityAlpha, c.viscosityAlpha.toFixed(2));
-    set('timescale', c.timeScale, `${c.timeScale.toFixed(2)}×`);
+    set('timescale', c.timeScale, `${c.timeScale}×`);
     (this.q('#ctl-feed') as HTMLInputElement).checked = c.enableAccretionFeed;
     (this.q('#ctl-gw') as HTMLInputElement).checked = c.enableGravitationalWaves;
     this.paintRanges();
@@ -892,6 +960,10 @@ export class HudController {
 
   updateTelemetry(fps: number): void {
     const metrics = this.engine.computeMetrics();
+    const slow = this.timeRate.read(this.engine.simTime, performance.now(), this.engine.config.timeScale, this.paused);
+    const readout = this.q('#val-timescale');
+    readout.hidden = !slow;
+    if (slow) readout.textContent = slow;
     this.elFps.textContent = `${Math.round(fps)}`;
     this.elFps.className = 'metric-value ready';
     this.elDrs.textContent = `${Math.round(this.renderer.drsScale * 100)}%`;
@@ -1027,6 +1099,7 @@ export class HudController {
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.clearTimeout(this.revealTimer);
     window.clearTimeout(this.soundTimer);
+    cancelAnimationFrame(this.glowFrame);
     this.soundEvents.abort();
     this.root.innerHTML = '';
   }

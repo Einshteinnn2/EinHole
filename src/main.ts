@@ -108,11 +108,6 @@ class EinHoleApp {
           this.setScenePaused(!this.paused);
           return this.paused;
         },
-        onStepForward: () => {
-          this.setScenePaused(true);
-          this.hud.setPaused(true);
-          this.engine.step(this.engine.config.fixedDt);
-        },
         onParticleCountChange: (count) => {
           this.particleCount = count;
           this.thrownGas = 0;
