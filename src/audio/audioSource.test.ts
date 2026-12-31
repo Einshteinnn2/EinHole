@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileAudioSource } from './audioSource.ts';
+import { TRACKS } from './tracks.ts';
 
 /** A media element whose play() stays pending until the test settles it. */
 class FakeAudio extends EventTarget {
@@ -49,6 +50,20 @@ describe('music with the scene', () => {
     vi.stubGlobal('Audio', FakeAudio);
     vi.stubGlobal('window', { AudioContext: FakeContext });
     music = new FileAudioSource();
+  });
+
+  it('plays the playlist "hit" in its order, starting with Cosmic Horizon', async () => {
+    expect(TRACKS.map((t) => `${t.url.slice(-40, -32)} ${t.title}`)).toEqual([
+      '4264897c Останній Поріг',
+      'bd6a6c9c Срібна Отрута',
+      'b9094ecd Антрацит (Rhythmic Edit)',
+      '49a64a21 Тече ріка',
+      '91318288 Cosmic Horizon (lyric instrumental)',
+      'd348a5c0 Останній Поріг',
+      '85219d89 Teche Rika',
+    ]);
+    await music.start();
+    expect(music.fileName).toBe('Cosmic Horizon (lyric instrumental)');
   });
 
   it('goes quiet while the scene is paused and returns with it', async () => {
