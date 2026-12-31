@@ -6,14 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { createSeededRng } from '../physics/engine.ts';
 import { renderRows } from './glsl.fixture.ts';
-import { GEODESIC_RAYMARCH_FRAG as SHADER } from './shaders/geodesicRaymarch.glsl.ts';
-
-/** The shader's own lines between two markers, so a changed formula is what gets tested. */
-function cut(from: string, to: string) {
-  const a = SHADER.indexOf(from), b = SHADER.indexOf(to, a);
-  if (a < 0 || b < 0) throw new Error(`shader no longer has: ${from}`);
-  return SHADER.slice(a, SHADER.indexOf('\n', b) + 1);
-}
+import { cut } from './shader.fixture.ts';
 
 const probe = `precision highp float;
 uniform vec3 uRel;      // gas position relative to the hole, rs = 1
