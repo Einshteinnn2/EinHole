@@ -38,6 +38,7 @@ try {
       Object.defineProperty(media, 'src', { configurable: true,
         get() { return this.dataset.src ?? ''; }, set(url) { this.dataset.src = url; } });
       window.musicPlaying = () => playing.size > 0;
+      window.musicSource = () => [...playing][0]?.src ?? '';
     });
     await page.addInitScript(() => {
       document.addEventListener('webglcontextlost', () => console.error('WebGL context lost'), true);
@@ -103,6 +104,59 @@ try {
     await music(false);
     await page.locator('#btn-pause').click();
     await music(true);
+
+    // The sound box: opens by mouse, touch and keyboard; volume by drag or wheel.
+    const box = page.locator('#sound-box');
+    const volume = async () => Number(await page.locator('#ctl-volume').inputValue());
+    assert(await box.isHidden(), 'The sound box is open at rest');
+    if (name === 'phone') await page.locator('#btn-sound-more').tap();
+    else await page.locator('#btn-music').hover();
+    await box.waitFor({ state: 'visible' });
+    await page.locator('#ctl-volume').evaluate((el) => el.closest('.sound-box').getAnimations().forEach((a) => a.finish()));
+    const bar = await page.locator('#ctl-volume').boundingBox();
+    const at = (share) => ({ x: bar.x + bar.width * share, y: bar.y + bar.height / 2 });
+    if (name === 'phone') {
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+      await touch('touchStart', [at(0.25)]);
+      for (const share of [0.4, 0.6, 0.8]) await touch('touchMove', [at(share)]);
+      await touch('touchEnd', []);
+    } else {
+      await page.mouse.move(at(0.25).x, at(0.25).y);
+      await page.mouse.down();
+      await page.mouse.move(at(0.8).x, at(0.8).y, { steps: 5 });
+      await page.mouse.up();
+    }
+    const dragged = await volume();
+    assert(dragged > 0.7, `${name}: drag left the volume at ${dragged}`);
+    // Wheel notches and small trackpad steps change the volume, not the camera.
+    const distance = () => page.locator('#tel-distance').textContent();
+    await page.waitForTimeout(1500);
+    const before = await distance();
+    await page.locator('#ctl-volume').dispatchEvent('wheel', { deltaY: 200, bubbles: true, cancelable: true });
+    for (let i = 0; i < 25; i++) await page.locator('#ctl-volume').dispatchEvent('wheel', { deltaY: 4, bubbles: true, cancelable: true });
+    assert(Math.abs(await volume() - (dragged - 0.3)) < 0.02, `${name}: wheel gave ${await volume()}`);
+    if (name === 'desktop') {
+      await page.mouse.move(at(0.5).x, at(0.5).y);
+      await page.mouse.wheel(0, -100);
+      await page.waitForFunction((v) => Number(document.querySelector('#ctl-volume').value) > v, dragged - 0.3);
+    }
+    await page.waitForTimeout(1500);
+    assert.equal(await distance(), before, `${name}: scrolling over the volume moved the camera`);
+    await page.locator('#ctl-volume').focus();
+    const keyed = await volume();
+    await page.keyboard.press('ArrowLeft');
+    assert(await volume() < keyed, `${name}: the keyboard did not change the volume`);
+    await page.locator('#ctl-track').selectOption('2');
+    assert(await page.evaluate(() => window.musicSource().includes('401a9265')), `${name}: the track did not change`);
+    await music(true);
+    await page.keyboard.press('Escape');
+    await box.waitFor({ state: 'hidden' });
+    await page.locator('#btn-sound-more').focus();
+    await page.keyboard.press('Enter');
+    await box.waitFor({ state: 'visible' });
+    await page.keyboard.press('Enter');
+    await box.waitFor({ state: 'hidden' });
 
     // A new body does not cover the scene with its numbers.
     await page.locator('[data-open="create"]').click();

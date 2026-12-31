@@ -19,8 +19,8 @@ If you lack write access, fork the repository. Start a branch from the latest
 ## Where to make a change
 
 - The [main loop](src/main.ts) loads [scenes](src/scenes/presets.ts) and
-  sends simulation state and [audio levels](src/audio/audioSource.ts) to
-  the renderer.
+  sends simulation state to the renderer. The
+  [music player](src/audio/music.ts) stops and resumes with the scene.
 - [Physics](src/physics/engine.ts) advances bodies and particles.
   [Physics tests](src/physics/physics.test.ts) check the numerical results.
 - [Rendering](src/render/pipeline.ts) draws the scene with WebGL 2 and
