@@ -1,6 +1,7 @@
 /**
- * @law Tidal disruption of a star on a parabola: it is destroyed near r_t = R (M/m)^(1/3),
- *      about half of the debris escapes, and the debris energies span about ±G M R / r_t².
+ * @law Tidal disruption of a star on a parabola: it is destroyed within an order-unity factor
+ *      of r_t = R (M/m)^(1/3), and about half of the debris escapes. The debris energy spread
+ *      is compared with the frozen-in estimate ±G M R / r_t²; the engine does not match it.
  * Source: https://doi.org/10.1038/333523a0 (Rees 1988: r_t, half bound and half unbound)
  * Source: https://doi.org/10.1093/mnras/stt1270 (Stone, Sari & Loeb 2013: energy spread frozen at r_t)
  */
@@ -45,7 +46,8 @@ describe('tidal disruption', () => {
     const { destroyed, at, unbound, spread } = disrupt(mStar, mHole);
     console.log({ destroyed, distanceInRt: at, unbound, spreadInReferenceUnits: spread });
     expect(destroyed).toBe(true);
-    // The engine destroys the star where 2GM/d³ equals Gm/R³: d = 2^(1/3) r_t. 1% covers one time step.
+    // The law fixes r_t only to order unity. The 1.26 r_t here is the engine's own threshold
+    // (2GM/d³ = Gm/R³), recorded so that a change shows. 1% covers one time step.
     expect(Math.abs(at / Math.cbrt(2) - 1)).toBeLessThan(0.01);
     expect(Math.abs(unbound - 0.5)).toBeLessThan(0.02);
     // Known simplification, not the law: the debris leaves 2.2 to 2.6 times faster apart

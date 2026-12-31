@@ -26,8 +26,8 @@ describe('black hole pair', () => {
     while (separation() > a1 && steps < 120 * 3000) { engine.step(engine.config.fixedDt); steps++; }
     const ratio = steps / 120 / ((5 * c ** 5 * (a0 ** 4 - a1 ** 4)) / (256 * m1 * m2 * (m1 + m2)));
     console.log('inspiral time, engine / Peters', ratio);
-    // 1%: the formula averages over an orbit, and one orbit is under 1% of the time.
-    expect(Math.abs(ratio - 1)).toBeLessThan(0.01);
+    // 0.3%: the formula is orbit-averaged and leading order; measured 0.03% and 0.15%.
+    expect(Math.abs(ratio - 1)).toBeLessThan(0.003);
   }, 60_000);
 
   it('equal holes keep the numerical-relativity share of their mass', () => {
