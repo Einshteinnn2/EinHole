@@ -58,6 +58,13 @@ task → gate → PR → review + CI → squash → Firebase → live check
    merged head, clean files, no unsaved artifacts and no active sessions.
    Never force removal or remove the owner's chat.
 
+## Roles
+
+One owner per change, from [.claude/agents](.claude/agents): `science`,
+`render`, `interface`. Plan with `Plan`, accept with `reviewer`; neither
+writes code. `scripts/`, `.github/` and configs belong to the main session.
+Imports between `src/` folders: `.dependency-cruiser.json`.
+
 ## Forks
 
 - Skill asks for approval → choose and report the choice.
