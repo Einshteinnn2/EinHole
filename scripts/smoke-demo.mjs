@@ -152,6 +152,24 @@ try {
     await music(true);
     await page.keyboard.press('Escape');
     await box.waitFor({ state: 'hidden' });
+    if (name === 'desktop') {
+      // Pointing at the speaker keeps the open panel; the box closes after a drag and leave.
+      await page.locator('[data-open="settings"]').click();
+      await page.locator('#btn-music').hover();
+      await box.waitFor({ state: 'visible' });
+      assert(await page.locator('#settings-panel').isVisible(), 'Pointing at the speaker closed the settings');
+      await page.mouse.click(at(0.5).x, at(0.5).y);
+      await page.mouse.move(100, 300);
+      await box.waitFor({ state: 'hidden' });
+      await page.locator('[data-open="settings"]').click();
+    } else {
+      // The box fits the narrowest phones.
+      const size = page.viewportSize();
+      await page.setViewportSize({ width: 320, height: 640 });
+      const side = await box.evaluate((el) => el.getBoundingClientRect().left);
+      assert(side >= 0, `The sound box starts ${side}px off the screen`);
+      await page.setViewportSize(size);
+    }
     await page.locator('#btn-sound-more').focus();
     await page.keyboard.press('Enter');
     await box.waitFor({ state: 'visible' });

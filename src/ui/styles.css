@@ -107,7 +107,8 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 .hud-actions > .btn, .sound > .btn { color: var(--icon); }
 .hud-actions .btn[aria-expanded='true'], #btn-music[aria-pressed='true'] { color: var(--accent); }
 
-.sound { position: relative; display: flex; padding-right: 3px; margin-right: 1px; border-right: 1px solid var(--line); }
+.hud-actions { position: relative; }
+.sound { display: flex; padding-right: 3px; margin-right: 1px; border-right: 1px solid var(--line); }
 .btn.sound-more { width: 28px; padding: 0; }
 #hud-root .sound-more svg { width: 14px; height: 14px; transition: rotate .2s var(--ease); }
 .sound.open .sound-more svg { rotate: 180deg; }
@@ -117,7 +118,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   right: 0;
   display: grid;
   gap: 10px;
-  width: 272px;
+  width: min(272px, calc(100vw - var(--edge-left) - var(--edge-right)));
   padding: 10px 12px 12px;
   background: rgba(5, 7, 11, .9);
   touch-action: none;
@@ -128,7 +129,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 }
 .sound.open .sound-box { opacity: 1; visibility: visible; translate: 0 0; }
 /* Bridges the gap, so that the pointer does not leave on the way down. */
-.sound.open .sound-box::before { content: ''; position: absolute; inset: -11px 0 auto; height: 11px; }
+.sound.open .sound-box::before { content: ''; position: absolute; inset: -16px 0 auto; height: 16px; }
 
 .hud-bottom-dock, .hud-timebar, .dock-sheet, .placement-banner {
   position: absolute;
@@ -161,11 +162,17 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   height: var(--time-height);
   padding: 0 3px 0 16px;
 }
-/* A scale of the time rate: the input runs 0.05×–10×, one tick per 1×. */
-.hud-timebar input[type='range'] {
-  flex: 1;
-  min-width: 0;
-  background: repeating-linear-gradient(90deg, var(--line-strong) 0 1px, transparent 1px calc((100% - 12px) / 9.95)) calc(6px + (100% - 12px) * .095) calc(50% + 7px) / calc(100% - 11px - (100% - 12px) * .095) 4px no-repeat;
+/* A scale of the time rate (0.05×–10×): one tick per 1×, on the thumb's own travel. */
+.time-scale { position: relative; flex: 1; min-width: 0; --thumb: 12px; }
+.time-scale::after {
+  content: '';
+  position: absolute;
+  bottom: calc(50% - 10px);
+  left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * .95 / 9.95);
+  right: calc(var(--thumb) / 2 - 1px);
+  height: 4px;
+  background: repeating-linear-gradient(90deg, var(--line-strong) 0 1px, transparent 1px calc((100% - 1px) / 9));
+  pointer-events: none;
 }
 .hud-timebar .btn { flex: none; width: 40px; min-height: 36px; padding: 0; color: var(--icon); }
 
@@ -291,10 +298,28 @@ input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 1.5px s
 .row-inline .btn { flex: 1 1 auto; border-color: var(--line); }
 .file-button { position: relative; overflow: hidden; }
 .file-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.ui-select { min-width: 0; width: 100%; min-height: 38px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: #0a0e15; color: var(--text); font: inherit; }
+.ui-select {
+  appearance: none;
+  min-width: 0;
+  width: 100%;
+  min-height: 38px;
+  padding: 5px 28px 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  /* A thin arrow drawn from two half squares. */
+  background:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%) right 15px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--muted) 50%) right 10px center / 5px 5px no-repeat #0a0e15;
+  color: var(--text);
+  font: inherit;
+  text-overflow: ellipsis;
+}
 #btn-defaults { flex: none; justify-content: center; min-height: 44px; border-top-color: var(--line); border-radius: 0; color: var(--muted); }
 .tool-details { color: var(--muted); }
-.tool-details summary { padding: 10px 12px; border-radius: 7px; cursor: pointer; }
+.tool-details summary { padding: 10px 12px; border-radius: 7px; cursor: pointer; list-style: none; }
+.tool-details summary::-webkit-details-marker { display: none; }
+.tool-details summary::after { content: ''; display: inline-block; width: 5px; height: 5px; margin-left: 10px; border: solid currentColor; border-width: 0 1px 1px 0; rotate: 45deg; translate: 0 -2px; }
+.tool-details[open] summary::after { rotate: 225deg; translate: 0 1px; }
 .tool-fields { display: flex; gap: 6px; }
 .tool-fields .btn { border-color: var(--line); }
 
@@ -321,6 +346,7 @@ input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 1.5px s
 
 /* Fingers need larger targets than a pointer. */
 @media (pointer: coarse) {
+  .time-scale { --thumb: 18px; }
   .btn.icon-only { width: 44px; min-width: 44px; min-height: 44px; }
   .btn.sound-more { width: 36px; min-height: 44px; }
   .choice, .toggle-row, .mode-tab, .ui-select, .hud-timebar .btn { min-height: 44px; }

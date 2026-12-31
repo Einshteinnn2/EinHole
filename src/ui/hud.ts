@@ -41,6 +41,7 @@ export interface HudCallbacks {
 const ICONS = {
   soundOn: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4Z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/></svg>',
   soundOff: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4Z"/><path d="m16 9.5 5 5m0-5-5 5"/></svg>',
+  pulse: '<svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>',
   chevron: '<svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>',
   brand: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><ellipse cx="12" cy="12" rx="11" ry="3.4" transform="rotate(-30 12 12)"/></svg>',
   play: '<svg viewBox="0 0 24 24"><polygon points="8,5 19,12 8,19"/></svg>',
@@ -99,7 +100,6 @@ export class HudController {
   private revealTimer = 0;
   /** Unrounded, so that small trackpad steps add up. */
   private volume = DEFAULT_VOLUME;
-  private soundPinned = false;
   private soundTimer = 0;
   /** Masses before the user moved the slider, for the defaults button. */
   private readonly editedMasses = new Map<MassiveBody, number>();
@@ -220,7 +220,7 @@ export class HudController {
           <button class="btn choice" id="btn-step">${ICONS.step} Призупинити й зробити крок</button>
           <button class="btn choice" id="btn-reset">${ICONS.reset} Перезапустити сцену</button>
           <button class="btn choice" id="btn-hide-hud" title="Приховати інтерфейс (H)">${ICONS.eye} Приховати інтерфейс</button>
-          <button class="btn choice" type="button" data-open="telemetry" aria-controls="sheet-telemetry">Телеметрія</button>
+          <button class="btn choice" type="button" data-open="telemetry" aria-controls="sheet-telemetry">${ICONS.pulse} Телеметрія</button>
         </div>
       </section>
       <aside class="hud-sheet settings-sheet" id="settings-panel" data-sheet="settings" aria-labelledby="title-settings" hidden>
@@ -406,7 +406,7 @@ export class HudController {
         <button class="btn" id="btn-cancel-placement">Скасувати</button>
       </div>
       <div class="hud-timebar">
-        <input type="range" id="ctl-timescale" aria-label="Швидкість часу" title="Швидкість часу" min="0.05" max="10" step="0.05" value="${p.timeScale}" />
+        <span class="time-scale"><input type="range" id="ctl-timescale" aria-label="Швидкість часу" title="Швидкість часу" min="0.05" max="10" step="0.05" value="${p.timeScale}" /></span>
         <span class="control-val" id="val-timescale" hidden>${p.timeScale.toFixed(2)}×</span>
         <button class="btn icon-only" type="button" id="btn-focus-hole" aria-label="До чорної діри №1" title="До чорної діри №1">${ICONS.brand}</button>
       </div>
@@ -684,6 +684,12 @@ export class HudController {
       void this.playMusic();
     });
     slider.addEventListener('input', () => this.setVolume(Number(slider.value)));
+    // A mouse drag must not keep the focus, or the box would stay open after it.
+    slider.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      slider.blur();
+      if (!this.elSound.matches(':hover')) this.setSoundOpen(false);
+    });
 
     // Wheel and trackpad change the volume and never reach the page or the scene.
     this.elSound.addEventListener('wheel', (e) => {
@@ -699,18 +705,14 @@ export class HudController {
       if (e.pointerType === 'mouse') this.setSoundOpen(true);
     }, { signal });
     this.elSound.addEventListener('pointerleave', (e) => {
-      if (e.pointerType !== 'mouse' || this.soundPinned) return;
+      if (e.pointerType !== 'mouse') return;
       window.clearTimeout(this.soundTimer);
       // Not while a slider or the track list still has the focus.
       this.soundTimer = window.setTimeout(() => {
         if (!this.q('#sound-box').contains(document.activeElement)) this.setSoundOpen(false);
       }, 500);
     }, { signal });
-    more.addEventListener('click', () => {
-      const pin = !this.soundPinned;
-      this.setSoundOpen(pin);
-      this.soundPinned = pin;
-    });
+    more.addEventListener('click', () => this.setSoundOpen(!this.elSound.classList.contains('open')));
     window.addEventListener('pointerdown', (e) => {
       if (!this.elSound.contains(e.target as Node)) this.setSoundOpen(false);
     }, { capture: true, signal });
@@ -721,8 +723,6 @@ export class HudController {
 
   private setSoundOpen(open: boolean): void {
     window.clearTimeout(this.soundTimer);
-    if (!open) this.soundPinned = false;
-    else if (this.openSheet) this.toggleSheet(this.openSheet, true);
     this.elSound.classList.toggle('open', open);
     this.q('#btn-sound-more').setAttribute('aria-expanded', String(open));
   }
@@ -883,13 +883,13 @@ export class HudController {
   updateTelemetry(fps: number): void {
     const metrics = this.engine.computeMetrics();
     this.elFps.textContent = `${Math.round(fps)}`;
-    this.elFps.className = `metric-value ${fps >= 50 ? 'good' : fps >= 30 ? 'warn' : ''}`;
+    this.elFps.className = 'metric-value ready';
     this.elDrs.textContent = `${Math.round(this.renderer.drsScale * 100)}%`;
     this.elParticles.textContent = metrics.activeParticles.toLocaleString('uk-UA');
     const hole = this.selectedBody?.active && this.selectedBody.kind === 'black_hole'
       ? this.selectedBody : this.engine.bodies.find((b) => b.active && b.kind === 'black_hole');
     this.elMass.parentElement!.style.display = hole ? '' : 'none';
-    this.elMass.textContent = hole ? `${hole.mass.toFixed(4)} · ${hole.absorbedCount}` : '';
+    this.elMass.textContent = hole ? `${hole.mass.toFixed(4)} од. · ${hole.absorbedCount}` : '';
     this.elDrift.textContent = metrics.initialEnergy ? metrics.relativeEnergyDrift.toExponential(2) : '—';
     this.elDrift.className = 'metric-value';
     this.elModel.textContent = !hole ? 'Самогравітація'
@@ -901,10 +901,10 @@ export class HudController {
       const b = this.selectedBody;
       const speed = Math.hypot(b.velX, b.velY, b.velZ);
       this.elInspectorBody.innerHTML = `
-        <div class="inspector-kv"><span>Маса</span><strong>${b.mass.toFixed(4)}</strong></div>
-        <div class="inspector-kv"><span>${b.kind === 'black_hole' ? 'Радіус Rₛ' : 'Радіус'}</span><strong>${b.radius.toFixed(3)}</strong></div>
-        <div class="inspector-kv"><span>Положення</span><strong>${b.posX.toFixed(1)}, ${b.posY.toFixed(1)}, ${b.posZ.toFixed(1)}</strong></div>
-        <div class="inspector-kv"><span>Швидкість</span><strong>${speed.toFixed(3)} (v/c=${(speed / this.engine.config.c).toFixed(2)})</strong></div>
+        <div class="inspector-kv"><span>Маса</span><strong>${b.mass.toFixed(4)} од.</strong></div>
+        <div class="inspector-kv"><span>${b.kind === 'black_hole' ? 'Радіус Rₛ' : 'Радіус'}</span><strong>${b.radius.toFixed(3)} од.</strong></div>
+        <div class="inspector-kv"><span>Положення</span><strong>${b.posX.toFixed(1)}, ${b.posY.toFixed(1)}, ${b.posZ.toFixed(1)} од.</strong></div>
+        <div class="inspector-kv"><span>Швидкість</span><strong>${speed.toFixed(3)} од./с (v/c=${(speed / this.engine.config.c).toFixed(2)})</strong></div>
         ${b.kind === 'black_hole' ? `<div class="inspector-kv"><span>Поглинуто</span><strong>${b.absorbedCount}</strong></div>` : ''}
       `;
     }
