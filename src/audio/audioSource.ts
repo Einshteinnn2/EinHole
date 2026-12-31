@@ -1,4 +1,4 @@
-import { DEFAULT_MUFFLE, DEFAULT_VOLUME, TRACKS } from './tracks.ts';
+import { DEFAULT_MUFFLE, DEFAULT_TRACK, DEFAULT_VOLUME, TRACKS } from './tracks.ts';
 
 /**
  * Strictly isolated AudioSignalSource contract (default modulation = 0, pure physics mode).
@@ -220,7 +220,7 @@ export class FileAudioSource extends BaseAnalyserAudioSource {
   }
 
   async start(): Promise<void> {
-    if (!this.audioEl?.src) this.loadTrack(0);
+    if (!this.audioEl?.src) this.loadTrack(DEFAULT_TRACK);
     const el = this.element();
     const ctx = this.ensureContext();
     if (!this.mediaNode && this.analyser) {
