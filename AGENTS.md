@@ -37,7 +37,8 @@ task → gate → PR → review + CI → squash → Firebase → live check
    | Task | First move | Proof |
    | --- | --- | --- |
    | Bug | `superpowers:systematic-debugging` | a test fails, then passes |
-   | Behaviour or physics | `superpowers:test-driven-development` | law test |
+   | Behaviour | `superpowers:test-driven-development` | a test fails, then passes |
+   | Physics or look of bodies | `claude-science:sci-core-lit-review` → `citation-check` → `analysis` | `*.law.test.ts` with `Source:`, tolerance, independent reference |
    | Scene visuals | Save gate `shots/` first | phone before and after |
    | Library or platform API | Context7, not memory | link |
 
@@ -66,7 +67,7 @@ task → gate → PR → review + CI → squash → Firebase → live check
 
 ## Gate
 
-`npm run gate` → lint, imports, tests → build → desktop + phone → gas laws.
+`npm run gate` → lint, law sources, imports, tests → build → desktop + phone → gas laws.
 
 - Fresh checkout or lockfile change → `npm ci`. Let any setup hook finish first.
 - Gate uses Node from `.nvmrc` and installs Chromium inside the checkout.
