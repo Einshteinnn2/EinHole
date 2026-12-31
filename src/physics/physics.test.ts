@@ -347,27 +347,51 @@ describe('Gargantua close passage', () => {
     for (const i of [0, 1]) {
       expect(p.flags[i] & PARTICLE_FLAG_TIDAL).toBeTruthy();
       const sign = i === 0 ? 1 : -1;
-      const tip = sign * star.radius * tide.stretch;
+      const tip = sign * star.radius;
       expect(p.posX[i] - star.posX).toBeCloseTo(tip * tide.x, 5);
       expect(p.posY[i] - star.posY).toBeCloseTo(tip * tide.y, 5);
       expect(p.posZ[i] - star.posZ).toBeCloseTo(tip * tide.z, 5);
     }
 
+    // Frozen-in: each tip leaves with the velocity of the star, not with a kick.
+    for (const i of [0, 1]) {
+      expect(p.velX[i]).toBeCloseTo(star.velX, 2);
+      expect(p.velY[i]).toBeCloseTo(star.velY, 2);
+      expect(p.velZ[i]).toBeCloseTo(star.velZ, 2);
+    }
     const separation = () => Math.hypot(p.posX[0] - p.posX[1], p.posY[0] - p.posY[1], p.posZ[0] - p.posZ[1]);
     const released = separation();
     for (let i = 0; i < 12; i++) engine.step(engine.config.fixedDt);
     expect(separation()).toBeGreaterThan(released);
     expect(Math.hypot(p.accX[0], p.accY[0], p.accZ[0])).toBeGreaterThan(0);
 
-    while (engine.simTime < 3.8) engine.step(engine.config.fixedDt);
+    // Paczynski-Wiita potential per unit mass for the two bodies (G = 1).
+    const gm = () => engine.config.G * (bh.mass + star.mass);
+    const rel = () => ({
+      r: Math.hypot(star.posX - bh.posX, star.posY - bh.posY, star.posZ - bh.posZ),
+      v2: (star.velX - bh.velX) ** 2 + (star.velY - bh.velY) ** 2 + (star.velZ - bh.velZ) ** 2,
+    });
+    const energy = () => rel().v2 / 2 - gm() / (rel().r - bh.radius);
+    const startEnergy = energy();
+    // Mass shed on the way lowers the pair's mass, so each loss moves the
+    // energy by G dm / (r - rs). That part is not a change of the orbit.
+    let shedEnergy = 0;
+    while (engine.tidalField(star)!.distance > 8) {
+      const mass = star.mass;
+      engine.step(engine.config.fixedDt);
+      shedEnergy += engine.config.G * (mass - star.mass) / (rel().r - bh.radius);
+    }
     const peak = engine.tidalField(star)!;
-    expect(speed()).toBeGreaterThan(1.7 * initialSpeed);
+    expect(speed()).toBeGreaterThan(1.5 * initialSpeed);
+    // The star accelerates inward exactly as far as the hole's potential allows.
+    expect(Math.abs((energy() - shedEnergy) / startEnergy - 1)).toBeLessThan(0.02);
+    const pull = Math.hypot(star.accX - bh.accX, star.accY - bh.accY, star.accZ - bh.accZ);
+    expect(pull / (gm() / (rel().r - bh.radius) ** 2)).toBeCloseTo(1, 2);
     expect(acceleration()).toBeGreaterThan(5 * initialAcceleration);
     expect(peak.gradient).toBeCloseTo(2 * engine.config.G * bh.mass / peak.distance ** 3, 9);
     expect(peak.stretch).toBeGreaterThan(2);
     expect(peak.stretch).toBeLessThanOrEqual(2.5);
-    expect(engine.absorbedTotal).toBeGreaterThan(0);
-    while (engine.simTime < 4.5) engine.step(engine.config.fixedDt);
+    while (engine.simTime < 12 && star.active) engine.step(engine.config.fixedDt);
     expect(star.active).toBe(false);
     expect(star.mass).toBe(0);
     expect(p.aliveCount).toBeGreaterThan(100);
@@ -383,6 +407,11 @@ describe('Gargantua close passage', () => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'gargantua', 5000);
     const p = engine.particles;
+    // Take almost all angular momentum away: the star dives and feeds the hole.
+    const star = engine.bodies[1];
+    star.velX *= 0.05;
+    star.velZ *= 0.05;
+    engine.initializeState();
     const before = engine.computeMetrics();
     const { G, c, fixedDt } = engine.config;
     const bh = engine.bodies[0];
@@ -392,7 +421,10 @@ describe('Gargantua close passage', () => {
       expect(v * v / radius).toBeCloseTo(G * bh.mass / Math.max(2 * bh.radius, radius - bh.radius) ** 2, 9);
     }
     let maxSpeed2 = 0;
-    for (let s = 0; s < 960; s++) {
+    const totalMass = () => bh.mass + engine.bodies[1].mass +
+      p.mass.subarray(0, p.count).reduce((sum, m, i) => sum + (p.flags[i] & PARTICLE_FLAG_ALIVE ? m : 0), 0);
+    const massBefore = totalMass();
+    for (let s = 0; s < 2880; s++) {
       engine.step(fixedDt);
       for (let i = 0; i < p.count; i++) {
         if (p.flags[i] & PARTICLE_FLAG_ALIVE) {
@@ -402,6 +434,8 @@ describe('Gargantua close passage', () => {
     }
     const after = engine.computeMetrics();
     expect(Math.sqrt(maxSpeed2)).toBeLessThan(c);
+    expect(totalMass()).toBeCloseTo(massBefore, 5);
+    expect(engine.absorbedTotal).toBeGreaterThan(0);
     expect(bh.mass).toBeGreaterThan(25);
     expect(engine.bodies[1].active).toBe(false);
     expect(Math.hypot(after.momentumX - before.momentumX, after.momentumY - before.momentumY,
@@ -413,7 +447,9 @@ describe('Gargantua close passage', () => {
     const star = engine.bodies[1];
     const mass = star.mass;
     engine.config.enableTidalDisruption = false;
-    while (engine.simTime < 3.8) engine.step(engine.config.fixedDt);
+    const [bh] = engine.bodies;
+    const distance = () => Math.hypot(star.posX - bh.posX, star.posY - bh.posY, star.posZ - bh.posZ);
+    while (distance() > 8 && engine.simTime < 30) engine.step(engine.config.fixedDt);
     expect(engine.tidalField(star)).toBeNull();
     expect(star.mass).toBe(mass);
     expect(engine.particles.count).toBe(0);
@@ -537,7 +573,7 @@ describe('Gas, recoil and world boundary', () => {
     star.active = true;
     star.posX = SCENE_RADIUS - 0.1;
     star.posY = star.posZ = star.velX = star.velY = star.velZ = 0;
-    bh.posX = star.posX - 4;
+    bh.posX = star.posX - 12;
     engine.initializeState();
     engine.step(engine.config.fixedDt);
     expect(p.aliveCount).toBe(2);
@@ -800,6 +836,24 @@ describe('black holes act on each other and on the gas', () => {
     expect(r).toBeGreaterThan(12);
     expect(r).toBeLessThan(40);
     expect(Math.abs(Math.atan2(end[1], end[0]))).toBeGreaterThan(1);
+  });
+
+  it('a thrown star follows the path that the preview draws', () => {
+    const engine = new PhysicsEngine();
+    engine.config.enableTidalDisruption = false;
+    const look = { colorTemp: 6000, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 2.6, diskOuterMul: 9.5, spin: 0 };
+    const hole = engine.addBody({ ...look, name: 'hole', kind: 'black_hole', mass: 25, radius: 2, posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0 })!;
+    const [vx, vy, vz] = engine.launchVelocity(10, 0, 0, 0, 0, 5);
+    const path = engine.predictTrajectory({ posX: 10, posY: 0, posZ: 0, velX: vx, velY: vy, velZ: vz, mass: 0.5, kind: 'star' }, 80, 0.1);
+    const star = engine.addBody({ ...look, name: 'star', kind: 'star', mass: 0.5, radius: 1, posX: 10, posY: 0, posZ: 0, velX: vx, velY: vy, velZ: vz })!;
+    let nearest = Infinity;
+    for (let i = 1; i <= 80; i++) {
+      for (let s = 0; s < 12; s++) engine.step(engine.config.fixedDt);
+      expect(Math.hypot(star.posX - path[3 * i], star.posZ - path[3 * i + 2])).toBeLessThan(0.3);
+      nearest = Math.min(nearest, Math.hypot(star.posX - hole.posX, star.posZ - hole.posZ));
+    }
+    // A drag half as long as the distance gives a circular orbit, also near the hole.
+    expect(nearest).toBeGreaterThan(9);
   });
 
   it('the first hole thrown into a cloud keeps its throw', () => {

@@ -202,21 +202,21 @@ export function loadScenePreset(
 
     const mBH = 25.0;
     const mStar = 0.55;
+    const rStar = 1.8;
     const totalM = mBH + mStar;
 
-    // Inclined Kepler ellipse, starting inbound 120° before pericenter.
-    // The first passage crosses the fluid Roche limit (~7.4) above the disk.
-    const a = 12;
-    const e = 1 - 3.5 / a;
-    const p = a * (1 - e * e);
+    // Inclined bound orbit, starting inbound just outside the fluid Roche
+    // limit (~15.7). Its pericentre of 6 lies inside the tidal radius
+    // R (M/m)^(1/3) = 6.4 (a loose giant) and outside the plunge limit 4GM/c² = 4, so the star
+    // is torn apart instead of swallowed. e = 0.8 is above the critical 0.46
+    // of Hayasaki et al. 2013: part of the debris escapes, part falls back.
     const anomaly = -2 * Math.PI / 3;
     const cos = Math.cos(anomaly);
     const sin = Math.sin(anomaly);
-    const r = p / (1 + e * cos);
-    const speed = Math.sqrt(engine.config.G * totalM / p);
+    const { vr, vt, r } = holeOrbit(engine.config.G * totalM, 2.0, 6, 6 * 1.8 / 0.2, 17);
     // Orthonormal periapsis and transverse directions in the orbital plane.
     const position = (u: number, v: number) => r * (cos * u + sin * v);
-    const velocity = (u: number, v: number) => speed * (-sin * u + (e + cos) * v);
+    const velocity = (u: number, v: number) => (vr * cos - vt * sin) * u + (vr * sin + vt * cos) * v;
     const state = (fraction: number) => ({
       posX: fraction * position(-0.48, -0.8),
       posY: fraction * position(0.64, -0.6),
@@ -245,7 +245,7 @@ export function loadScenePreset(
       name: 'Helios-9 (Roche Star)',
       kind: 'star',
       mass: mStar,
-      radius: 0.85,
+      radius: rStar,
       ...state(mBH / totalM),
       colorTemp: 7600,
       diskNormalX: 0,
@@ -516,6 +516,19 @@ export function addDiskAround(engine: PhysicsEngine, hole: MassiveBody, random: 
 }
 
 /**
+ * State at radius `r`, moving inward, on the bound orbit with pericentre `rp`
+ * and apocentre `ra` in the Paczynski-Wiita potential -mu/(r - rs).
+ */
+function holeOrbit(mu: number, rs: number, rp: number, ra: number, start: number) {
+  const r = Math.min(start, 0.98 * ra);
+  const phi = (x: number) => -mu / (x - rs);
+  const l2 = 2 * (phi(ra) - phi(rp)) / (1 / (rp * rp) - 1 / (ra * ra));
+  const vt = Math.sqrt(l2) / r;
+  const energy = l2 / (2 * rp * rp) + phi(rp);
+  return { r, vt, vr: -Math.sqrt(Math.max(0, 2 * (energy - phi(r)) - vt * vt)) };
+}
+
+/**
  * Send one more star inbound on an eccentric ellipse whose pericentre lies
  * inside the Roche limit, so gravity alone tears it apart. Orbit plane is random.
  */
@@ -527,25 +540,28 @@ export function spawnInfallingStar(
   const planet = kind === 'planet';
   const bh = engine.bodies.find((b) => b.active && b.kind === 'black_hole');
   if (!bh) return false;
-  const a = 13;
-  const e = 1 - 3.0 / a;
-  const p = a * (1 - e * e);
   const anomaly = -0.75 * Math.PI;
-  const r = p / (1 + e * Math.cos(anomaly));
-  const speed = Math.sqrt(engine.config.G * bh.mass / p);
   // Periapsis axis u and transverse axis v of a gently inclined plane.
   const node = random() * 2 * Math.PI;
   const tilt = 0.15 + 0.35 * random();
   const u = [Math.cos(node), 0, Math.sin(node)];
   const v = [-Math.sin(node) * Math.cos(tilt), Math.sin(tilt), Math.cos(node) * Math.cos(tilt)];
   const at = (cu: number, cv: number, i: number) => cu * u[i] + cv * v[i];
+  // Bodies loose enough to reach their tidal radius outside the hole.
+  const mass = planet ? 0.02 + 0.01 * random() : 0.3 + 0.15 * random();
+  const radius = planet ? 0.6 + 0.1 * random() : 1.4 + 0.3 * random();
+  // Pericentre just inside the tidal radius, but outside the plunge limit.
+  const rt = radius * Math.cbrt(bh.mass / mass);
+  const rp = Math.max(2.8 * bh.radius, 0.93 * rt);
+  const { vr, vt, r } = holeOrbit(engine.config.G * (bh.mass + mass), bh.radius, rp, 9 * rp, 2.6 * rt);
   const pu = r * Math.cos(anomaly), pv = r * Math.sin(anomaly);
-  const vu = -speed * Math.sin(anomaly), vv = speed * (e + Math.cos(anomaly));
+  const vu = vr * Math.cos(anomaly) - vt * Math.sin(anomaly);
+  const vv = vr * Math.sin(anomaly) + vt * Math.cos(anomaly);
   return engine.addBody({
     name: planet ? 'Infalling planet' : 'Infalling star',
     kind,
-    mass: planet ? 0.12 + 0.08 * random() : 0.45 + 0.3 * random(),
-    radius: planet ? 0.5 + 0.1 * random() : 0.9 + 0.3 * random(),
+    mass,
+    radius,
     posX: bh.posX + at(pu, pv, 0), posY: bh.posY + at(pu, pv, 1), posZ: bh.posZ + at(pu, pv, 2),
     velX: bh.velX + at(vu, vv, 0), velY: bh.velY + at(vu, vv, 1), velZ: bh.velZ + at(vu, vv, 2),
     colorTemp: planet ? 2600 + 900 * random() : 5200 + 6000 * random(),
