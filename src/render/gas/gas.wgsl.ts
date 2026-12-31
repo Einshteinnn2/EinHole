@@ -127,15 +127,11 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
       let d = params.holes[j].xyz - params.motion[j].xyz * back - p.pos;
       let rs = params.motion[j].w;
       let r = length(d);
-      // Marginally bound orbit, 2 Rs: matter that crosses it falls in.
-      // As on the CPU, a parcel that reaches c near the hole is captured. c² = 2 G M / Rs.
-      let rel = p.vel - params.motion[j].xyz;
-      let superluminal = params.newtonian < 0.5 && r < 3.0 * rs && dot(rel, rel) >= 2.0 * params.holes[j].w / max(rs, 1e-6);
-      if (r < 2.0 * rs || superluminal) { p.alive = 0.0; }
-      // Exact Paczynski-Wiita, as on the CPU.
+      if (r < 1.05 * rs) { p.alive = 0.0; }
+      // Constant inside 3 Rs, as on the CPU: no divergent plunge.
       let horizon = rs * (1.0 - params.newtonian);
-      let gap = max(r - horizon, max(0.05 * horizon, 1e-3));
-      let pw = 1.0 / (max(r, 1e-3) * gap * gap);
+      let pw = select(1.0 / (max(r, 1e-3) * (r - horizon) * (r - horizon)),
+        1.0 / (4.0 * horizon * horizon * max(r, 1e-3)), r < 3.0 * horizon);
       accel += params.holes[j].w * pw * d;
     }
     // α-viscosity, as on the CPU: torques of the owning hole's disk drain
