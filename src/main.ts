@@ -3,6 +3,7 @@ import { PhysicsEngine } from './physics/engine.ts';
 import { DEBRIS_LIFE, DEFAULT_PARTICLE_COUNT, DEFAULT_PHYSICS_CONFIG, type MassiveBody } from './physics/types.ts';
 import { addDiskAround, loadScenePreset, spawnInfallingStar, SCENE_PRESETS, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
+import { FrameGate } from './controls/frameGate.ts';
 import { DEFAULT_RENDER_SETTINGS } from './render/types.ts';
 import { CameraController } from './controls/cameraController.ts';
 import { InteractionController } from './controls/interactionController.ts';
@@ -45,6 +46,8 @@ class EinHoleApp {
   private particleCount = DEFAULT_PARTICLE_COUNT;
   private focusedBody: MassiveBody | null = null;
   private paused = false;
+  private readonly frameGate = new FrameGate();
+  private ownFrames = 0;
   private starSeenAt = 0;
   private nextIsPlanet = true;
   private regimeScene: ScenePresetId | null = null;
@@ -176,6 +179,16 @@ class EinHoleApp {
 
     this.loadScene('gargantua');
 
+    // Capture phase: runs before the handler, and the next frame draws its result.
+    for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'pointermove', 'keydown', 'click', 'input',
+      'change', 'wheel', 'resize', 'blur', 'visibilitychange', 'webglcontextrestored']) {
+      window.addEventListener(type, (event) => {
+        // A bare mouse move changes nothing, except with a tool that previews under it.
+        if (event.type === 'pointermove' && !(event as PointerEvent).buttons && this.interactCtrl.tool === 'inspect') return;
+        this.frameGate.invalidate();
+      }, { capture: true, passive: true, signal: this.touchEventAbort.signal });
+    }
+
     this.onResizeBound = () => {
       this.renderer.resize(window.innerWidth, window.innerHeight);
     };
@@ -296,7 +309,6 @@ class EinHoleApp {
     const frameDt = Math.min(frameMs * 0.001, this.engine.config.maxFrameDt);
 
     this.fpsEma = this.fpsEma * 0.9 + (1000 / frameMs) * 0.1;
-    this.renderer.updateDrs(frameMs);
 
     // Step physics engine (independent fixedDt accumulator)
     if (!this.paused) {
@@ -320,8 +332,16 @@ class EinHoleApp {
       this.cameraCtrl.setTarget(bx, by, bz);
     }
 
-    this.cameraCtrl.update(frameDt);
-    this.renderer.render(this.engine, this.engine.simTime + this.engine.frameLag);
+    this.cameraCtrl.update(frameDt, !this.paused);
+    // The draw count of others: a late sky map bakes outside this loop.
+    const { camera, renderer } = this.renderer;
+    if (this.frameGate.shouldDraw(this.paused, [renderer.info.render.frame - this.ownFrames,
+      this.engine.simTime, ...camera.matrixWorld.elements])) {
+      const before = renderer.info.render.frame;
+      this.renderer.updateDrs(frameMs);
+      this.renderer.render(this.engine, this.engine.simTime + this.engine.frameLag);
+      this.ownFrames += renderer.info.render.frame - before;
+    }
 
     this.telemetryTimer += frameMs;
     if (this.telemetryTimer >= 200) {
