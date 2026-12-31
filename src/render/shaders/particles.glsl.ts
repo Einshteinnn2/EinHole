@@ -24,6 +24,7 @@ uniform int uLodStride; // far parcels are summed: one sprite stands for this ma
 uniform float uLightSpeed;
 uniform float uDopplerStrength;
 uniform float uMeanMass;
+uniform vec2 uResolution;
 uniform float uHalo; // 1: soft gas glow pass, so torn streams read as continuous gas
 uniform float uHideDisk; // 1: the graphics-card gas draws the disks, keep only debris
 uniform vec4 uDiskSlab;  // single hole: disk normal and outer radius of its ray-traced gas
@@ -40,9 +41,18 @@ out vec2 vStreak; // on-screen flow direction, length = elongation
 out float vAge;
 out float vShift; // observed brightness after gravitational redshift and Doppler
 flat out float vHalo;
+flat out float vDepth; // peak optical depth of one debris parcel
+
+const float DEBRIS_OPACITY = 3.0; // kappa: optical depth times area per unit mass
+// kappa * m of optical depth, spread over the parcel's clipped Gaussian footprint
+// of 0.205 * size^2 / stretch pixels. Total light then follows mass, not sprite count.
+float parcelDepth(float mass, float pxPerUnit, float size, float stretch) {
+  return DEBRIS_OPACITY * mass * pxPerUnit * pxPerUnit * stretch / (0.205 * size * size);
+}
 
 void main() {
   vShift = 1.0;
+  vDepth = 0.0;
   vHalo = uHalo;
   vStreak = vec2(1.0, 0.0);
   vAge = aGas.z;
@@ -155,7 +165,7 @@ void main() {
   if (vTidal > 0.5) {
     // Stripped stellar plasma: stretched along its motion, spreading with age.
     float expansion = 1.0 + 0.12 * min(aGas.z, 6.0);
-    spread = 2.4 * expansion;
+    spread = 4.0 * expansion;
     vEmission = (0.24 / (expansion * expansion) + 0.05) * (1.0 - smoothstep(0.7, 1.0, aGas.z / uDebrisLife));
     vec4 ahead = projectionMatrix * modelViewMatrix * vec4(displacedPos + aVelocity * 0.16, 1.0);
     vec2 flow = (ahead.xy / ahead.w - gl_Position.xy / gl_Position.w) * vec2(uAspect, 1.0);
@@ -183,8 +193,12 @@ void main() {
   if (vTidal < 0.5 && uBhCount > 0 && (vKind == 0 || vKind == 4)) spread *= heft;
   float maxSize = uBhCount == 0 || vTidal > 0.5 ? 64.0 : 20.0;
   gl_PointSize = clamp(uPointSize * atten * spread * uPixelRatio, 1.25, maxSize);
+  if (vTidal > 0.5) {
+    float pxPerUnit = 0.5 * uResolution.y * projectionMatrix[1][1] / max(-mvPos.z, 1.5);
+    vDepth = parcelDepth(aGas.y, pxPerUnit, gl_PointSize, length(vStreak));
+  }
   if (uHalo > 0.5) {
-    if (uBhCount == 0 || vKind != 0 || (gl_VertexID / int(vWeight)) % 5 != 0) {
+    if (vTidal > 0.5 || uBhCount == 0 || vKind != 0 || (gl_VertexID / int(vWeight)) % 5 != 0) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       gl_PointSize = 0.0;
       return;
@@ -216,6 +230,15 @@ in vec2 vStreak;
 in float vAge;
 in float vShift;
 flat in float vHalo;
+flat in float vDepth;
+
+const float DEBRIS_SOURCE = 6.0; // source function, above display white so dense gas blooms
+// Gas that emits also absorbs: blended premultiplied, stacked parcels give
+// I = S (1 - exp(-sum tau)), so light cannot pile up beyond the source.
+vec4 debrisLight(float tau, vec3 source) {
+  float alpha = 1.0 - exp(-tau);
+  return vec4(source * alpha, alpha);
+}
 
 out vec4 outColor;
 
@@ -251,10 +274,7 @@ void main() {
 
   if (vHalo > 0.5) {
     float soft = exp(-r2 * 14.0) * 0.022 * vShift * vWeight * uOpacity;
-    if (vTidal > 0.5) soft *= 1.0 - smoothstep(0.7, 1.0, vAge / uDebrisLife);
-    vec3 gas = vTidal > 0.5 ? mix(vec3(0.55, 0.68, 1.0), vec3(1.0, 0.5, 0.18), clamp(vAge / 9.0, 0.0, 1.0))
-                            : blackbodyRGB(vTemp);
-    outColor = vec4(gas * soft * (vTidal > 0.5 ? 5.0 : uBhCount > 1 ? 3.0 : 1.0), 0.0);
+    outColor = vec4(blackbodyRGB(vTemp) * soft * (uBhCount > 1 ? 3.0 : 1.0), 0.0);
     return;
   }
 
@@ -267,12 +287,10 @@ void main() {
     float v = dot(q, vec2(-along.y, along.x)) * stretch;
     float e2 = u * u + v * v;
     float fade = 1.0 - smoothstep(0.12, 0.25, max(e2, r2));
-    // Fresh plasma is blue-white, it cools through yellow to ember orange.
-    float cool = clamp(vAge / 7.0, 0.0, 1.0);
-    vec3 glow = mix(vec3(0.48, 0.66, 1.0), vec3(1.0, 0.74, 0.46), smoothstep(0.0, 0.5, cool));
-    glow = mix(glow, vec3(1.0, 0.36, 0.05), smoothstep(0.45, 1.0, cool));
-    vec3 plasma = vec3(1.0, 0.95, 0.9) * exp(-60.0 * e2) * (1.0 - 0.6 * cool) + glow * exp(-13.0 * e2);
-    outColor = vec4(plasma * vEmission * fade * uOpacity * vShift, 0.0);
+    float tau = vDepth * exp(-13.0 * e2) * fade * uOpacity * (1.0 - smoothstep(0.7, 1.0, vAge / uDebrisLife));
+    // Stellar gas cools from its breakup temperature towards embers.
+    vec3 source = blackbodyRGB(mix(vTemp, 3000.0, clamp(vAge / 9.0, 0.0, 1.0))) * DEBRIS_SOURCE * vShift;
+    outColor = debrisLight(tau, source);
     return;
   }
 
