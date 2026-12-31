@@ -392,12 +392,18 @@ vec3 photonRing(vec3 rayDir) {
     if (dot(rayDir, radial) <= 0.0 || dist <= 1.5 * rs) continue;
     float critical = 2.598 * rs * sqrt(1.0 - rs / dist) / dist;
     float x = (length(cross(radial, rayDir)) / critical - 1.025) / 0.018;
+    // The ring is thinner than a traced pixel, above all when the grid is scaled
+    // down. Average it over the pixel (Gaussian, half a pixel): same total light,
+    // same place, no beads.
+    float pixel = 2.0 * uTanHalfFov / uResolution.y / critical / 0.018;
+    float width = sqrt(1.0 + 0.5 * pixel * pixel);
+    x /= width;
     if (abs(x) > 4.0) continue;
     vec3 outward = normalize(rayDir - radial * dot(rayDir, radial));
     float spinDir = uBhDiskNormalSpin[i].w >= 0.0 ? 1.0 : -1.0;
     float approach = dot(cross(uBhDiskNormalSpin[i].xyz, outward) * spinDir, -radial);
     light += blackbodyRGB(uBhDiskParams[i].z * uDiskTempScale * 1.5)
-           * exp(-x * x) * max(0.15, 1.0 + 1.2 * approach * uDopplerStrength) * min(uDiskDensity, 1.0) * 1.3;
+           * exp(-x * x) * max(0.15, 1.0 + 1.2 * approach * uDopplerStrength) * min(uDiskDensity, 1.0) * 1.3 / width;
   }
   return light;
 }
@@ -405,22 +411,68 @@ vec3 photonRing(vec3 rayDir) {
 void main() {
   // Construct primary world-space ray from camera
   vec2 ndc = vUv * 2.0 - 1.0;
-  vec3 rayDir = normalize(
+  vec3 centreDir = normalize(
     uCamBasis[2] +
     uCamBasis[0] * (ndc.x * uAspect * uTanHalfFov) +
     uCamBasis[1] * (ndc.y * uTanHalfFov)
   );
 
+  // At the critical curve the ray winds round the hole, and the disk images it
+  // meets are far smaller than a pixel. There, and only there, trace several
+  // rays across the pixel and average their light.
+  float pixelAngle = 2.0 * uTanHalfFov / uResolution.y;
+  vec3 across = vec3(0.0);
+  int samples = 1;
+  for (int i = 0; i < 4; ++i) {
+    if (i >= uBhCount) break;
+    vec3 toHole = uBhPosRs[i].xyz - uCamPos;
+    float dist = length(toHole);
+    vec3 radial = toHole / dist;
+    float rs = uBhPosRs[i].w;
+    if (dot(centreDir, radial) <= 0.0 || dist <= 1.5 * rs) continue;
+    float critical = 2.598 * rs * sqrt(1.0 - rs / dist) / dist;
+    // About a pixel either side. With several holes the marched critical curve is up
+    // to 12% larger than the one-hole formula (shadow.law.test.ts), so reach out to it.
+    float miss = length(cross(radial, centreDir));
+    float reach = 1.2 * pixelAngle * sqrt(max(0.0, 1.0 - critical * critical));
+    if (miss > critical - reach && miss < critical * (uBhCount > 1 ? 1.12 : 1.0) + reach) {
+      samples = 5;
+      across = normalize(centreDir - radial * dot(centreDir, radial));
+    }
+  }
+
+  vec3 rayDir = centreDir;
   vec3 pos = uCamPos;
-  vec3 vel = rayDir;
-  vec3 accumLight = vec3(0.0);
-  float transmittance = 1.0;
-  float horizonDist = ESCAPE_DIST;
-  bool captured = false;
-  bool escaped = uBhCount == 0;
+  vec3 vel;
+  vec3 accumLight;
+  float transmittance;
+  float horizonDist;
+  bool captured;
+  bool escaped;
   bool traceStar = uBhCount == 1 && uStarPosRadius.w > 0.0;
-  bool starVisible = false;
+  bool starVisible;
   float cameraLapse = 1.0;
+
+  if (uBhCount == 1 && length(uCamPos - uBhPosRs[0].xyz) <= uBhPosRs[0].w) {
+    outColor = vec4(0, 0, 0, 1);
+    outDepth = vec4(0, 1, 0, 0);
+    return;
+  }
+
+  // The centre ray runs last: its end state gives the sky, the ring and the depth.
+  vec3 lightSum = vec3(0.0);
+  for (int sampleIdx = samples - 1; sampleIdx >= 0; --sampleIdx) {
+  // Five rays evenly across the pixel, -2/5 .. 2/5; index 0 is the centre one.
+  float offset = sampleIdx == 0 ? 0.0 : float(sampleIdx <= 2 ? sampleIdx - 3 : sampleIdx - 2) / 5.0;
+  rayDir = samples == 1 ? centreDir : normalize(centreDir + across * offset * pixelAngle);
+  pos = uCamPos;
+  vel = rayDir;
+  accumLight = vec3(0.0);
+  transmittance = 1.0;
+  horizonDist = ESCAPE_DIST;
+  captured = false;
+  escaped = uBhCount == 0;
+  starVisible = false;
 
   // A static observer measures the local direction. Convert it to spatial
   // derivatives with respect to the affine parameter at unit energy.
@@ -428,11 +480,6 @@ void main() {
     vec3 rel = uCamPos - uBhPosRs[0].xyz;
     float d = length(rel);
     float rs = uBhPosRs[0].w;
-    if (d <= rs) {
-      outColor = vec4(0, 0, 0, 1);
-      outDepth = vec4(0, 1, 0, 0);
-      return;
-    }
     cameraLapse = sqrt(max(1e-7, 1.0 - rs / d));
     vec3 radial = rel / d;
     float cosine = dot(rayDir, radial);
@@ -515,6 +562,9 @@ void main() {
       break;
     }
   }
+  lightSum += accumLight;
+  }
+  accumLight = lightSum / float(samples);
 
   // No emissive shell. An unresolved ray also receives no background.
   // Sampled outside the branch so the cube map keeps valid mip derivatives.
@@ -532,7 +582,8 @@ void main() {
                      + 0.10 / (1.0 + miss * miss * 0.3));
     }
   }
-  if (!captured) accumLight += transmittance * photonRing(rayDir);
+  // One hole: the pixel average already holds the part of a pixel that is shadow.
+  if (!captured || (uBhCount == 1 && !starVisible)) accumLight += transmittance * photonRing(rayDir);
   accumLight += jetLight(rayDir, horizonDist, transmittance);
   outColor = vec4(max(accumLight, vec3(0.0)), 1.0);
   outDepth = vec4(horizonDist, captured ? 1.0 : 0.0, 1.0 - transmittance, starVisible ? 1.0 : 0.0);
