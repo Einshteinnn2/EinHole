@@ -9,7 +9,7 @@ import {
   FileAudioSource,
   MicrophoneAudioSource,
 } from '../audio/audioSource.ts';
-import { DEFAULT_MUFFLE, DEFAULT_TRACK, DEFAULT_VOLUME, TRACKS } from '../audio/tracks.ts';
+import { DEFAULT_MUFFLE, DEFAULT_VOLUME, TRACKS } from '../audio/tracks.ts';
 
 const DEFAULT_CAMERA_SPEED = 18;
 const STORAGE_KEY = 'einhole_user_presets_v1';
@@ -326,7 +326,7 @@ export class HudController {
             <div class="control-row">
               <div class="control-row-head"><span>Трек</span></div>
               <select class="ui-input" id="ctl-track" aria-label="Трек">
-                ${TRACKS.map((t, i) => `<option value="${i}" ${i === DEFAULT_TRACK ? 'selected' : ''}>${t.title}</option>`).join('')}
+                ${TRACKS.map((t, i) => `<option value="${i}">${t.title}</option>`).join('')}
                 <option value="-1" disabled>Власний файл</option>
               </select>
             </div>
