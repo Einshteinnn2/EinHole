@@ -21,7 +21,7 @@ try {
   for (const [name, options] of Object.entries(profiles)) {
     if (check && name === 'desktop') continue; // one profile is enough for leaks
     // Leaks and idle frames do not depend on size: the gate uses a small, fast screen.
-    const page = await browser.newPage(check ? { ...options, viewport: { width: 240, height: 420 }, deviceScaleFactor: 1 } : options);
+    const page = await browser.newPage(check ? { ...options, viewport: { width: 160, height: 260 }, deviceScaleFactor: 1 } : options);
     page.setDefaultTimeout(600_000);
     await page.addInitScript({ path: fileURLToPath(new URL('gpu-counter.js', import.meta.url)) });
     await page.addInitScript(() => {
@@ -31,9 +31,9 @@ try {
       performance.now = () => now;
       window.requestAnimationFrame = (callback) => queue.push(callback);
       window.cancelAnimationFrame = () => {};
-      window.step = (frames) => {
+      window.step = (frames, ms) => {
         for (let i = 0; i < frames; i++) {
-          now += 16;
+          now += ms;
           const due = queue;
           queue = [];
           for (const callback of due) callback(now);
@@ -43,7 +43,7 @@ try {
     });
     await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' });
     const stats = () => page.evaluate(() => window.gpuStats());
-    const step = (frames) => page.evaluate((n) => window.step(n), frames);
+    const step = (frames, ms = 16) => page.evaluate(([n, d]) => window.step(n, d), [frames, ms]);
     const per = async (frames) => {
       const before = await stats();
       await step(frames);
@@ -65,8 +65,8 @@ try {
     await page.keyboard.press('Space');
     // End the fly-in with a wheel step of zero and let the eased camera come to rest.
     await page.locator('canvas#viewport').dispatchEvent('wheel', { deltaY: 0, bubbles: true, cancelable: true });
-    // About 100 frames to settle, then the second that the wheel step keeps drawing.
-    await step(240);
+    // About 35 long frames to settle, then the 60 frames that the wheel step keeps drawing.
+    await step(120, 50);
     const paused = await per(10);
     await shot('paused');
     await page.locator('canvas#viewport').dispatchEvent('wheel', { deltaY: 0, bubbles: true, cancelable: true });
