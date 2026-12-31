@@ -65,6 +65,20 @@ export function ringdown(rs: number, c: number, t: number): number {
   return Math.cos(0.37367 * perSecond * t) * Math.exp(-0.08896 * perSecond * t);
 }
 
+/**
+ * Paczynski-Wiita pull of a hole as acceleration per unit mass and per unit of
+ * separation. Below 3 rs the force is held at its ISCO value, which regularizes
+ * the divergent plunge in this Newtonian integrator.
+ */
+function holePull(G: number, rs: number, r: number): number {
+  return r < 3 * rs ? G / (4 * rs * rs * r) : G / (r * (r - rs) ** 2);
+}
+
+/** Potential of that pull, per unit of both masses. */
+function holePotential(G: number, rs: number, r: number): number {
+  return r < 3 * rs ? -G / (2 * rs) + G * (r - 3 * rs) / (4 * rs * rs) : -G / (r - rs);
+}
+
 export class PhysicsEngine {
   readonly config: PhysicsConfig;
   readonly bodies: MassiveBody[] = [];
@@ -455,7 +469,12 @@ export class PhysicsEngine {
         const r2 = dx * dx + dy * dy + dz * dz + eps2;
         const invR = 1 / Math.sqrt(r2);
         const invR3 = invR * invR * invR;
-        const gInvR3 = G * invR3;
+        // A hole pulls a star or planet by the same law as it pulls gas, so
+        // debris keeps the orbit of the body it was torn from.
+        const hi = bi.kind === 'black_hole', hj = bj.kind === 'black_hole';
+        const gInvR3 = hi !== hj && this.config.usePaczynskiWiita
+          ? holePull(G, hi ? bi.radius : bj.radius, Math.sqrt(dx * dx + dy * dy + dz * dz))
+          : G * invR3;
 
         const mi = bi.mass;
         const mj = bj.mass;
@@ -499,23 +518,20 @@ export class PhysicsEngine {
       const rs = isBH && usePaczynskiWiita ? b.radius : 0;
       const capture2 = isBH ? (b.radius * absorptionRadiusMul) ** 2 : 0;
       const surface2 = isBH ? 0 : b.radius * b.radius;
-      const isco2 = 9 * rs * rs;
-      // Match the PW force continuously to a constant magnitude at
-      // 3 Rs. This regularizes the divergent plunge in this Newtonian
-      // integrator. Outside the ISCO the PW acceleration is unchanged.
-      const interior = rs > 0 ? G / (4 * rs * rs) : 0;
       const x = b.posX, y = b.posY, z = b.posZ, m = b.mass;
       let ax = 0, ay = 0, az = 0;
       for (let i = 0; i < count; i++) {
         if (!(flags[i] & PARTICLE_FLAG_ALIVE)) continue;
+        // Torn-off matter has left its star for good. The model has no gas
+        // pressure, so the star's pull would only drag shed parcels back
+        // through it and fling them out with an energy the hole never gave.
+        if (!isBH && flags[i] & PARTICLE_FLAG_TIDAL) continue;
         const dx = x - posX[i], dy = y - posY[i], dz = z - posZ[i];
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 <= capture2) continue;
         let kernel: number;
         if (rs > 0) {
-          const r = Math.sqrt(d2);
-          const dr = r - rs;
-          kernel = d2 < isco2 ? interior / r : G / (r * dr * dr);
+          kernel = holePull(G, rs, Math.sqrt(d2));
         } else {
           // Uniform-density stellar interior avoids a point singularity.
           const inv = 1 / Math.sqrt(Math.max(d2, surface2) + eps2);
@@ -935,30 +951,23 @@ export class PhysicsEngine {
     for (const star of this.bodies) {
       const tide = this.tidalField(star);
       if (!tide || tide.distance >= tide.roche) continue;
-      // Approximate overflow on a stellar dynamical time. When the radial
-      // tide exceeds self-gravity no equilibrium remnant remains.
+      // Approximate overflow on a stellar dynamical time. Inside the tidal
+      // radius R (M/m)^(1/3) no equilibrium remnant remains (Rees 1988).
       const dynamicalTime = Math.sqrt(star.radius ** 3 / (this.config.G * star.mass));
       const overflow = 1 - tide.distance / tide.roche;
-      const disrupted = tide.gradient * dynamicalTime ** 2 >= 1;
+      const disrupted = tide.gradient * dynamicalTime ** 2 >= 2;
       const pairs = Math.min(disrupted ? DISRUPTION_PAIRS : 1, Math.floor((p.capacity - p.aliveCount) / 2));
       if (pairs === 0) continue;
       const fraction = disrupted ? 1 : Math.min(1, overflow ** 2 * dt / dynamicalTime);
       const mass = Math.fround(star.mass * fraction / (2 * pairs));
       if (mass <= 0) continue;
-      // The rotating star passes tangential momentum to the two streams.
-      // Approximate partial corotation at half the instantaneous orbital rate.
-      const vx = star.velX - tide.source.velX;
-      const vy = star.velY - tide.source.velY;
-      const vz = star.velZ - tide.source.velZ;
-      const vr = vx * tide.x + vy * tide.y + vz * tide.z;
       // Keep the mirrored tips inside the wall. Reserve a Float32 rounding
       // margin when the star itself grazes the boundary.
       const room = SCENE_RADIUS - 1e-4 - Math.hypot(star.posX, star.posY, star.posZ);
       if (room <= 0) continue;
-      const length = Math.min(star.radius * tide.stretch, room);
-      // A finite cross-section prevents all of the core mass collapsing
-      // onto a line when the bound star becomes self-gravitating gas.
-      const width = Math.min(star.radius / Math.sqrt(tide.stretch), room);
+      // Matter leaves from the surface of the star. An offset of R × stretch
+      // gave debris up to five times the hole's potential difference across the star.
+      const length = Math.min(star.radius, room);
       const leg = Math.hypot(tide.x, tide.z);
       const ux = leg > 0 ? tide.z / leg : 1;
       const uz = leg > 0 ? -tide.x / leg : 0;
@@ -968,18 +977,18 @@ export class PhysicsEngine {
         const near = p.acquireSlot(p.capacity);
         const far = p.acquireSlot(p.capacity);
         if (near === far || ((p.flags[near] | p.flags[far]) & PARTICLE_FLAG_ALIVE)) break;
-        // Before breakup, shed pairs at the tips. Release the interior in
-        // mirrored layers upon disruption, conserving source momentum.
-        const layer = disrupted ? (emitted + 0.5) / pairs : 1;
+        // Frozen-in release (Stone, Sari & Loeb 2013): every parcel keeps the
+        // velocity of the star, so the energy spread and the stream come from
+        // gravity alone. Before breakup, shed pairs at the tips. At disruption
+        // cut a uniform sphere into mirrored layers of equal mass.
+        const layer = disrupted ? 2 * Math.sin(Math.asin((emitted + 0.5) / pairs) / 3) : 1;
         const tip = length * layer;
-        const kick = tide.gradient * star.radius * dynamicalTime * layer;
         const angle = disrupted ? this.rng() * 2 * Math.PI : 0;
-        const spread = disrupted ? width * Math.sqrt((1 - layer ** 2) * this.rng()) : 0;
+        const spread = disrupted ? length * Math.sqrt((1 - layer ** 2) * this.rng()) : 0;
         const u = spread * Math.cos(angle), v = spread * Math.sin(angle);
         const sx = tide.x * tip + u * ux + v * tide.y * uz;
         const sy = tide.y * tip + v * (tide.z * ux - tide.x * uz);
         const sz = tide.z * tip + u * uz - v * tide.y * ux;
-        const spin = 0.5 * tip / tide.distance;
         this.tidal.push(near, far);
         for (const sign of [1, -1]) {
           p.setParticle(
@@ -987,9 +996,9 @@ export class PhysicsEngine {
             star.posX + sign * sx,
             star.posY + sign * sy,
             star.posZ + sign * sz,
-            star.velX + sign * (tide.x * kick - spin * (vx - vr * tide.x)),
-            star.velY + sign * (tide.y * kick - spin * (vy - vr * tide.y)),
-            star.velZ + sign * (tide.z * kick - spin * (vz - vr * tide.z)),
+            star.velX,
+            star.velY,
+            star.velZ,
             Math.min(18000, star.colorTemp * 1.35),
             mass,
             PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL
@@ -1091,7 +1100,9 @@ export class PhysicsEngine {
     }
     const r = Math.max(Math.hypot(c[0] - x, c[1] - y, c[2] - z), 1e-3);
     const drag = Math.hypot(dx, dy, dz);
-    const circular = circularOrbitalSpeed(mass, r, this.config.G, this.config.c, false, true);
+    // A star or planet moves by the hole's Paczynski-Wiita pull; a hole orbits a hole by Newton's.
+    const circular = circularOrbitalSpeed(mass, r, this.config.G, this.config.c,
+      holeMass <= 0 && this.config.usePaczynskiWiita, true);
     const k = drag > 0 ? circular * Math.min(1.8, (2 * drag) / r) / drag : 0;
     return [c[3] + dx * k, c[4] + dy * k, c[5] + dz * k];
   }
@@ -1168,6 +1179,10 @@ export class PhysicsEngine {
     const ay = new Float64Array(n);
     const az = new Float64Array(n);
     const m = new Float64Array(n);
+    const G = this.config.G;
+    const hole = Array.from({ length: n }, (_, i) => (this.bodies[i]?.kind ?? candidate.kind) === 'black_hole');
+    const rs = Array.from({ length: n }, (_, i) =>
+      this.bodies[i]?.radius ?? schwarzschildRadius(candidate.mass, G, this.config.c));
 
     for (let i = 0; i < this.bodies.length; i++) {
       const b = this.bodies[i];
@@ -1189,7 +1204,6 @@ export class PhysicsEngine {
     vz[ci] = candidate.velZ;
     m[ci] = candidate.mass;
 
-    const G = this.config.G;
     const eps2 = this.config.softening * this.config.softening;
     const halfDt = 0.5 * dt;
 
@@ -1206,7 +1220,9 @@ export class PhysicsEngine {
           const dz = pz[j] - pz[i];
           const r2 = dx * dx + dy * dy + dz * dz + eps2;
           const invR = 1 / Math.sqrt(r2);
-          const gInvR3 = G * invR * invR * invR;
+          const gInvR3 = hole[i] !== hole[j] && this.config.usePaczynskiWiita
+            ? holePull(G, rs[hole[i] ? i : j], Math.sqrt(dx * dx + dy * dy + dz * dz))
+            : G * invR * invR * invR;
           ax[i] += dx * m[j] * gInvR3;
           ay[i] += dy * m[j] * gInvR3;
           az[i] += dz * m[j] * gInvR3;
@@ -1279,7 +1295,10 @@ export class PhysicsEngine {
         const dy = bj.posY - bi.posY;
         const dz = bj.posZ - bi.posZ;
         const r = Math.sqrt(dx * dx + dy * dy + dz * dz + eps2);
-        potentialEnergy -= (G * bi.mass * bj.mass) / r;
+        const hi = bi.kind === 'black_hole', hj = bj.kind === 'black_hole';
+        potentialEnergy += bi.mass * bj.mass * (hi !== hj && this.config.usePaczynskiWiita
+          ? holePotential(G, hi ? bi.radius : bj.radius, Math.hypot(dx, dy, dz))
+          : -G / r);
       }
     }
 

@@ -43,7 +43,11 @@ out float vShift; // observed brightness after gravitational redshift and Dopple
 flat out float vHalo;
 flat out float vDepth; // peak optical depth of one debris parcel
 
-const float DEBRIS_OPACITY = 3.0; // kappa: optical depth times area per unit mass
+// kappa: optical depth times area per unit mass. Stellar gas is very opaque (electron
+// scattering alone, 0.34 cm2/g, gives a star's debris stream tau >> 1), so the stream has
+// to stay bright when it is stretched thin. At 3 it vanished against the disk; the value
+// 40 itself is chosen by eye on screenshots.
+const float DEBRIS_OPACITY = 40.0;
 // kappa * m of optical depth, spread over the parcel's clipped Gaussian footprint
 // of 0.205 * size^2 / stretch pixels. Total light then follows mass, not sprite count.
 float parcelDepth(float mass, float pxPerUnit, float size, float stretch) {

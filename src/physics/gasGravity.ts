@@ -1,4 +1,4 @@
-import { PARTICLE_FLAG_ALIVE, type ParticlePool } from './particlePool.ts';
+import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, type ParticlePool } from './particlePool.ts';
 
 const LEAF = 12;
 const MAX_DEPTH = 20;
@@ -67,7 +67,10 @@ export class GasGravity {
     let n = 0;
     for (let a = 0; a < p.count; ++a) {
       const i = this.order[a];
-      if ((p.flags[i] & PARTICLE_FLAG_ALIVE) && p.mass[i] > 0) {
+      // Torn-off stellar matter stays out. In the star, pressure balances its
+      // self-gravity, and this model has no pressure: the bare pull between
+      // parcels made the debris energy spread 1.6 times the frozen-in value.
+      if ((p.flags[i] & (PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL)) === PARTICLE_FLAG_ALIVE && p.mass[i] > 0) {
         this.order[a] = this.order[n];
         this.order[n++] = i;
       }
