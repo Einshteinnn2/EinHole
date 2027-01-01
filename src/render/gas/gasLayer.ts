@@ -93,7 +93,7 @@ export class GasLayer {
     }));
     const model = {
       newtonian: !engine.config.usePaczynskiWiita, viscosity: engine.config.viscosityAlpha,
-      feed: engine.config.enableAccretionFeed,
+      feed: engine.config.enableAccretionFeed, ringSupply: engine.config.ringSupply,
     };
     const advance = (dt: number) => {
       gas.step(states, dt, model);

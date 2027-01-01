@@ -188,6 +188,7 @@ export function loadScenePreset(
   const clampedCount = Math.min(engine.particles.capacity, Math.max(2000, Math.floor(particleCount)));
   engine.targetParticleCount = clampedCount;
   engine.config.enableGravitationalWaves = true;
+  engine.config.ringSupply = presetId === 'binary' || presetId === 'merger';
 
   if (presetId === 'cloud') {
     engine.reset(404);

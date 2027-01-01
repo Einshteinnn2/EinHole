@@ -39,6 +39,8 @@ try {
   assert(out.right.x - out.left.x > 0, 'hit: streams passed through each other');
   assert(out.left.vx < 0.3 && out.right.vx > -0.3, 'hit: the shock does not stop the streams');
   // The disk feed switch acts on this gas too. Edge of a disk with outer 8: 7.4 to 15.4.
+  // Same law as the CPU supply (src/physics/ringSupply.law.test.ts).
+  assert.equal(out.supply.near, 400, 'ring supply: gas is not back 1.5 separations out on a circle');
   assert.equal(out.unfed.n, 0, 'feed off: swallowed gas stayed');
   assert.equal(out.fed.n, 400, 'feed on: swallowed gas did not come back');
   assert(out.fed.r > 7.4 && out.fed.r < 15.4, 'feed on: gas is not at the disk edge');
