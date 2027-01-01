@@ -1,8 +1,9 @@
 /**
- * Twice the gas light must reach the eye as twice the light. A screen decodes the
- * canvas values with the sRGB curve, so the card gas must encode with it. The
- * roll-off 1 - exp(-2c) is the renderer's own exposure; the test undoes it.
- * Source: https://www.w3.org/TR/css-color-4/#color-conversion-code (IEC 61966-2-1)
+ * What the card gas shows. No light crosses a horizon. And twice the gas light must
+ * reach the eye as twice the light: a screen decodes the canvas with the sRGB curve
+ * (IEC 61966-2-1, https://www.w3.org/TR/css-color-4/#color-conversion-code), so the
+ * canvas is encoded with it. The roll-off 1 - exp(-2c) is the renderer's own exposure.
+ * Source: https://doi.org/10.1086/312423 (Falcke, Melia & Agol 2000, the black hole shadow)
  */
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
@@ -53,8 +54,7 @@ type Sum = { inside: number; outside: number; insideClear: number; outsideClear:
 const shadow = (parcelZ: number) =>
   page.evaluate((z) => (window as unknown as { shadow(z: number): Promise<Sum> }).shadow(z), parcelZ);
 
-// No light crosses a horizon: gas behind it lights nothing inside the shadow, gas in front does.
-// Source: https://arxiv.org/abs/astro-ph/9912263 (Falcke, Melia & Agol 2000, the black hole shadow)
+// Gas behind a hole lights nothing inside the shadow, gas in front of it does.
 test('gas behind a hole does not light its shadow, however wide its point is', async () => {
   const behind = await shadow(-3);
   const front = await shadow(3);

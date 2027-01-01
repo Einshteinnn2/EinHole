@@ -375,7 +375,9 @@ ${SEEN_SHIFT}
   for (var i = 0u; i < u32(view.extra.y); i++) {
     let centre = view.occluders[i].xyz - view.camera.xyz;
     let t = dot(centre, ray) / max(dot(ray, ray), 1e-6);
-    let over = view.occluders[i].w + reach * clip.w / focal - length(centre - ray * max(t, 0.0));
+    // The point's world radius at the depth of the body, not of the parcel.
+    let over = view.occluders[i].w + max(t, 0.0) * reach * clip.w / focal
+      - length(centre - ray * max(t, 0.0));
     if (t < 1.0 && over > most) { most = over; out.body = vec4f(centre, view.occluders[i].w); }
   }
   return out;
