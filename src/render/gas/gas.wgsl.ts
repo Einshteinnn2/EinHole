@@ -257,6 +257,7 @@ fn seenShift(beta: vec3f, sight: vec3f, strength: f32) -> f32 {
 
 /** Parcels as short streaks along their motion, summed in linear light. */
 export const DRAW = /* wgsl */ `
+const EXPOSURE = 0.18;
 struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
 struct View {
   viewProj: mat4x4f,
@@ -352,7 +353,9 @@ ${SEEN_SHIFT}
   let cool = mix(vec3f(0.75, 0.30, 0.12), vec3f(1.0, 0.62, 0.28), clamp(heat * 2.0, 0.0, 1.0));
   let color = mix(cool, vec3f(0.72, 0.82, 1.0), clamp(heat * 2.0 - 1.0, 0.0, 1.0));
   // Spread the parcel's light over its streak.
-  out.color = color * view.size.z * (0.5 + heat) * (width / reach) * shift * shift * shift;
+  // The colours are display (sRGB) values, and light adds in linear values (IEC 61966-2-1).
+  // EXPOSURE is set by eye: thin gas shows and the lensed sky stays visible behind it.
+  out.color = pow((color + 0.055) / 1.055, vec3f(2.4)) * view.size.z * EXPOSURE * (0.5 + heat) * (width / reach) * shift * shift * shift;
   // A wider splat holds the same light.
   out.color *= base * base / (width * width);
   // Hot gas radiates with the square of its density.
