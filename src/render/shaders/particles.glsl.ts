@@ -439,11 +439,10 @@ void main() {
     outColor = vec4(col, max(col.r, max(col.g, col.b)));
   } else {
     // A planet only reflects: disk and star light by Lambert's law, so day and night
-    // follow the sources. The faint white fill is the light of the star field,
-    // raised so that the night side still shows its surface. Brightness is not
-    // dimmed with distance: a far planet would be black at this exposure.
+    // follow the sources and the night side is dark. Brightness is not dimmed with
+    // distance: a far planet would be black at this exposure.
     vec3 n = normalize(vNormalWorld);
-    vec3 light = vec3(0.07);
+    vec3 light = vec3(0.0);
     for (int i = 0; i < 4; i++) {
       if (uLight[i].w <= 0.0) continue;
       light += blackbodyRGB(uLight[i].w) * uLightPower[i] * lambert(n, normalize(uLight[i].xyz - vWorldPos));

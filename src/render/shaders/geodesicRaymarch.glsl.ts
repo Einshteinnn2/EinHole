@@ -424,7 +424,6 @@ vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
     // The twisted field makes the column wander a little.
     float q = (lateral - 0.12 * width * sin(az * 0.55 - uTime * 0.7 + side * 1.7)) / width;
     if (abs(q) > 3.0) continue;
-    float knot = textureLod(uNoise, vec2(az * 0.035 - uTime * 0.2, 0.31 * float(i) + 0.19 * side), 0.0).r;
     float delta = 0.436 / (1.0 - 0.9 * dot(n * side, -rayDir));
     float beam = pow(delta, 1.2);
     beam /= 1.0 + 0.3 * beam;
@@ -432,7 +431,7 @@ vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
                  / ((0.5 * grow + 0.6) * max(sqrt(denom), 0.25));
     float fade = smoothstep(1.2, 5.0, az) * exp(-az / 24.0);
     vec3 color = mix(vec3(0.80, 0.90, 1.0), vec3(0.16, 0.36, 1.0), smoothstep(2.0, 20.0, az));
-    vec3 glow = color * column * fade * beam * (0.25 + 1.9 * smoothstep(0.42, 0.8, knot)) * uJet[i] * seen * 0.3;
+    vec3 glow = color * column * fade * beam * uJet[i] * seen * 0.3;
     // Gas in the disk plane dims what lies beyond it.
     float plane = abs(b) > 1e-4 ? -e / b : -1.0;
     if (plane > 0.0 && s > plane) glow *= mix(1.0, transmittance, 0.85);

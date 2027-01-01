@@ -96,7 +96,7 @@ describe('no light without a source', () => {
     expect(brightest).toBe(0);
   }, 120_000);
 
-  it('gives a planet no light at its edge beyond what falls on it', async () => {
+  it('gives the night side of a planet no light, at its centre or its edge', async () => {
     // The shader's own text, its inputs set by hand: the night side, seen centre-on and at the limb.
     const probe = BODY_FRAG.replace(/^#version.*\n|\/\/ GLSL.*\n/, '').replace(/^in (vec3|float) /gm, 'uniform $1 ');
     const night = (normal: number[]) => ({
@@ -113,7 +113,7 @@ describe('no light without a source', () => {
     });
     const [centre, limb] = await renderRows(probe, [night([0, 0, 1]), night([1, 0, 0])]);
     expect(centre[3]).toBe(1);
-    expect(centre[0]).toBeGreaterThan(0);
-    expect(limb.slice(0, 3)).toEqual(centre.slice(0, 3));
+    expect(centre.slice(0, 3)).toEqual([0, 0, 0]);
+    expect(limb.slice(0, 3)).toEqual([0, 0, 0]);
   }, 120_000);
 });
