@@ -124,6 +124,12 @@ test('a scene chosen after an import wins over the file that is still being read
   expect((await speedNow()).G).toBe(1);
 }, 120_000);
 
+/** The user picks a speed, and the slow device ends the slider below it. */
+const holdBelow = async (speed: string) => {
+  await move('#ctl-timescale', speed);
+  await expect.poll(async () => (await speedNow()).timeScale, { timeout: 90_000, interval: 500 }).toBeLessThan(Number(speed));
+};
+
 test('a speed the slow device could not reach is still the chosen one in the next scene', async () => {
   await click('[data-scene="gargantua"]');
   if (await page.evaluate(() => document.querySelector('#btn-pause')!.getAttribute('aria-label') === 'Продовжити')) await click('#btn-pause');
@@ -134,12 +140,29 @@ test('a speed the slow device could not reach is still the chosen one in the nex
   await click('[data-scene="cloud"]');
   expect((await speedNow()).timeScale).toBe(10);
   // A preset loaded while the speed is held down brings its own speed, and keeps it.
-  await move('#ctl-timescale', '9');
-  await expect.poll(async () => (await speedNow()).timeScale, { timeout: 90_000, interval: 500 }).toBeLessThan(9);
-  await importPreset({ timeScale: 5 });
+  await holdBelow('2');
+  await importPreset({ timeScale: 3 });
   await expect.poll(scene, { timeout: 30_000 }).toBe('binary');
   await click('[data-scene="cloud"]');
-  expect((await speedNow()).timeScale).toBe(5);
+  expect((await speedNow()).timeScale).toBe(3);
+  // A thrown body speeds a held scene up: a restarted pair runs at its own speed again, not at the held one.
+  await click('[data-scene="binary"]');
+  await holdBelow('2');
+  await click('[data-create="star"]');
+  await page.evaluate(() => {
+    // Straight to the scene: on this small page the panels cover it.
+    const at = { clientX: 100, clientY: 130, button: 0, bubbles: true };
+    const canvas = document.querySelector('#viewport')!;
+    canvas.dispatchEvent(new PointerEvent('pointerdown', at));
+    canvas.dispatchEvent(new PointerEvent('pointerup', at));
+  });
+  await expect.poll(async () => (await speedNow()).timeScale, { timeout: 30_000 }).toBe(3);
+  await click('#btn-reset');
+  expect((await speedNow()).timeScale).toBe(3);
+  await click('[data-scene="gargantua"]');
+  expect((await speedNow()).timeScale).toBe(2);
+  // The pointer on the scene started the music: stop it, so the next test reads a still panel.
+  await click('#btn-music');
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
 }, 180_000);
 
