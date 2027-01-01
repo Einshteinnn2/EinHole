@@ -422,13 +422,13 @@ export class PhysicsEngine {
       if (p.count) this.gas.compute(p, this.config.G, this.config.softening);
       // Positions are synchronous here, so neighbours really are neighbours.
       this.collisions.apply(p, 1 - Math.exp(-dt * this.gasStride / COLLISION_TIME));
-      if (this.gasStride < 3) this.collisions.compress(p, dt * this.gasStride);
+      if (this.gasStride < 3) this.collisions.compress(p, dt * this.gasStride, bodies, this.config.G);
       this.kickGas(halfDt * this.gasStride);
     } else if (this.gasStride >= 3) {
       // The density pass takes two later steps, so it adds to no collision step.
       const part = this.pairStride < this.gasStride ? this.pairStride : Math.floor(this.gasStride / 3);
       if (this.gasPhase === part) this.collisions.deposit(p);
-      else if (this.gasPhase === 2 * part) this.collisions.heat(p, dt * this.gasStride);
+      else if (this.gasPhase === 2 * part) this.collisions.heat(p, dt * this.gasStride, bodies, this.config.G);
     }
 
     for (const fed of this.inflow.values()) {

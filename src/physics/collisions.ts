@@ -15,8 +15,16 @@ const STRIDE = 22;
 const SELF = 8 / 27;
 /** γ − 1 of a monatomic gas. */
 const ADIABAT = 2 / 3;
-/** Seconds in which squeezed gas radiates the extra heat away. */
+/** Seconds in which squeezed gas radiates the extra heat away, far from any body. */
 const COOLING = 5;
+/**
+ * Near a body the cooling time is BETA / Ω: the 1/Ω form is Gammie's (2001). The small value is
+ * our numerical choice, far below the studied β: shear renews the estimate's noise in that time.
+ */
+const BETA = 0.035;
+
+/** The part of a body that sets the orbital frequency around it. */
+export interface Attractor { posX: number; posY: number; posZ: number; mass: number; radius: number; active: boolean }
 
 /** Numbers the grid points it is asked about from 0: an open hash on three integers. */
 class KeyTable {
@@ -100,9 +108,9 @@ export class GasCollisions {
    * cloud-in-cell estimate; the parcel's own share is replaced by its mean, so a
    * lone parcel does not flicker as it crosses cells.
    */
-  compress(p: ParticlePool, dt: number): void {
+  compress(p: ParticlePool, dt: number, bodies: readonly Attractor[] = [], G = 1): void {
     this.deposit(p);
-    this.heat(p, dt);
+    this.heat(p, dt, bodies, G);
   }
 
   /** First half of `compress`: the mass grid, apart so the engine can spread the cost. */
@@ -153,11 +161,10 @@ export class GasCollisions {
    * Second half: heat from the change of density. A slot refilled since `deposit`
    * is not in the grid (density −1) and waits for the next pass.
    */
-  heat(p: ParticlePool, dt: number): void {
-    const { flags, mass, density, compression, squeeze } = p;
+  heat(p: ParticlePool, dt: number, bodies: readonly Attractor[] = [], G = 1): void {
+    const { flags, posX, posY, posZ, mass, density, compression, squeeze } = p;
     const { cubeOfParcel, weight, cubeNode, nodeMass, nodeHeat } = this;
     const inGrid = (i: number) => flags[i] & PARTICLE_FLAG_ALIVE && density[i] >= 0 && cubeOfParcel[i] >= 0;
-    const kept = Math.exp(-dt / COOLING);
     for (let i = 0; i < p.count; i++) {
       if (!inGrid(i)) continue;
       const cube = cubeOfParcel[i];
@@ -168,10 +175,20 @@ export class GasCollisions {
         self += w * w;
       }
       rho += mass[i] * (SELF - self);
-      let factor = compression[i];
-      if (density[i] > 0 && rho > 0) factor *= (rho / density[i]) ** ADIABAT;
+      const change = density[i] > 0 && rho > 0 ? (rho / density[i]) ** ADIABAT : 1;
       density[i] = rho;
-      compression[i] = 1 + (Math.min(8, Math.max(0.25, factor)) - 1) * kept;
+      let pull = 0;
+      for (const b of bodies) {
+        // Inside a body the pull does not grow without end.
+        const d2 = Math.max(b.radius ** 2, (posX[i] - b.posX) ** 2 + (posY[i] - b.posY) ** 2 + (posZ[i] - b.posZ) ** 2);
+        if (b.active) pull = Math.max(pull, b.mass / (d2 * Math.sqrt(d2)));
+      }
+      const rate = dt * Math.max(1 / COOLING, Math.sqrt(G * pull) / BETA);
+      const kept = Math.exp(-rate);
+      // The squeeze acts over the whole step, so the new heat radiates only for part of it.
+      // A steady compression then heats the same however far apart the passes are; a sudden jump does not.
+      const added = compression[i] * (change - 1) * (rate > 0 ? (1 - kept) / rate : 1);
+      compression[i] = Math.min(8, Math.max(0.25, 1 + (compression[i] - 1) * kept + added));
       for (let c = 0; c < 8; c++) nodeHeat[cubeNode[8 * cube + c]] += weight[8 * i + c] * mass[i] * compression[i];
     }
     // One parcel's own estimate is noisy, so the shown factor is the mass mean around it.
