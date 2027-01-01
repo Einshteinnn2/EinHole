@@ -4,6 +4,7 @@
  *      (relative energy below zero, that is below sqrt(2) times the circular speed).
  * Source: https://doi.org/10.1088/0004-637X/752/1/20 (Baron et al. 2012, the Algol triple system)
  * Source: https://doi.org/10.1086/160960 (Eggleton 1983, radii of Roche lobes)
+ * Source: https://doi.org/10.1086/153614 (Lubow & Shu 1975, the gas stream of a semi-detached binary)
  */
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from './engine.ts';
@@ -28,27 +29,29 @@ describe('Algol scene', () => {
     expect(light.radius / a).toBeLessThan(0.2665);
     expect(heavy.radius / a).toBeCloseTo(2.73 / 13.3, 2);
   });
+});
 
-  it('sends a stream of gas from the light star to the heavy one', () => {
+describe('Algol stream end', () => {
+  // Lubow & Shu 1975: for q = 0.22 the stream from the inner Lagrange point passes about
+  // 0.11 a from the heavy star's centre, inside its radius 0.205 a, so it hits the surface.
+  it('lands on the heavy star and does not loop round the pair', () => {
     const { engine, heavy, light } = algol();
     const p = engine.particles, { fixedDt } = engine.config;
     const a = Math.hypot(heavy.posX - light.posX, heavy.posZ - light.posZ);
-    const reached = new Set<number>();
-    for (let i = 0; i < 25 / fixedDt; i++) {
+    const start = { heavy: heavy.mass, light: light.mass };
+    const far = new Set<number>();
+    for (let i = 0; i < 40 / fixedDt; i++) {
       engine.step(fixedDt);
       for (let k = 0; k < p.count; k++) {
         if (!(p.flags[k] & PARTICLE_FLAG_ALIVE && p.flags[k] & PARTICLE_FLAG_TIDAL)) continue;
-        if (Math.hypot(p.posX[k] - heavy.posX, p.posY[k] - heavy.posY, p.posZ[k] - heavy.posZ) < a / 2) reached.add(k);
+        // The inner Lagrange point is 0.65 a from the heavy star; calm gas never gets farther.
+        if (Math.hypot(p.posX[k] - heavy.posX, p.posY[k] - heavy.posY, p.posZ[k] - heavy.posZ) > 0.75 * a) far.add(k);
       }
     }
-    let old = 0, over = 0;
-    for (let k = 0; k < p.count; k++) {
-      if (!(p.flags[k] & PARTICLE_FLAG_ALIVE) || p.age[k] < 12) continue;
-      old++;
-      if (reached.has(k)) over++;
-    }
-    expect(old).toBeGreaterThan(200);
-    expect(over / old).toBeGreaterThan(0.8);
+    const lost = start.light - light.mass;
+    expect(lost).toBeGreaterThan(0);
+    expect((heavy.mass - start.heavy) / lost).toBeGreaterThan(0.8);
+    expect(far.size).toBeLessThan(0.02 * p.count);
   });
 });
 
