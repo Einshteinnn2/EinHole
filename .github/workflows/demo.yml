@@ -164,8 +164,8 @@ jobs:
   deploy:
     name: Deploy demo
     needs: verify
-    # Without always() a skipped check job, as in reuse mode, would skip the deploy too.
-    if: always() && needs.verify.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Without a status function a skipped check job, as in reuse mode, would skip the deploy too.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
