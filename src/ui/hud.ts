@@ -159,11 +159,12 @@ export class HudController {
 
   private bindEvents(): void {
     this.q('#btn-hide-hud').addEventListener('click', () => this.toggleHud());
-    this.q('#btn-reveal-hud').addEventListener('click', () => this.toggleHud());
     this.root.querySelectorAll<HTMLButtonElement>('[data-open]').forEach((button) => {
       button.setAttribute('aria-expanded', 'false');
       button.addEventListener('click', () => {
         const sheet = button.dataset.open as Sheet;
+        // A running tool was started here, so it is cancelled here.
+        if (sheet === 'create' && this.interactCtrl.tool !== 'inspect') return this.setTool('inspect');
         this.toggleSheet(sheet, this.openSheet === sheet, button);
       });
     });
@@ -448,6 +449,11 @@ export class HudController {
     const isSpawn = tool === 'spawn';
     const isPointerTool = tool !== 'inspect';
     this.q('#placement-banner').hidden = !isPointerTool;
+    const create = this.q('[data-open="create"]');
+    const label = isPointerTool ? 'Скасувати' : 'Створити';
+    create.innerHTML = isPointerTool ? ICONS.close : ICONS.create;
+    create.setAttribute('aria-label', label);
+    create.title = label;
     this.root.classList.toggle('placement-active', isPointerTool);
     if (isPointerTool) {
       this.q('#placement-name').textContent = isSpawn ? BODIES[this.interactCtrl.spawnConfig.kind].label : 'Імпульс для газу';
@@ -460,7 +466,7 @@ export class HudController {
   pulseReveal(): void {
     if (!this.hudHidden) return;
     window.clearTimeout(this.revealTimer);
-    const button = this.q('#btn-reveal-hud');
+    const button = this.q('#btn-hide-hud');
     button.classList.add('reveal-pulse');
     this.revealTimer = window.setTimeout(() => button.classList.remove('reveal-pulse'), 1000);
   }
@@ -471,7 +477,13 @@ export class HudController {
     this.sound.setOpen(false);
     this.hudHidden = !this.hudHidden;
     this.root.classList.toggle('hud-hidden', this.hudHidden);
-    this.q(this.hudHidden ? '#btn-reveal-hud' : '#btn-pause').focus({ preventScroll: true });
+    // The same button, at the same place, brings the interface back.
+    const button = this.q('#btn-hide-hud');
+    const label = this.hudHidden ? 'Показати інтерфейс' : 'Приховати інтерфейс';
+    button.innerHTML = this.hudHidden ? ICONS.eye : ICONS.eyeOff;
+    button.setAttribute('aria-label', label);
+    button.title = `${label} (H)`;
+    this.q(this.hudHidden ? '#btn-hide-hud' : '#btn-pause').focus({ preventScroll: true });
   }
 
   setPaused(paused: boolean): void {

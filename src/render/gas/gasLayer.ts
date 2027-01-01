@@ -14,6 +14,8 @@ const BUDGET_MS = 16;
 const MEASURED = 4;
 /** What a timed frame advances: a two-hole scene runs at speed 3, so this is its frame at 30 a second. */
 const TIMED_DT = 3 / 30;
+/** Drawing pixels per CSS pixel of the gas on a large screen: the gas is smooth. */
+const GAS_SCALE = 0.5;
 /** Sent on the window when the gas may be drawn, so that a paused scene draws it. */
 export const GAS_READY = 'einhole-gas-ready';
 
@@ -71,7 +73,7 @@ export class GasLayer {
     this.canvas.style.cssText =
       'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;mix-blend-mode:screen;display:none';
     scene.after(this.canvas);
-    void GpuGas.create(this.canvas).then((gas) => (this.gas = gas));
+    void GpuGas.create(this.canvas, GAS_SCALE).then((gas) => (this.gas = gas));
   }
 
   /** True when this frame's disk gas comes from the graphics card. */

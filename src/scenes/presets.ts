@@ -1,6 +1,6 @@
 import type { MassiveBody } from '../physics/types.ts';
 import { PhysicsEngine, createSeededRng, DISK_ROOM } from '../physics/engine.ts';
-import { PARTICLE_FLAG_ALIVE } from '../physics/particlePool.ts';
+import { PARTICLE_FLAG_ALIVE, SUPPLIED_GAS } from '../physics/particlePool.ts';
 import { circularOrbitalSpeed, DEFAULT_PARTICLE_COUNT } from '../physics/types.ts';
 import { mainSequenceTemperature } from '../physics/mainSequence.ts';
 
@@ -415,6 +415,10 @@ export function loadScenePreset(
       rng,
       6800, 0.22
     );
+
+    // The disks are far lighter than the holes, so they are test gas: no self-gravity and no
+    // pull on the holes (D'Orazio et al. 2013, doi 10.1093/mnras/stt1787).
+    engine.particles.donor.fill(SUPPLIED_GAS, 0, clampedCount);
 
     // After the reset above: the ring around this pair is supplied from outside.
     engine.ringSupply = Math.hypot(bh2.posX - bh1.posX, bh2.posZ - bh1.posZ);

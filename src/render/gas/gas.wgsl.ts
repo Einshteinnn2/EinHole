@@ -353,6 +353,12 @@ fn lensed(world: vec3f) -> vec3f {
   return result;
 }
 
+// The shadows come first, one for each hole. A star or a planet behind them is seen shifted.
+fn occluder(i: u32) -> vec3f {
+  if (i < u32(view.camera.w)) { return view.occluders[i].xyz; }
+  return lensed(view.occluders[i].xyz);
+}
+
 ${SEEN_SHIFT}
 
 @vertex fn vs(@builtin(vertex_index) k: u32, @builtin(instance_index) n: u32) -> Out {
@@ -364,7 +370,7 @@ ${SEEN_SHIFT}
   // Hidden behind a horizon's shadow, a star or a planet.
   let ray = world - view.camera.xyz;
   for (var i = 0u; i < u32(view.extra.y); i++) {
-    let centre = view.occluders[i].xyz - view.camera.xyz;
+    let centre = occluder(i) - view.camera.xyz;
     let t = dot(centre, ray) / max(dot(ray, ray), 1e-6);
     if (t > 0.0 && t < 1.0 && length(centre - ray * t) < view.occluders[i].w) { return out; }
   }
@@ -407,7 +413,7 @@ ${SEEN_SHIFT}
     let q = distance(p.pos, view.holes[i].xyz) / view.holes[i].w;
     out.color *= smoothstep(1.2, 4.0, q);
   }
-  let corner = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[k];
+  let corner = array<vec2f, 4>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, 1))[k];
   let offset = (along * corner.x * reach + across * corner.y * width) / aspect;
   out.at = vec4f(clip.xy / clip.w + offset, 0.5, 1.0);
   out.uv = corner;
@@ -418,7 +424,7 @@ ${SEEN_SHIFT}
   // The shadow, star or planet in front that this point reaches over the most.
   var most = 0.0;
   for (var i = 0u; i < u32(view.extra.y); i++) {
-    let centre = view.occluders[i].xyz - view.camera.xyz;
+    let centre = occluder(i) - view.camera.xyz;
     let t = dot(centre, ray) / max(dot(ray, ray), 1e-6);
     // The point's world radius at the depth of the body, not of the parcel.
     let over = view.occluders[i].w + max(t, 0.0) * reach * clip.w / focal

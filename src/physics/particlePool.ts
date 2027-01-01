@@ -7,6 +7,9 @@ export const PARTICLE_FLAG_TIDAL = 2;
  * Flat Structure-of-Arrays (SoA) particle pool for zero-allocation physics ticks.
  * Supports up to MAX_PARTICLES (50,000) test particles.
  */
+/** Donor mark of test gas: it is pulled, and it pulls nothing back. */
+export const SUPPLIED_GAS = -1;
+
 export class ParticlePool {
   readonly capacity: number;
   /** Number of slots actively iterated (2,000 .. 50,000) */
