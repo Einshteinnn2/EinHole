@@ -108,6 +108,7 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
 @group(0) @binding(0) var<storage, read> potential: array<f32>;
 @group(0) @binding(1) var<storage, read_write> parcels: array<Parcel>;
 @group(0) @binding(2) var<uniform> params: Params;
+@group(0) @binding(3) var<storage, read_write> due: atomic<i32>; // parcels the donor returns this step
 // PCG hash (Jarzynski & Olano 2020), in [0, 1).
 fn random(n: u32) -> f32 {
   let s = n * 747796405u + 2891336453u;
@@ -152,7 +153,16 @@ fn ringGas(id: u32) -> Parcel {
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.parcels) { return; }
   var p = parcels[id.x];
-  if (p.alive == 0.0) { return; }
+  if (p.alive == 0.0) {
+    // Gas that is already gone comes back at the donor's rate, around the heavier hole or in the ring.
+    if (params.feed > 0.0 && params.holeCount > 0u && atomicSub(&due, 1) > 0) {
+      var heavy = 0u;
+      for (var j = 1u; j < params.holeCount; j++) { if (params.holes[j].w > params.holes[heavy].w) { heavy = j; } }
+      if (params.feed > 1.5 && params.holeCount == 2u) { parcels[id.x] = ringGas(id.x); }
+      else { parcels[id.x] = supplied(id.x, heavy); }
+    }
+    return;
+  }
   var gas = vec3f(0.0);
   let local = p.pos - ORIGIN;
   let base = vec3i(floor(local));
