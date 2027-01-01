@@ -223,6 +223,46 @@
       else out.supply.far++;
     }
 
+    // Hole from hole: gas at rest between two holes falls towards the stronger pull.
+    // Paczyński-Wiita (arXiv:0904.0913): 16 / 8.72² - 8 / 9.36² = 0.119102 towards the heavy hole.
+    const heavy = { ...hole, x: -10 }, light2 = { ...hole, x: 10, mass: 8, rs: 0.64 };
+    out.between = [];
+    for (const holes of [[heavy, light2], [light2, heavy]]) {
+      gas.load(new Float32Array([0, 0, 0, 1, 0, 0, 0, 0]));
+      gas.step(holes, 1 / 30, { newtonian: false, viscosity: 0, pressure: 0 });
+      out.between.push((await gas.read())[4] * 30);
+    }
+
+    // α-disk drift, as src/physics/viscosity.law.test.ts (doi:10.1146/annurev.aa.19.090181.001033):
+    // dr/dt = −1.5 α (H/r)² √(M/r), H/r = 0.3, mean radius over the second orbit.
+    out.drift = [];
+    for (const alpha of [0.1, 0.25]) {
+      const M = 25, start = 8, period = 2 * Math.PI * Math.sqrt(start ** 3 / M);
+      gas.load(new Float32Array([start, 0, 0, 1, 0, 0, Math.sqrt(M / start), 0]));
+      let radius = 0, reference = 0, samples = 0;
+      for (let k = 1; k / 30 < 2 * period; k++) {
+        gas.step([{ ...hole, mass: M, rs: 0 }], 1 / 30, { newtonian: true, viscosity: alpha, pressure: 0 });
+        if (k / 30 < period) continue;
+        const d = await gas.read();
+        radius += Math.hypot(d[0], d[2]);
+        reference += (start ** 1.5 - 2.25 * alpha * 0.09 * Math.sqrt(M) * (k / 30)) ** (2 / 3);
+        samples++;
+      }
+      out.drift.push((start - radius / samples) / (start - reference / samples));
+    }
+
+    // Gas steps of a long scene make no new GPU buffers or textures. Drawing is not counted here.
+    gas.load(disk(8000, 16, 1.28));
+    await advance(1, [hole]);
+    const made = { n: 0 };
+    for (const name of ['createBuffer', 'createTexture']) {
+      const original = GPUDevice.prototype[name];
+      GPUDevice.prototype[name] = function (d) { made.n++; return original.call(this, d); };
+    }
+    for (let s = 0; s < 600; s++) gas.step([hole], 1 / 30);
+    out.made = made.n;
+    await gas.read();
+
     const draw = await light();
     out.light = {
       coming: await draw(1, 1, 1), leaving: await draw(-1, 1, 1),
