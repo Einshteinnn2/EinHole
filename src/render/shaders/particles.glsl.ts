@@ -456,7 +456,7 @@ void main() {
 
   if (uIsStar > 0.5) {
     // The law of the traced star, at rest: granules are far below a pixel, so no grain.
-    vec3 col = starSurface(blackbodyRGB(uTempK) * limbDarkening(ndotv) * STAR_CENTRE);
+    vec3 col = starSurface(blackbodyRGB(uTempK) * STAR_CENTRE, limbDarkening(ndotv));
     // Alpha is the surface's light, for the glare (postprocess.glsl.ts).
     outColor = vec4(col, max(col.r, max(col.g, col.b)));
   } else {

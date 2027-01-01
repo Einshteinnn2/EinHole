@@ -99,7 +99,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npx --no-install playwright install --with-deps --only-shell chromium
+      - run: npx --no-install playwright install --only-shell chromium
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: build
@@ -187,7 +187,7 @@ jobs:
           name: demo-dist
           path: dist
       - run: npm ci
-      - run: npx --no-install playwright install --with-deps --only-shell chromium
+      - run: npx --no-install playwright install --only-shell chromium
       - run: npm install --global firebase-tools@16.0.1
       - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
