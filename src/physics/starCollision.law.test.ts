@@ -100,6 +100,46 @@ describe('Star collision', () => {
     expect(tails).toBeGreaterThan(100);
   });
 
+  // Unequal stars, a small pool and stars on one spot: the balance holds to rounding at contact.
+  it.each([
+    ['unequal', 5, 0.5, 2, 20_000], ['a pool with 100 slots', 1.5, 1.5, 2, 100],
+    ['a full pool', 1.5, 1.5, 2, 0], ['deep overlap', 1.5, 1.5, 0.3, 20_000], ['one spot', 1.5, 1.5, 0, 20_000],
+  ])('balances mass, mass centre, momentum and angular momentum: %s', (_, m1, m2, gap, free) => {
+    const e = new PhysicsEngine();
+    e.reset();
+    const p = e.particles;
+    for (let i = p.capacity - free; i > 0; i--) p.setParticle(p.acquireSlot(p.capacity), 500, 0, 0, 0, 0, 0, 1, 0, PARTICLE_FLAG_ALIVE);
+    const stars = ([[m1, -gap / 2, 0.1], [m2, gap / 2, -0.1]] as const).map(([mass, x, vz]) => e.addBody({
+      name: 'star', kind: 'star', mass, radius: Math.cbrt(mass) * 1.6, posX: x + 1, posY: 2, posZ: 0, velX: 0.2, velY: 0, velZ: vz,
+      colorTemp: 7000, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 2, diskOuterMul: 4, spin: 0,
+    })!);
+    const total = () => {
+      const t = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+      const add = (m: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, s = [0, 0, 0]) =>
+        [m, m * x, m * y, m * z, m * vx, m * vy, m * vz,
+          m * (y * vz - z * vy) + s[0], m * (z * vx - x * vz) + s[1], m * (x * vy - y * vx) + s[2]]
+          .forEach((value, i) => { t[i] += value; });
+      for (const b of stars) if (b.active) add(b.mass, b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b.angularMomentum);
+      for (let i = 0; i < p.count; i++) {
+        if (p.flags[i] & PARTICLE_FLAG_TIDAL) add(p.mass[i], p.posX[i], p.posY[i], p.posZ[i], p.velX[i], p.velY[i], p.velZ[i]);
+      }
+      return t;
+    };
+    const before = total();
+    // The merger alone, with no motion or forces in between.
+    (e as unknown as { radiateAndMerge(dt: number): void }).radiateAndMerge(1 / 60);
+    expect(stars.filter((s) => s.active)).toHaveLength(1);
+    // Parcels are stored in single precision.
+    total().forEach((value, i) => expect(value).toBeCloseTo(before[i], 4));
+  });
+
+  it('winds the tails: the shed gas carries angular momentum and stays out of the remnant', () => {
+    const { stars, ly, gas } = pair(0.6, 1, 20);
+    const own = stars[0].angularMomentum![1] + stars[0].mass * (stars[0].posZ * stars[0].velX - stars[0].posX * stars[0].velZ);
+    expect(gas / (2 * M)).toBeGreaterThan(0.03);
+    expect((ly - own) / ly).toBeGreaterThan(0.01);
+  });
+
   it('lets a fast pair go through', () => {
     // The criterion holds for the orbit at first contact, also where the stars then overlap deeply.
     // Speed 1.5, offset 0.6: r_cap 0.28, periastron 0.36.

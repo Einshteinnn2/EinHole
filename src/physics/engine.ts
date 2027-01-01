@@ -575,15 +575,17 @@ export class PhysicsEngine {
    * inside the capture radius of Lai, Rasio & Shapiro 1993 as given by Rose et al. (eq. 1,
    * arXiv 2511.01811), or an orbit that is already bound. The remnant sheds the mass share of
    * Lombardi et al. 2002 (eq. 1, doi 10.1086/339060), with the radii of an n = 3 polytrope. The
-   * shed gas is the far cap of each star. Ejected means unbound, so it leaves at the escape speed
-   * of the pair (paid by the orbit energy), and the remnant takes the momentum that is left. The
-   * orbital angular momentum that the gas does not take turns into rotation of the remnant.
-   * Not modelled: capture without contact, and the mass lost in a pass that does not capture.
+   * shed gas starts just outside the remnant, on the far side of each star. Ejected means unbound:
+   * it moves out at the escape speed and keeps the sideways motion of its star, which winds the
+   * tails. The remnant takes what is left of mass centre, momentum and angular momentum (as its
+   * rotation). Our choices: the cap shape, and a remnant radius that keeps the volume.
+   * Not modelled: capture without contact, the mass lost in a pass that does not capture, and
+   * gas that later falls back onto the remnant changing its rotation.
    */
   private collideStars(a: MassiveBody, b: MassiveBody): void {
     const x = b.posX - a.posX, y = b.posY - a.posY, z = b.posZ - a.posZ;
     const r = Math.hypot(x, y, z), touch = a.radius + b.radius;
-    if (r > touch || r === 0) return;
+    if (r > touch) return;
     const vx = b.velX - a.velX, vy = b.velY - a.velY, vz = b.velZ - a.velZ;
     const mu = this.config.G * (a.mass + b.mass);
     // The softened potential of the pair force, so the energy stays the same through the pass.
@@ -601,63 +603,65 @@ export class PhysicsEngine {
     const share = 0.157 * (a.mass * b.mass / total ** 2) * (0.4652 * touch) / (0.2833 * touch + 1.8 * periastron);
 
     const p = this.particles;
-    const at = (axis: 'posX' | 'posY' | 'posZ') => (a[axis] * a.mass + b[axis] * b.mass) / total;
-    const com = [at('posX'), at('posY'), at('posZ')];
-    let px = a.velX * a.mass + b.velX * b.mass, py = a.velY * a.mass + b.velY * b.mass,
-      pz = a.velZ * a.mass + b.velZ * b.mass;
-    const cvx = px / total, cvy = py / total, cvz = pz / total;
+    const at = (axis: 'posX' | 'posY' | 'posZ' | 'velX' | 'velY' | 'velZ') => (a[axis] * a.mass + b[axis] * b.mass) / total;
+    const com = [at('posX'), at('posY'), at('posZ')], cv = [at('velX'), at('velY'), at('velZ')];
     const reduced = (a.mass * b.mass) / total;
     const orbit = [reduced * (y * vz - z * vy), reduced * (z * vx - x * vz), reduced * (x * vy - y * vx)];
-    const taken = [0, 0, 0];
+    const radius = Math.cbrt(a.radius ** 3 + b.radius ** 3);
+    const n = r > 0 ? [x / r, y / r, z / r] : [1, 0, 0];
+    const flat = Math.hypot(n[0], n[2]);
+    const u = flat > 0 ? [n[2] / flat, 0, -n[0] / flat] : [1, 0, 0];
+    const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+    // What the shed gas takes, about the centre of mass and in its frame.
+    let shed = 0;
+    const moment = [0, 0, 0], momentum = [0, 0, 0], turned = [0, 0, 0];
+    const count = Math.max(0, Math.min(COLLISION_PARCELS, Math.floor((p.capacity - p.aliveCount) / 2)));
     for (const star of [a, b]) {
-      const out = star === a ? -1 / r : 1 / r;
-      const count = Math.min(COLLISION_PARCELS, p.capacity - p.aliveCount);
-      const mass = (share * star.mass) / count;
+      const side = star === a ? -1 : 1;
+      const mass = count ? (share * star.mass) / count : 0;
+      const own = [star.velX - cv[0], star.velY - cv[1], star.velZ - cv[2]];
+      let emitted = 0;
       for (let k = 0; k < count; k++) {
         const slot = p.acquireSlot(p.capacity);
         if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
-        // A uniform cap of half angle 60 degrees around the far tip (our choice of shape).
+        // A uniform cap of half angle 60 degrees around the star's side.
         const cos = 1 - 0.5 * ((k + 0.5) / count), sin = Math.sqrt(1 - cos * cos), turn = k * 2.399963;
-        const ax = x * out, ay = y * out, az = z * out;
-        const flat = Math.hypot(ax, az);
-        const ux = flat > 0 ? az / flat : 1, uz = flat > 0 ? -ax / flat : 0;
-        const u = sin * Math.cos(turn), v = sin * Math.sin(turn);
-        const dx = cos * ax + u * ux + v * ay * uz;
-        const dy = cos * ay + v * (az * ux - ax * uz);
-        const dz = cos * az + u * uz - v * ay * ux;
-        const gx = star.posX + star.radius * dx, gy = star.posY + star.radius * dy, gz = star.posZ + star.radius * dz;
-        const rx = gx - com[0], ry = gy - com[1], rz = gz - com[2];
-        const d = Math.hypot(rx, ry, rz);
-        const speed = Math.sqrt((2 * mu) / d) / d;
-        const wx = cvx + rx * speed, wy = cvy + ry * speed, wz = cvz + rz * speed;
-        px -= mass * wx; py -= mass * wy; pz -= mass * wz;
-        const sx = wx - cvx, sy = wy - cvy, sz = wz - cvz;
-        taken[0] += mass * (ry * sz - rz * sy);
-        taken[1] += mass * (rz * sx - rx * sz);
-        taken[2] += mass * (rx * sy - ry * sx);
-        p.setParticle(slot, gx, gy, gz, wx, wy, wz, star.colorTemp, mass, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
+        const dir = [0, 1, 2].map((i) => side * cos * n[i] + sin * (Math.cos(turn) * u[i] + Math.sin(turn) * v[i]));
+        const d = 1.02 * radius;
+        const q = dir.map((c) => c * d);
+        const out = Math.sqrt((2 * mu) / d), along = own[0] * dir[0] + own[1] * dir[1] + own[2] * dir[2];
+        const w = [0, 1, 2].map((i) => out * dir[i] + own[i] - along * dir[i]);
+        for (let i = 0; i < 3; i++) {
+          const j = (i + 1) % 3, l = (i + 2) % 3;
+          moment[i] += mass * q[i];
+          momentum[i] += mass * w[i];
+          turned[i] += mass * (q[j] * w[l] - q[l] * w[j]);
+        }
+        p.setParticle(slot, com[0] + q[0], com[1] + q[1], com[2] + q[2], cv[0] + w[0], cv[1] + w[1], cv[2] + w[2],
+          star.colorTemp, mass, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
         p.donor[slot] = 0;
         this.tidal.push(slot);
+        emitted++;
       }
-      star.mass -= mass * count;
+      shed += mass * emitted;
+      star.mass -= mass * emitted;
     }
 
     const [keep, gone] = a.mass >= b.mass ? [a, b] : [b, a];
-    const M = keep.mass + gone.mass;
-    // Angular momentum about the centre of mass, in its frame: what the pair had, less the gas.
-    const spin: [number, number, number] = [
-      orbit[0] - taken[0] + (a.angularMomentum?.[0] ?? 0) + (b.angularMomentum?.[0] ?? 0),
-      orbit[1] - taken[1] + (a.angularMomentum?.[1] ?? 0) + (b.angularMomentum?.[1] ?? 0),
-      orbit[2] - taken[2] + (a.angularMomentum?.[2] ?? 0) + (b.angularMomentum?.[2] ?? 0),
-    ];
-    const mix = (m: number, n: number) => (m * keep.mass + n * gone.mass) / M;
-    keep.posX = mix(keep.posX, gone.posX);
-    keep.posY = mix(keep.posY, gone.posY);
-    keep.posZ = mix(keep.posZ, gone.posZ);
-    keep.velX = px / M;
-    keep.velY = py / M;
-    keep.velZ = pz / M;
-    keep.radius = Math.cbrt(keep.radius ** 3 + gone.radius ** 3);
+    const M = total - shed;
+    const offset = moment.map((m) => -m / M), drift = momentum.map((m) => -m / M);
+    const spin = [0, 1, 2].map((i) => {
+      const j = (i + 1) % 3, l = (i + 2) % 3;
+      return orbit[i] - turned[i] - M * (offset[j] * drift[l] - offset[l] * drift[j]) +
+        (a.angularMomentum?.[i] ?? 0) + (b.angularMomentum?.[i] ?? 0);
+    }) as [number, number, number];
+    keep.posX = com[0] + offset[0];
+    keep.posY = com[1] + offset[1];
+    keep.posZ = com[2] + offset[2];
+    keep.velX = cv[0] + drift[0];
+    keep.velY = cv[1] + drift[1];
+    keep.velZ = cv[2] + drift[2];
+    keep.radius = radius;
     keep.mass = M;
     keep.angularMomentum = spin;
     keep.colorTemp = mainSequenceTemperature(M);
