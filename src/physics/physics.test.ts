@@ -389,8 +389,8 @@ describe('Gargantua close passage', () => {
     expect(pull / (gm() / (rel().r - bh.radius) ** 2)).toBeCloseTo(1, 2);
     expect(acceleration()).toBeGreaterThan(5 * initialAcceleration);
     expect(peak.gradient).toBeCloseTo(2 * engine.config.G * bh.mass / peak.distance ** 3, 9);
-    expect(peak.stretch).toBeGreaterThan(2);
-    expect(peak.stretch).toBeLessThanOrEqual(2.5);
+    // The longest shape of a whole star: Roche contact (tideShape.law.test.ts).
+    expect(peak.stretch ** 1.5).toBeCloseTo(10.686 / 6.902, 6);
     while (engine.simTime < 12 && star.active) engine.step(engine.config.fixedDt);
     expect(star.active).toBe(false);
     expect(star.mass).toBe(0);
@@ -455,7 +455,7 @@ describe('Gargantua close passage', () => {
     expect(engine.particles.count).toBe(0);
 
     engine.config.enableTidalDisruption = true;
-    expect(engine.tidalField(star)!.stretch).toBeGreaterThan(2);
+    expect(engine.tidalField(star)!.stretch ** 1.5).toBeCloseTo(10.686 / 6.902, 6);
     const p = engine.particles;
     for (let i = 0; i < p.capacity; i++) {
       p.setParticle(i, 50, 0, 0, 0, 0, 0, 3000, 1e-4);
