@@ -1,6 +1,6 @@
-import { PhysicsEngine } from '../physics/engine.ts';
+import type { PhysicsEngine } from '../physics/engine.ts';
 import { DEFAULT_PARTICLE_COUNT, MAX_PARTICLES, SCENE_RADIUS, type BodyKind, type ImpulseMode, type MassiveBody } from '../physics/types.ts';
-import { RelativisticRenderer } from '../render/pipeline.ts';
+import type { RelativisticRenderer } from '../render/pipeline.ts';
 import { SCENE_PRESETS, type ScenePresetId } from '../scenes/presets.ts';
 import { CameraController, type CameraMode } from '../controls/cameraController.ts';
 import { InteractionController, type InteractionTool } from '../controls/interactionController.ts';
