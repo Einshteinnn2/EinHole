@@ -11,7 +11,8 @@ import { build, preview } from 'vite';
 const profiles = {
   desktop: { viewport: { width: 320, height: 200 } },
   // A plain portrait screen. Phone emulation gave other pixels on each run of a CI runner.
-  portrait: { viewport: { width: 160, height: 260 } },
+  // The renderer still gets its touch-screen branch: the query is answered in the page.
+  portrait: { viewport: { width: 160, height: 260 }, coarse: true },
 };
 // The last step of the picture, dimmed by 2%: the smallest change of look that must be caught.
 const canary = { file: 'src/render/shaders/postprocess.glsl.ts', from: 'outColor = vec4(col, 1.0);', to: 'outColor = vec4(col * 0.98, 1.0);' };
@@ -51,6 +52,12 @@ async function open(browser, url, options, prefix, shots) {
   const page = await browser.newPage(options);
   page.setDefaultTimeout(600_000);
   await page.addInitScript(fixClockAndSeed);
+  if (options.coarse) {
+    await page.addInitScript(() => {
+      const query = window.matchMedia.bind(window);
+      window.matchMedia = (text) => (text === '(pointer: coarse)' ? query('all') : query(text));
+    });
+  }
   await page.goto(url, { waitUntil: 'networkidle' });
   await page.addStyleTag({ content: '#hud-root{visibility:hidden}' });
   return {
@@ -200,7 +207,7 @@ export async function samePixels(base) {
       mkdirSync('shots/pixels', { recursive: true });
       for (const key of changed) {
         const name = `shots/pixels/${key.replaceAll(' ', '-')}`;
-        writeFileSync(`${name}-base.png`, expected.get(key));
+        if (expected.has(key)) writeFileSync(`${name}-base.png`, expected.get(key));
         writeFileSync(`${name}-head.png`, actual.get(key));
       }
       return false;
