@@ -260,14 +260,19 @@ vec3 blackbodyRGB(float tempK) {
   return pow(vec3(r, g, b), vec3(2.2));
 }
 
-void main() {
+// What a star in front leaves visible of this sprite.
+float open = 1.0;
+
+void parcel() {
   if (vAlive < 0.5) discard;
 
-  // Occlusion check against Pass 1 MRT event-horizon depth buffer
+  // Occlusion check against Pass 1 MRT: .g the shadow, .a the share of the pixel a star fills.
   vec2 screenUv = gl_FragCoord.xy / uResolution;
   vec4 horizonSample = texture(uHorizonDepth, screenUv);
-  if (max(horizonSample.g, horizonSample.a) > 0.5 && vCamDist > horizonSample.r) {
-    discard;
+  if (vCamDist > horizonSample.r) {
+    if (horizonSample.g > 0.5) discard;
+    // The frame is shown through a steep curve, so hide in display light, not in linear light.
+    open = pow(1.0 - horizonSample.a, 3.0);
   }
 
   // Soft radial HDR plasma sprite (no hard squares or cartoonish sparks)
@@ -341,6 +346,11 @@ void main() {
   // The single-hole lab already has a glowing disk underneath.
   hdrGain *= uBhCount == 1 ? 0.7 : 0.75;
   outColor = vec4(col * hdrGain * intensity * vWeight * vShift, 0.0);
+}
+
+void main() {
+  parcel();
+  outColor *= open;
 }
 `;
 
