@@ -1,4 +1,4 @@
-/** The owner's Flow Music playlist "instrumental", in its order; the first one plays by default.
+/** The owner's Flow Music playlist "instrumental", listed in its order and played shuffled.
  * Equal titles carry their length or, when that is equal too, the creation date:
  * https://www.flowmusic.app/playlist/b0c09f34-eb19-460f-a3bb-153c633a0263 */
 const CLIPS = 'https://media.flowmusic.app/clips/';

@@ -26,6 +26,26 @@ const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
 
+// Music without the network or a codec: keep only who is playing.
+function stubMedia() {
+  const playing = new Set();
+  const media = HTMLMediaElement.prototype;
+  media.play = function () { playing.add(this); return Promise.resolve(); };
+  media.pause = function () { playing.delete(this); };
+  Object.defineProperty(media, 'paused', { configurable: true, get() { return !playing.has(this); } });
+  Object.defineProperty(media, 'src', { configurable: true,
+    get() { return this.dataset.src ?? ''; },
+    set(url) { this.dataset.src = url; this.dataset.time = 0; this.dispatchEvent(new Event('durationchange')); } });
+  // A 200 s track: enough to seek in.
+  Object.defineProperty(media, 'duration', { configurable: true, get() { return this.dataset.src ? 200 : NaN; } });
+  Object.defineProperty(media, 'currentTime', { configurable: true,
+    get() { return Number(this.dataset.time ?? 0); },
+    set(time) { this.dataset.time = time; this.dispatchEvent(new Event('timeupdate')); } });
+  window.musicTime = () => [...playing][0]?.currentTime ?? -1;
+  window.musicPlaying = () => playing.size > 0;
+  window.musicSource = () => [...playing][0]?.src ?? '';
+}
+
 const errors = [];
 try {
   assert(!only || profiles[only], `Unknown profile ${only}`);
@@ -40,25 +60,7 @@ try {
     page.on('requestfailed', (request) => {
       errors.push(`${request.failure()?.errorText}: ${request.url()}`);
     });
-    // Music without the network or a codec: keep only who is playing.
-    await page.addInitScript(() => {
-      const playing = new Set();
-      const media = HTMLMediaElement.prototype;
-      media.play = function () { playing.add(this); return Promise.resolve(); };
-      media.pause = function () { playing.delete(this); };
-      Object.defineProperty(media, 'paused', { configurable: true, get() { return !playing.has(this); } });
-      Object.defineProperty(media, 'src', { configurable: true,
-        get() { return this.dataset.src ?? ''; },
-        set(url) { this.dataset.src = url; this.dataset.time = 0; this.dispatchEvent(new Event('durationchange')); } });
-      // A 200 s track: enough to seek in.
-      Object.defineProperty(media, 'duration', { configurable: true, get() { return this.dataset.src ? 200 : NaN; } });
-      Object.defineProperty(media, 'currentTime', { configurable: true,
-        get() { return Number(this.dataset.time ?? 0); },
-        set(time) { this.dataset.time = time; this.dispatchEvent(new Event('timeupdate')); } });
-      window.musicTime = () => [...playing][0]?.currentTime ?? -1;
-      window.musicPlaying = () => playing.size > 0;
-      window.musicSource = () => [...playing][0]?.src ?? '';
-    });
+    await page.addInitScript(stubMedia);
     await page.addInitScript(() => {
       document.addEventListener('webglcontextlost', () => console.error('WebGL context lost'), true);
     });
@@ -185,7 +187,9 @@ try {
         const text = walker.currentNode.textContent.trim();
         const box = walker.currentNode.parentElement;
         const lag = box.id === 'val-timescale' && /^[\d.]+× із [\d.]+×$/.test(text);
-        if (text && !lag && box.checkVisibility({ opacityProperty: true, visibilityProperty: true })) seen.push(text);
+        // The owner's label: the name, and nothing else.
+        const brand = box.closest('.brand-mark') && text === 'EinHole';
+        if (text && !lag && !brand && box.checkVisibility({ opacityProperty: true, visibilityProperty: true })) seen.push(text);
       }
       return seen;
     }), [], 'Text is visible over the scene');
@@ -222,13 +226,27 @@ try {
         el.getAnimations({ subtree: true }).forEach((a) => a.finish());
         return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       });
-      // One start control for the scene, in the time bar; no frame stepping; three buttons at the top.
+      // One start control for the scene, in the time bar; no frame stepping; only sound at the top.
       assert.equal(await page.locator('.hud-timebar #btn-pause').count(), 1, 'The start control is not in the time bar');
       assert.equal(await page.locator('#btn-step').count(), 0, 'The step item is back');
       assert.equal(await page.getByText('крок').count(), 0, 'A step item is back');
-      assert.deepEqual(await page.locator('.hud-actions button').evaluateAll((all) => all.map((b) => b.id || b.dataset.open)),
-        ['btn-music', 'tracks', 'menu']);
-      // The audio block stands alone: nothing of the scene or the menu is inside it, and the light is its own.
+      const ids = (selector) => page.locator(selector).evaluateAll((all) => all.map((b) => b.dataset.open || b.id));
+      assert.deepEqual(await ids('.hud-topbar button'), ['btn-music', 'tracks']);
+      assert.deepEqual(await ids('.hud-bottom-dock button:visible'), ['scenes', 'camera', 'create', 'settings', 'telemetry', 'btn-hide-hud']);
+      // The name stands at the top left.
+      const brand = page.locator('#hud-root .brand-mark');
+      assert.equal((await brand.textContent()).trim(), 'EinHole');
+      const mark = await brand.boundingBox();
+      assert(mark.x < 40 && mark.y < 40, `${name}: the name is not at the top left (${JSON.stringify(mark)})`);
+      // Hidden, the interface leaves one visible button that brings it back.
+      await press('#btn-hide-hud');
+      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#hud-root > *')]
+        .filter((el) => el.checkVisibility()).map((el) => el.id)), ['btn-reveal-hud']);
+      assert(await page.locator('#btn-reveal-hud').evaluate((el) => Number(getComputedStyle(el).opacity)) >= 0.7,
+        `${name}: the button that shows the interface is faint`);
+      await press('#btn-reveal-hud');
+      await brand.waitFor();
+      // The audio block stands alone, and the light is its own.
       assert.deepEqual(await page.locator('.hud-audio button').evaluateAll((all) => all.map((b) => b.id || b.dataset.open)),
         ['btn-music', 'tracks']);
       assert.equal(await page.locator('.hud-audio #sound-glow').count(), 1, 'The light is not behind the audio block');
@@ -385,8 +403,9 @@ try {
       const size = page.viewportSize();
       for (const view of phone ? [size, { width: 360, height: 640 }] : [size]) {
         await page.setViewportSize(view);
-        for (const sheet of ['scenes', 'camera', 'create', 'settings', 'menu', 'tracks', 'telemetry']) {
-          if (sheet === 'telemetry') await page.locator('#hud-root [data-open="menu"]').click();
+        const sound = await page.locator('.hud-audio').boundingBox();
+        const brandRight = await brand.evaluate((el) => el.getBoundingClientRect().right);
+        for (const sheet of ['scenes', 'camera', 'create', 'settings', 'tracks', 'telemetry']) {
           await page.locator(`#hud-root [data-open="${sheet}"]`).first().click();
           const panel = page.locator(`[data-sheet="${sheet}"]`);
           await still(`[data-sheet="${sheet}"]`);
@@ -395,6 +414,8 @@ try {
           assert(r.right < x - hole || r.left > x + hole || r.bottom < y - hole || r.top > y + hole,
             `${name} ${view.width}x${view.height}: ${sheet} hides the black hole (${JSON.stringify(r)})`);
           assert(r.left >= 0 && r.right <= view.width && r.top >= 0 && r.bottom <= view.height, `${name}: ${sheet} is cut`);
+          assert(r.top >= sound.y + sound.height || r.left >= sound.x + sound.width || r.right <= sound.x,
+            `${name}: ${sheet} covers the sound`);
           await page.locator('#btn-music').focus();
           await page.keyboard.press('Shift+Tab');
           await page.keyboard.press('Tab');
@@ -414,7 +435,9 @@ try {
           }
           await panel.locator('[data-close-sheet]').click({ trial: true });
           const volumeLeft = await box.evaluate((el) => el.getBoundingClientRect().left);
-          assert(volumeLeft >= 0, `${name}: the volume starts ${volumeLeft}px off the screen`);
+          assert(volumeLeft >= brandRight, `${name}: the volume starts at ${volumeLeft}px, over the name`);
+          const slider = await page.locator('#ctl-volume').evaluate((el) => el.getBoundingClientRect().width);
+          assert(slider >= 60, `${name} ${view.width}px: the volume slider is only ${slider}px long`);
           await panel.locator('[data-close-sheet]').click();
         }
       }
@@ -457,8 +480,21 @@ try {
     // The spawn happened: a thrown body speeds time up on the slider.
     await page.waitForFunction(() => Number(document.querySelector('#ctl-timescale').value) > 1);
     assert(await page.locator('#body-inspector').isHidden(), 'Creating a body opened its panel');
-    console.log(`${name}: passed`);
     await page.close();
+    if (server && name === 'desktop') {
+      const other = await browser.newPage(options);
+      await other.addInitScript(stubMedia);
+      await other.addInitScript(() => { Math.random = () => 0; });
+      await other.goto(url);
+      await other.getByRole('button', { name: 'Сцени', exact: true }).waitFor();
+      // Twice: the scene is paused and runs again, and a paused scene is silent.
+      await other.keyboard.press('Space');
+      await other.keyboard.press('Space');
+      await other.waitForFunction(() => window.musicSource() !== '');
+      assert(!(await other.evaluate(() => window.musicSource())).includes('5fb00a40'), 'The songs are not shuffled');
+      await other.close();
+    }
+    console.log(`${name}: passed`);
   }
 } finally {
   await browser.close();
