@@ -81,3 +81,42 @@ test('default settings take back the density moved in the cloud', async () => {
   await click('#btn-defaults');
   expect(await gasMass()).toBeCloseTo(fresh, 3);
 }, 120_000);
+
+// Last, because it slows the page far down.
+test('a slow device changes no setting', async () => {
+  await page.evaluate(`import('/src/render/pipeline.ts').then(({ RelativisticRenderer }) => {
+    const render = RelativisticRenderer.prototype.render;
+    RelativisticRenderer.prototype.render = function (...args) {
+      window.renderer = this;
+      window.frames_ = (window.frames_ ?? 0) + 1;
+      return render.apply(this, args);
+    };
+  })`);
+  await click('[data-scene="gargantua"]');
+  if (await page.evaluate(() => document.querySelector('#btn-pause')!.getAttribute('aria-pressed') === 'true')) await click('#btn-pause');
+  // The user's values are set and read in one turn of the page, so no frame comes between.
+  const settings = (choose: boolean) => page.evaluate((set) => {
+    const { engine, renderer } = window as unknown as {
+      engine: { config: object; targetParticleCount: number }; renderer: { settings: object };
+    };
+    if (set) {
+      for (const [id, value] of [['ctl-detail', '1.2'], ['ctl-density', '1.5'], ['ctl-visc', '0.3']]) {
+        const slider = document.querySelector<HTMLInputElement>(`#${id}`)!;
+        slider.value = value;
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }
+    return {
+      physics: { ...engine.config }, picture: { ...renderer.settings }, parcels: engine.targetParticleCount,
+      controls: [...document.querySelectorAll<HTMLInputElement>('input, select')].map((c) => `${c.id}=${c.value} ${c.checked}`),
+    };
+  }, choose);
+  const frames = () => page.evaluate(() => (window as unknown as { frames_?: number }).frames_ ?? 0);
+  await expect.poll(frames, { timeout: 60_000 }).toBeGreaterThan(0);
+  const before = await settings(true);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 20 });
+  const from = await frames();
+  await expect.poll(frames, { timeout: 90_000, interval: 500 }).toBeGreaterThan(from + 20);
+  expect(await settings(false)).toEqual(before);
+}, 180_000);
