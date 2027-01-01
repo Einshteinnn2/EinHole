@@ -900,6 +900,18 @@ describe('black holes act on each other and on the gas', () => {
     expect(Math.hypot(vx - a.velX, vy - a.velY, vz - a.velZ)).toBeCloseTo(v, 6);
   });
 
+  it('a disk added after parcels died takes each free slot once', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', 6000);
+    const p = engine.particles;
+    for (let i = 0; i < 100; i++) p.kill(i);
+    const before = p.aliveCount;
+    const hole = { ...engine.bodies[0], name: 'b', mass: 12, radius: 1, posX: -30 };
+    const added = addDiskAround(engine, engine.addBody(hole)!, createSeededRng(3));
+    expect(added).toBeGreaterThan(100);
+    expect(p.aliveCount).toBe(before + added);
+  });
+
   it('a clicked hole swings around on an ellipse and pulls gas off the first disk', () => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'gargantua', 6000);
