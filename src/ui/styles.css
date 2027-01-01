@@ -287,6 +287,8 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 .control-group { display: grid; gap: 12px; }
 .section-title { color: var(--muted); }
 .control-row { display: grid; gap: 2px; }
+.locked > .control-row-head > span:first-child::after,
+.toggle-row.locked > span::after { content: ' · потрібна чорна діра'; font-size: .8em; opacity: .6; }
 .control-row-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .control-val, .inspector-kv strong, .metric-item dd { font: 12px/1.4 var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
 .readout i { color: var(--muted); font: normal 11px var(--mono); }

@@ -120,6 +120,52 @@ try {
     await page.locator('#btn-pause').click();
     await music(true);
 
+    // Every setting of the scene reaches it: on a paused scene the picture changes, or the
+    // saved preset, which is read from the engine, does.
+    if (server && name === 'desktop') {
+      await page.locator('#btn-pause').click();
+      await page.locator('[data-open="settings"]').click();
+      await page.locator('[data-panel-mode="advanced"]').click();
+      const set = (id) => page.evaluate((id) => {
+        const input = document.getElementById(id);
+        if (input.type === 'checkbox') input.checked = !input.checked;
+        else input.value = Number(input.value) - Number(input.min) > (Number(input.max) - Number(input.min)) / 2 ? input.min : input.max;
+        input.dispatchEvent(new Event(input.type === 'checkbox' ? 'change' : 'input', { bubbles: true }));
+        if (id === 'ctl-pcount') input.dispatchEvent(new Event('change', { bubbles: true }));
+      }, id);
+      const saved = () => page.evaluate(() => {
+        document.getElementById('btn-preset-save').click();
+        const { name, ...preset } = Object.values(JSON.parse(localStorage.getItem('einhole_user_presets_v1'))).at(-1);
+        localStorage.clear();
+        return JSON.stringify(preset);
+      });
+      for (const id of ['g', 'pw', 'feed', 'tidal', 'gw', 'visc', 'pcount']) {
+        const before = await saved();
+        await set('ctl-' + id);
+        assert.notEqual(await saved(), before, `${id} does not reach the scene`);
+      }
+      await page.keyboard.press('Escape');
+      const shot = async () => (await page.screenshot({ clip: { x: 0, y: 100, width: 700, height: 500 }, timeout: 90_000 })).toString('base64');
+      // The camera may still be gliding: take the picture once two in a row agree.
+      const picture = async () => {
+        let last = await shot();
+        for (let i = 0; i < 20; i++) {
+          await page.waitForTimeout(1000);
+          const next = await shot();
+          if (next === last) return next;
+          last = next;
+        }
+        assert.fail('A paused scene does not stand still');
+      };
+      for (const id of ['detail', 'density', 'temp', 'doppler', 'bloom', 'nebula', 'stars', 'fov', 'mass']) {
+        const before = await picture();
+        await set('ctl-' + id);
+        assert.notEqual(await picture(), before, `${id} does not change the picture`);
+      }
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(3000);
+    }
+
     // Controls are checked on the local build. A deployed URL serves the same HTML,
     // and repeating them there pushes the deploy job past its time limit.
     if (server) {

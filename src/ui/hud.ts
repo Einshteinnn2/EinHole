@@ -127,6 +127,8 @@ export class HudController {
   private seeking = false;
   private paused = false;
   private readonly timeRate = new TimeRate();
+  /** The user set the speed, not a scene or a new body. */
+  private ownSpeed = false;
   private elPresetSelect!: HTMLSelectElement;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
@@ -274,6 +276,10 @@ export class HudController {
               <div class="control-row-head"><span>Вʼязкість α (акреція)</span><span class="control-val" id="val-visc">${p.viscosityAlpha.toFixed(2)}</span></div>
               <input type="range" id="ctl-visc" min="0" max="1" step="0.05" value="${p.viscosityAlpha}" />
             </div>
+            <label class="toggle-row" title="Припливна сила рве зорі й планети на газ (плазму)">
+              <span>Розрив тіл на плазму</span>
+              <input type="checkbox" id="ctl-tidal" ${p.enableTidalDisruption ? 'checked' : ''} />
+            </label>
           </div>
 
           <div class="control-group" data-advanced-only hidden>
@@ -290,11 +296,6 @@ export class HudController {
             <label class="toggle-row" title="Після захоплення додавати новий газ із зовнішнього джерела">
               <span>Зовнішнє живлення диска</span>
               <input type="checkbox" id="ctl-feed" ${p.enableAccretionFeed ? 'checked' : ''} />
-            </label>
-
-            <label class="toggle-row" title="Руйнування зір у межах радіуса Роша">
-              <span>Припливне руйнування</span>
-              <input type="checkbox" id="ctl-tidal" ${p.enableTidalDisruption ? 'checked' : ''} />
             </label>
 
             <label class="toggle-row" title="Орбіти пар чорних дір стискаються за формулою Пітерса">
@@ -531,6 +532,7 @@ export class HudController {
 
     bindRange('#ctl-timescale', '#val-timescale', (v) => `${v}×`, (v) => {
       this.engine.config.timeScale = v;
+      this.ownSpeed = true;
     });
     bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(4), (v) => {
       const target = this.selectedBody?.active ? this.selectedBody
@@ -950,11 +952,18 @@ export class HudController {
     mass.value = String(body?.mass ?? 5);
     this.q('#val-mass').textContent = body?.mass.toFixed(4) ?? '—';
     this.paintRanges();
-    mass.closest<HTMLElement>('.control-row')!.style.display = body ? '' : 'none';
+    this.lock('mass', !body);
     this.q('#gas-title').textContent = hole ? 'Чорна діра й диск' : 'Самогравітація газу';
     for (const id of ['density', 'temp', 'visc', 'doppler', 'feed', 'tidal', 'pw', 'gw']) {
-      this.q('#ctl-' + id).closest<HTMLElement>('.control-row, .toggle-row')!.style.display = hole ? '' : 'none';
+      this.lock(id, !hole);
     }
+  }
+
+  /** A setting the scene cannot use stays in its place, off, and says why. */
+  private lock(id: string, locked: boolean): void {
+    const input = this.q('#ctl-' + id) as HTMLInputElement;
+    input.disabled = locked;
+    input.closest<HTMLElement>('.control-row, .toggle-row')!.classList.toggle('locked', locked);
   }
 
   /** Show the values a freshly loaded scene actually runs with. */
@@ -967,6 +976,8 @@ export class HudController {
     const r = this.renderer.settings;
     const percent = (v: number) => `${Math.round(v * 100)}%`;
     set('g', c.G, c.G.toFixed(2));
+    this.ownSpeed = false;
+    (this.q('#ctl-timescale') as HTMLInputElement).max = '10';
     set('pcount', this.engine.targetParticleCount, this.engine.targetParticleCount.toLocaleString('uk-UA'));
     set('detail', r.detail, percent(r.detail));
     set('density', r.diskDensity, `${r.diskDensity.toFixed(2)}×`);
@@ -986,10 +997,22 @@ export class HudController {
     this.paintRanges();
   }
 
+  /** A speed the user asked for ends where this device really gets; a new scene opens it again. */
+  private endSpeedAt(held: number): void {
+    const slider = this.q('#ctl-timescale') as HTMLInputElement;
+    // Below 1x the slider would have nothing left to choose.
+    const end = Math.max(1, Math.floor(held * 20) / 20);
+    if (end >= this.engine.config.timeScale) return;
+    slider.max = slider.value = String(end);
+    this.engine.config.timeScale = end;
+    this.paintRanges();
+  }
+
   updateTelemetry(fps: number): void {
     const metrics = this.engine.computeMetrics();
     this.markClipped();
     const slow = this.timeRate.read(this.engine.simTime, performance.now(), this.engine.config.timeScale, this.paused);
+    if (this.ownSpeed && this.timeRate.held !== null) this.endSpeedAt(this.timeRate.held);
     const readout = this.q('#val-timescale');
     readout.hidden = !slow;
     if (slow) readout.textContent = slow;

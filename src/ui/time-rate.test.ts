@@ -17,6 +17,14 @@ describe('the true speed of time', () => {
     expect(run(new TimeRate(), 3, 10, 0, 1200)).toBe('3× із 10×');
   });
 
+  it('holds a speed only after three slow seconds in a row', () => {
+    const rate = new TimeRate();
+    run(rate, 3, 10, 0, 2000);
+    expect(rate.held).toBeNull();
+    run(rate, 3, 10, 2200, 800);
+    expect(rate.held).toBeCloseTo(3);
+  });
+
   it('says nothing on pause and starts over after a change of speed', () => {
     const rate = new TimeRate();
     run(rate, 3, 10, 0, 1200);
