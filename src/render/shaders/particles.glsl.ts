@@ -427,12 +427,11 @@ void main() {
     vec3 col = blackbodyRGB(uTempK) * limb * gran * 2.8;
     outColor = vec4(col, 1.0);
   } else {
-    // Planet lit by central accretion disk + Fresnel atmospheric rim
+    // A planet only reflects the light of the central disk: its edge adds none.
     vec3 lightDir = normalize(-vWorldPos + vec3(0.001));
     float diff = max(dot(normalize(vNormalWorld), lightDir), 0.06);
-    float rim = pow(1.0 - ndotv, 3.0);
     vec3 baseCol = mix(vec3(0.14, 0.24, 0.36), vec3(0.45, 0.34, 0.22), clamp((uTempK - 2500.0) / 3000.0, 0.0, 1.0));
-    vec3 col = baseCol * diff * 1.4 + vec3(0.20, 0.30, 0.45) * rim * 0.3;
+    vec3 col = baseCol * diff * 1.4;
     outColor = vec4(col, 1.0);
   }
 }
