@@ -1,8 +1,4 @@
-/**
- * Frames a user action keeps a paused scene drawing: one second. That covers a
- * file read after the click, and the gas layer, which measures the frame rate
- * between gaps shorter than half a second, never reads an idle pause as slow.
- */
+/** Frames a user action keeps a paused scene drawing: one second. That covers a file read after the click. */
 export const AFTER_INPUT = 60;
 
 /**

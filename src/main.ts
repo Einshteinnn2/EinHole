@@ -4,6 +4,7 @@ import { DEBRIS_LIFE, DEFAULT_PARTICLE_COUNT, DEFAULT_PHYSICS_CONFIG, type Massi
 import { addDiskAround, loadScenePreset, spawnInfallingStar, SCENE_PRESETS, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
 import { FrameGate } from './controls/frameGate.ts';
+import { GAS_READY } from './render/gas/gasLayer.ts';
 import { DEFAULT_RENDER_SETTINGS } from './render/types.ts';
 import { CameraController } from './controls/cameraController.ts';
 import { InteractionController } from './controls/interactionController.ts';
@@ -187,7 +188,7 @@ class EinHoleApp {
 
     // Capture phase: runs before the handler, and the next frame draws its result.
     for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'pointermove', 'keydown', 'click', 'input',
-      'change', 'wheel', 'resize', 'blur', 'visibilitychange', 'webglcontextrestored']) {
+      'change', 'wheel', 'resize', 'blur', 'visibilitychange', 'webglcontextrestored', GAS_READY]) {
       window.addEventListener(type, (event) => {
         // A bare mouse move changes nothing, except with a tool that previews under it.
         if (event.type === 'pointermove' && !(event as PointerEvent).buttons && this.interactCtrl.tool === 'inspect') return;

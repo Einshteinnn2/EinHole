@@ -98,6 +98,9 @@ try {
       }
       await load(scenes[0]);
       await step(3);
+      return measure();
+    };
+    const measure = async () => {
       await cdp.send('HeapProfiler.collectGarbage');
       const heap = await cdp.send('Runtime.getHeapUsage');
       const { metrics } = await cdp.send('Performance.getMetrics');
@@ -109,12 +112,29 @@ try {
     };
     const base = await held(10);
     const end = await held(30);
+    // One long scene: the fastest time the slider gives, so that stars fall and gas turns over.
+    const inOneScene = async (frames) => {
+      await step(frames, 50);
+      return { ...await measure(), gpu: await stats() };
+    };
+    await page.evaluate(() => {
+      const slider = document.querySelector('#ctl-timescale');
+      slider.value = slider.max;
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    // The first window holds what a scene allocates once; growth after it is a leak.
+    const young = await inOneScene(400);
+    const old = await inOneScene(400);
+    for (const [key, extra] of Object.entries({ heapMB: 2, nodes: 20, listeners: 0 })) {
+      if (old[key] > young[key] + extra) failures.push(`${name}: ${key} grew from ${young[key]} to ${old[key]} in one long scene`);
+    }
+    if (old.gpu.bytes > young.gpu.bytes) failures.push(`${name}: GPU memory grew by ${old.gpu.bytes - young.gpu.bytes} bytes in one long scene`);
     table[name] = {
       running, paused,
       memoryMB: +(first.bytes / 2 ** 20).toFixed(1),
       memoryAfter10MB: +(last.bytes / 2 ** 20).toFixed(1),
       objects: first.live, objectsAfter10: last.live,
-      base, after30: end,
+      base, after30: end, young: { ...young, gpu: young.gpu.bytes }, old: { ...old, gpu: old.gpu.bytes },
     };
     // Room for the code the browser compiles late; a kept scene is several MB.
     const room = { heapMB: 2, nodes: 20, listeners: 0 };
