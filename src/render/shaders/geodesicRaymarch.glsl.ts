@@ -395,8 +395,8 @@ vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
 }
 
 // Polar jets. Magnetic fields fling a share of the accreting plasma out at
-// 0.9 c. The column is parabolic (width ~ z^0.57, as measured in M87), its
-// knots travel outward, and relativistic beaming brightens the near side.
+// 0.9 c. The column is parabolic (width ~ z^0.57, as measured in M87) and
+// relativistic beaming brightens the near side.
 // Integrated analytically at the closest approach of the view ray to the axis.
 vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
   vec3 light = vec3(0.0);

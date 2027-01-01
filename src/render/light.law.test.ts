@@ -31,6 +31,10 @@ async function picture(url: string, edits: Edit[], drawBodies = true) {
   });
   try {
     const page = await browser.newPage({ viewport: { width: 1000, height: 640 } });
+    // A shader that fails to compile draws black too: any error fails the picture.
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
     await page.addInitScript((wanted) => {
       // A fixed clock and seed: two pictures differ only by what is asked.
       let seed = 1, now = 0, queue: FrameRequestCallback[] = [];
@@ -96,6 +100,7 @@ async function picture(url: string, edits: Edit[], drawBodies = true) {
       context.drawImage(image, 0, 0);
       return Array.from(context.getImageData(0, 0, image.width, image.height).data);
     }, png);
+    if (errors.length) throw new Error(`the page reported errors: ${errors.join(' | ')}`);
     return { pixels, pointDraws };
   } finally {
     await browser.close();
