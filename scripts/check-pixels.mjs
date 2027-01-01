@@ -1,16 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, devices } from 'playwright';
+import { chromium } from 'playwright';
 import { build, preview } from 'vite';
 
 // Proves that this tree draws the same pixels as a base commit, on a fixed clock and seed.
 // Usage: node scripts/check-pixels.mjs <base-ref>
 const profiles = {
   desktop: { viewport: { width: 320, height: 200 } },
-  phone: { ...devices['iPhone 15'], viewport: { width: 160, height: 260 }, deviceScaleFactor: 1 },
+  // A plain portrait screen. Phone emulation gave other pixels on each run of a CI runner.
+  // The renderer still gets its touch-screen branch: the query is answered in the page.
+  portrait: { viewport: { width: 160, height: 260 }, coarse: true },
 };
 // The last step of the picture, dimmed by 2%: the smallest change of look that must be caught.
 const canary = { file: 'src/render/shaders/postprocess.glsl.ts', from: 'outColor = vec4(col, 1.0);', to: 'outColor = vec4(col * 0.98, 1.0);' };
@@ -50,6 +52,12 @@ async function open(browser, url, options, prefix, shots) {
   const page = await browser.newPage(options);
   page.setDefaultTimeout(600_000);
   await page.addInitScript(fixClockAndSeed);
+  if (options.coarse) {
+    await page.addInitScript(() => {
+      const query = window.matchMedia.bind(window);
+      window.matchMedia = (text) => (text === '(pointer: coarse)' ? query('all') : query(text));
+    });
+  }
   await page.goto(url, { waitUntil: 'networkidle' });
   await page.addStyleTag({ content: '#hud-root{visibility:hidden}' });
   return {
@@ -195,6 +203,13 @@ export async function samePixels(base) {
     const changed = differing(expected, actual);
     if (changed.length) {
       console.error(`Pixels differ from ${base.slice(0, 7)}: ${changed.join(', ')}`);
+      // CI keeps shots/, so a difference can be looked at and not only read about.
+      mkdirSync('shots/pixels', { recursive: true });
+      for (const key of changed) {
+        const name = `shots/pixels/${key.replaceAll(' ', '-')}`;
+        if (expected.has(key)) writeFileSync(`${name}-base.png`, expected.get(key));
+        writeFileSync(`${name}-head.png`, actual.get(key));
+      }
       return false;
     }
     // The comparison must see a small change of look, or its "same" means nothing.
