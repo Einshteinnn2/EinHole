@@ -128,15 +128,15 @@ export class InteractionController {
     for (const b of this.engine.bodies) {
       if (!b.active) continue;
       if (starDistance !== null) {
-        // The trace knows only its own star. A mesh star is picked by the sphere test below.
-        if (b.id === this.renderer.tracedStarId) {
-          if (starDistance < bestDist) {
+        // Light is traced to every star and planet: only an image under the pointer picks one.
+        if (b.kind !== 'black_hole') {
+          if (b.id === this.renderer.tracedStarId && starDistance < bestDist) {
             best = b;
             bestDist = starDistance;
           }
           continue;
         }
-        if (b.kind === 'black_hole' && Number.isFinite(starDistance)) continue;
+        if (Number.isFinite(starDistance)) continue;
       }
       center.set(b.posX, b.posY, b.posZ);
       const hitRadius = Math.max(b.radius * (b.kind === 'black_hole' ? 2.2 : b.kind === 'planet' ? 2.5 : 1.8), 1.3);

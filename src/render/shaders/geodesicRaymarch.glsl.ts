@@ -67,6 +67,28 @@ vec3 limbDarkening(float mu) {
 }
 `;
 
+// Every star and planet is traced along the same bent rays as the sky behind it.
+export const BODY_MAX = 16;
+
+// A planet only reflects: disk and star light by Lambert's law, so day and night follow the
+// sources and the night side is dark. Brightness is not dimmed with distance: a far planet
+// would be black at this exposure. Needs blackbodyRGB.
+export const PLANET_LIGHT_GLSL = /* glsl */ `uniform vec4 uLight[4];      // xyz = light source, w = its black body temperature (0 = off)
+uniform vec4 uLightPower;
+// Lambert's law: a surface element shows this part of what falls on it, from any direction.
+float lambert(vec3 n, vec3 toLight) {
+  return max(dot(n, toLight), 0.0);
+}
+vec3 planetColour(vec3 albedo, vec3 n, vec3 worldPos) {
+  vec3 light = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    if (uLight[i].w <= 0.0) continue;
+    light += blackbodyRGB(uLight[i].w) * uLightPower[i] * lambert(n, normalize(uLight[i].xyz - worldPos));
+  }
+  return albedo * light * 1.25;
+}
+`;
+
 export const GEODESIC_RAYMARCH_FRAG = /* glsl */ `// GLSL ES 3.00 (#version 300 es via THREE.GLSL3)
 precision highp float;
 
@@ -84,9 +106,13 @@ uniform float uTime;
 uniform float uLightSpeed;
 uniform float uBhGM[4];
 uniform highp sampler2D uDiskGas; // simulated column density, single hole only
-uniform vec4 uStarPosRadius;     // w = 0 when rendering ordinary body meshes
-uniform vec4 uStarAxisStretch;
-uniform vec4 uStarVelocityTemp;
+// The stars and planets, filled from index 0; the first w = 0 ends the list.
+uniform vec4 uStarPosRadius[${BODY_MAX}];
+uniform vec4 uStarAxisStretch[${BODY_MAX}];
+uniform vec4 uStarVelocityTemp[${BODY_MAX}];
+uniform float uStarMap[${BODY_MAX}];   // 0 = a star, 1 or 2 = a planet with that surface map
+uniform sampler2D uPlanetMap0;
+uniform sampler2D uPlanetMap1;
 
 // Up to 4 black holes simultaneously
 uniform int uBhCount;
@@ -331,33 +357,53 @@ void sampleAccretionDisk(
 
 // Map the volume-preserving tidal ellipsoid to a sphere. Applying this
 // symmetric inverse twice to a surface offset gives the world normal.
-vec3 inverseTide(vec3 v) {
-  vec3 axis = uStarAxisStretch.xyz;
-  float stretch = uStarAxisStretch.w;
+vec3 inverseTide(int k, vec3 v) {
+  vec3 axis = uStarAxisStretch[k].xyz;
+  float stretch = uStarAxisStretch[k].w;
   float lateral = sqrt(stretch);
   return v * lateral + axis * dot(axis, v) * (1.0 / stretch - lateral);
 }
 
 // First intersection as a fraction of this curved ray's short chord.
 // Projecting to the closest point avoids subtracting large squared lengths.
-float starMiss;  // closest approach of the bent ray to the star, in stellar radii
+// The silhouette nearest to the ray, in view angle, is kept to smooth its edge.
+float starMiss;  // closest approach of the bent ray to that body, in its radii
+float starGap;   // the same as an angle from the camera
+int starBody;    // which body
 vec3 starPoint;  // the ray there
 vec3 starDir;    // and its direction
 vec3 starFront;  // light gathered in front of that point
 float starClear; // and what is left to see through there
 
-float starIntersection(vec3 pos, vec3 segment) {
-  vec3 p = inverseTide(pos - uStarPosRadius.xyz);
-  vec3 v = inverseTide(segment);
+// Farther from the centre than this, a ray neither hits body k nor passes within two pixels of it.
+float bodyReach(int k, vec3 at) {
+  float pixel = 2.0 * uTanHalfFov / uResolution.y;
+  return uStarPosRadius[k].w * max(uStarAxisStretch[k].w, 1.0) + 2.0 * pixel * length(at - uCamPos);
+}
+
+float starIntersection(int k, vec3 pos, vec3 segment) {
+  vec3 from = pos - uStarPosRadius[k].xyz;
+  float near = bodyReach(k, pos) + 1.5 * length(segment);
+  if (dot(from, from) > near * near) return 2.0;
+  vec3 p = inverseTide(k, pos - uStarPosRadius[k].xyz);
+  vec3 v = inverseTide(k, segment);
   float a = dot(v, v);
   float closest = -dot(p, v) / a;
   vec3 nearest = p + clamp(closest, 0.0, 1.0) * v;
-  float radius2 = uStarPosRadius.w * uStarPosRadius.w;
-  // Only what lies ahead counts: looking away from the star, the camera is not an approach.
-  if (closest > 0.0 && dot(nearest, nearest) < starMiss * starMiss * radius2) {
-    starMiss = length(nearest) / uStarPosRadius.w;
-    starPoint = pos + clamp(closest, 0.0, 1.0) * segment;
-    starDir = normalize(segment);
+  float radius = uStarPosRadius[k].w;
+  float radius2 = radius * radius;
+  // Only what lies ahead counts: looking away from the body, the camera is not an approach.
+  if (closest > 0.0) {
+    vec3 point = pos + clamp(closest, 0.0, 1.0) * segment;
+    float miss = length(nearest) / radius;
+    float gap = (miss - 1.0) * radius / max(length(point - uCamPos), radius);
+    if (k == starBody ? miss < starMiss : gap < starGap) {
+      starBody = k;
+      starMiss = miss;
+      starGap = gap;
+      starPoint = point;
+      starDir = normalize(segment);
+    }
   }
   if (dot(nearest, nearest) > radius2) return 2.0;
   vec3 offset = p + closest * v;
@@ -368,30 +414,56 @@ ${STAR_LIGHT_GLSL}
 float starPeak;  // brightest channel of the last surface point
 float starMark;  // light of the star surface in this pixel, for the glare
 
-vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
-  vec3 material = inverseTide(pos - uStarPosRadius.xyz) / uStarPosRadius.w;
-  vec3 normal = inverseTide(material);
+${PLANET_LIGHT_GLSL}
+// Gravitational time dilation at a point; the potentials of several holes add.
+float lapseAt(vec3 p) {
+  float sink = 0.0;
+  for (int i = 0; i < 4; ++i) {
+    if (i >= uBhCount) break;
+    sink += uBhPosRs[i].w / max(length(p - uBhPosRs[i].xyz), 1e-4);
+  }
+  return sqrt(max(1e-7, 1.0 - sink));
+}
+
+vec3 photosphere(int k, vec3 pos, vec3 rayDir) {
+  vec3 material = inverseTide(k, pos - uStarPosRadius[k].xyz) / uStarPosRadius[k].w;
+  vec3 normal = inverseTide(k, material);
   normal /= max(length(normal), 1e-6);
-  vec3 rel = pos - uBhPosRs[0].xyz;
-  float lapse = sqrt(max(0.0, 1.0 - uBhPosRs[0].w / length(rel)));
-  vec3 radial = normalize(rel);
-  vec3 localDir = localDirection(rayDir, radial, lapse);
+  float lapse = lapseAt(pos);
+  // One hole: the ray's derivative is turned into the direction a static observer measures.
+  vec3 localDir = uBhCount == 1 ? localDirection(rayDir, normalize(pos - uBhPosRs[0].xyz), lapse)
+    : normalize(rayDir);
   float mu = clamp(dot(normal, -localDir), 0.0, 1.0);
   vec3 limb = limbDarkening(mu);
+  vec4 velocityTemp = uStarVelocityTemp[k];
   // The simulation supplies a Newtonian velocity. Bound its use as an
   // approximate local velocity near the horizon to keep the shift finite.
-  vec3 beta = uStarVelocityTemp.xyz / max(uLightSpeed, 1e-5);
+  vec3 beta = velocityTemp.xyz / max(uLightSpeed, 1e-5);
   beta /= max(1.0, length(beta) / 0.95);
   float shift = sqrt(1.0 - dot(beta, beta)) / (1.0 + dot(localDir, beta));
-  float g = mix(1.0, lapse * shift / cameraLapse, uDopplerStrength);
+  float g = mix(1.0, lapse * shift / lapseAt(uCamPos), uDopplerStrength);
   // Granules are far below a pixel: no grain. The limb law already holds the colour of the
   // shallower, cooler layer seen at the edge.
-  float zone = gravityDarkening(dot(uStarAxisStretch.xyz, normalize(material)), uStarAxisStretch.w,
-                                uStarVelocityTemp.w);
+  float zone = gravityDarkening(dot(uStarAxisStretch[k].xyz, normalize(material)), uStarAxisStretch[k].w,
+                                velocityTemp.w);
   // The glare comes from the bloom pass.
-  vec3 colour = starColour(uStarVelocityTemp.w, g, zone, limb);
+  vec3 colour = starColour(velocityTemp.w, g, zone, limb);
   starPeak = max(colour.r, max(colour.g, colour.b));
   return colour;
+}
+
+// The light of body k where the ray meets it.
+vec3 bodyLight(int k, vec3 pos, vec3 rayDir) {
+  if (uStarMap[k] < 0.5) return photosphere(k, pos, rayDir);
+  vec3 material = normalize(inverseTide(k, pos - uStarPosRadius[k].xyz));
+  // The coordinates of three.js SphereGeometry, and the map level that fits one pixel.
+  vec2 uv = vec2(fract(atan(material.z, -material.x) / 6.2831853), 1.0 - acos(clamp(material.y, -1.0, 1.0)) / 3.1415927);
+  float texels = 2.0 * uTanHalfFov / uResolution.y * length(pos - uCamPos) / uStarPosRadius[k].w / 6.2831853;
+  vec3 albedo = uStarMap[k] < 1.5
+    ? textureLod(uPlanetMap0, uv, log2(max(1.0, texels * float(textureSize(uPlanetMap0, 0).x)))).rgb
+    : textureLod(uPlanetMap1, uv, log2(max(1.0, texels * float(textureSize(uPlanetMap1, 0).x)))).rgb;
+  starPeak = 0.0;
+  return planetColour(albedo, normalize(inverseTide(k, material)), pos);
 }
 
 // Polar jets. Magnetic fields fling a share of the accreting plasma out at
@@ -481,8 +553,9 @@ void main() {
   float horizonDist;
   bool captured;
   bool escaped;
-  bool traceStar = uBhCount == 1 && uStarPosRadius.w > 0.0;
+  bool traceStar = uStarPosRadius[0].w > 0.0;
   bool starVisible;
+  int struck = 0;
   float cameraLapse = 1.0;
 
   if (uBhCount == 1 && length(uCamPos - uBhPosRs[0].xyz) <= uBhPosRs[0].w) {
@@ -506,6 +579,8 @@ void main() {
   escaped = uBhCount == 0;
   starVisible = false;
   starMiss = 1e4;
+  starGap = 1e9;
+  starBody = 0;
   starPoint = vec3(0.0);
   starDir = rayDir;
   starFront = vec3(0.0);
@@ -536,7 +611,7 @@ void main() {
   for (int stepIdx = 0; stepIdx < 192; ++stepIdx) {
     float hStep = 1e6;
     bool atHorizon = false;
-    bool outgoing = !traceStar || dot(pos - uStarPosRadius.xyz, vel) > 0.0;
+    bool outgoing = true;
     for (int i = 0; i < 4; ++i) {
       if (i >= uBhCount) break;
       vec3 rel = pos - uBhPosRs[i].xyz;
@@ -563,6 +638,22 @@ void main() {
       hStep = min(hStep, stepSize);
     }
     if (atHorizon) break;
+    if (outgoing && traceStar) {
+      // One hole: go on until the ray is past every body. More holes: go on only towards a body
+      // that the ray can still reach; they can turn it by less than the sum of 3 rs / distance.
+      vec3 dir = normalize(vel);
+      float bend = 0.0;
+      for (int i = 0; i < 4; ++i) {
+        if (i >= uBhCount) break;
+        bend += 3.0 * uBhPosRs[i].w / length(pos - uBhPosRs[i].xyz);
+      }
+      for (int k = 0; k < ${BODY_MAX}; ++k) {
+        if (uStarPosRadius[k].w <= 0.0) break;
+        vec3 to = uStarPosRadius[k].xyz - pos;
+        float ahead = dot(to, dir);
+        if (ahead > 0.0 && (uBhCount == 1 || length(to - ahead * dir) < bodyReach(k, uStarPosRadius[k].xyz) + bend * ahead)) outgoing = false;
+      }
+    }
     if (uBhCount == 1 && !traceStar && transmittance < 0.01) break;
     if (captured && !traceStar && length(pos - uBhPosRs[0].xyz) < uBhDiskParams[0].x) break;
     if (outgoing) {
@@ -584,9 +675,17 @@ void main() {
     vel += (hStep / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
     if (uBhCount > 1) vel = normalize(vel);
 
-    float missBefore = starMiss;
-    float surface = traceStar ? starIntersection(pos, segment) : 2.0;
-    if (starMiss < missBefore) {
+    float gapBefore = starGap;
+    float surface = 2.0;
+    for (int k = 0; traceStar && k < ${BODY_MAX}; ++k) {
+      if (uStarPosRadius[k].w <= 0.0) break;
+      float at = starIntersection(k, pos, segment);
+      if (at < surface) {
+        surface = at;
+        struck = k;
+      }
+    }
+    if (starGap != gapBefore) {
       starFront = accumLight;
       starClear = transmittance;
     }
@@ -601,7 +700,7 @@ void main() {
     pos += segment;
     if (hitStar) {
       if (length(pos - uBhPosRs[0].xyz) > uBhPosRs[0].w && transmittance > 0.001) {
-        accumLight += transmittance * photosphere(pos, v3, cameraLapse);
+        accumLight += transmittance * bodyLight(struck, pos, v3);
         starMark = transmittance * starPeak;
         horizonDist = length(pos - uCamPos);
         starVisible = true;
@@ -621,8 +720,8 @@ void main() {
   // drawn around a star, whose corona is far too faint to be seen beside the photosphere.
   // One pixel there, in the star's own radii: the long sides of a stretched star set the scale.
   // How fast the miss distance grows per pixel there: a stretched star is blunt at the flanks, sharp at the tips.
-  vec3 edgeNormal = normalize(inverseTide(inverseTide(starPoint - uStarPosRadius.xyz)));
-  float edgeWidth = pixelAngle * length(starPoint - uCamPos) * length(inverseTide(edgeNormal)) / uStarPosRadius.w;
+  vec3 edgeNormal = normalize(inverseTide(starBody, inverseTide(starBody, starPoint - uStarPosRadius[starBody].xyz)));
+  float edgeWidth = pixelAngle * length(starPoint - uCamPos) * length(inverseTide(starBody, edgeNormal)) / uStarPosRadius[starBody].w;
   // Share of this pixel that the star fills, half at the silhouette: light drawn later,
   // behind the star, is hidden by that share and not by whole pixels.
   float starCover = traceStar ? clamp(0.5 - (starMiss - 1.0) / edgeWidth, 0.0, 1.0) : 0.0;
@@ -630,13 +729,15 @@ void main() {
   if (traceStar && !starVisible && starMiss > 1.0 && starMiss < 1.0 + edgeWidth) {
     float cover = 1.0 - (starMiss - 1.0) / edgeWidth;
     // The covered part looks as a hit does: what lies in front, then the photosphere.
-    accumLight = mix(accumLight, starFront + starClear * photosphere(starPoint, starDir, cameraLapse), cover);
+    accumLight = mix(accumLight, starFront + starClear * bodyLight(starBody, starPoint, starDir), cover);
     starMark = cover * starClear * starPeak;
   }
   accumLight += jetLight(rayDir, horizonDist, transmittance);
   // Alpha above 1 is the star surface's light in this pixel, for the glare (postprocess.glsl.ts).
   outColor = vec4(max(accumLight, vec3(0.0)), 1.0);
   outColor.a += starMark;
-  outDepth = vec4(horizonDist, captured ? 1.0 : 0.0, 1.0 - transmittance, starCover);
+  // .b names the body in this pixel, for a click: its index plus one.
+  float hit = starVisible ? float(struck + 1) : starCover > 0.5 ? float(starBody + 1) : 0.0;
+  outDepth = vec4(horizonDist, captured ? 1.0 : 0.0, hit, starCover);
 }
 `;

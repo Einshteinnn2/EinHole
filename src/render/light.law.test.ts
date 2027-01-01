@@ -19,11 +19,14 @@ const ALL_DARK: Edit[] = [
   ['vec3 color = blackbodyRGB(kelvin);', 'vec3 color = vec3(0.0);'],
   ['* uJet[i] * seen', '* 0.0 * uJet[i] * seen'],
   ['uniform vec4 uRipple;', 'const vec4 uRipple = vec4(0.5, 0.5, 0.5, 1.56);'],
-  ['vec3 col = starColour(', 'vec3 col = 0.0 * starColour('],
+  ['vec3 colour = starColour(', 'vec3 colour = 0.0 * starColour('],
   ['uLightPower[i] * lambert(', '0.0 * lambert('],
 ];
 
 /** The user's actions in the running app, default scene: add a hole, a planet and a star. */
+/** Beside a hole the ray trace draws the bodies; without this line it draws none. */
+const NO_BODIES: Edit = ['bool traceStar = uStarPosRadius[0].w > 0.0;', 'bool traceStar = false;'];
+
 async function picture(url: string, edits: Edit[], drawBodies = true) {
   const browser = await chromium.launch({
     executablePath: import.meta.env.CHROMIUM_PATH,
@@ -74,7 +77,7 @@ async function picture(url: string, edits: Edit[], drawBodies = true) {
         }
         source.call(this, shader, text);
       };
-    }, drawBodies ? edits : [...edits, ['if (uIsStar > 0.5) {', 'discard;\n  if (uIsStar > 0.5) {'] as Edit]);
+    }, drawBodies ? edits : [...edits, NO_BODIES]);
     await page.goto(url, { waitUntil: 'networkidle' });
     await page.addStyleTag({ content: '#hud-root{visibility:hidden}' });
     const step = (n: number) => page.evaluate((frames) => (window as unknown as { step(f: number): number }).step(frames), n);
@@ -154,7 +157,8 @@ describe('two holes, an added planet and an added star', () => {
     await withApp(async (url) => {
       // The glare spreads light over a body inside the camera, not through the body.
       const noGlare: Edit = ['(uBloomIntensity * glow)', '0.0'];
-      const behind: Edit = ['gl_Position = projectionMatrix * mvPos;', 'gl_Position = projectionMatrix * mvPos; gl_Position.z = 0.99999 * gl_Position.w;'];
+      // Every parcel farther than every body: the ray picture must hide it.
+      const behind: Edit = ['vCamDist = length(worldPos - uCamPos);', 'vCamDist = 1e5;'];
       const whiteSky: Edit = ['return (stars + glow) * gain;', 'return vec3(4.0);'];
       const full = await picture(url, [noGlare, behind, whiteSky]);
       const exposed = await picture(url, [noGlare, behind, DARK_SKY], false);
@@ -162,11 +166,12 @@ describe('two holes, an added planet and an added star', () => {
       const white = await picture(url, [noGlare, NO_PARCELS, whiteSky]);
       const black = await picture(url, [noGlare, NO_PARCELS, DARK_SKY]);
       const empty = await picture(url, [noGlare, NO_PARCELS, whiteSky], false);
-      // Pixels that the two bodies fill completely: their outline pixel is covered only in part.
-      const mesh = (i: number) => i >= 0 && i < white.pixels.length && differs(white.pixels, empty.pixels, i);
+      // Pixels that the two bodies fill completely: the outline is covered only in part, over one
+      // texel of the ray picture, which is some screen pixels wide.
+      const solid = (i: number) => i >= 0 && i < white.pixels.length && differs(white.pixels, empty.pixels, i);
       const body: number[] = [];
       for (let i = 0; i < white.pixels.length; i += 4) {
-        if ([0, -8, 8, -8 * WIDTH, 8 * WIDTH].every((o) => mesh(i + o))) body.push(i);
+        if ([0, -20, 20, -20 * WIDTH, 20 * WIDTH].every((o) => solid(i + o))) body.push(i);
       }
       // The test means something only if each body is there and parcels lie behind the bodies.
       const covered = body.filter((i) => differs(exposed.pixels, bare.pixels, i)).length;

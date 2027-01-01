@@ -338,6 +338,12 @@ fn lensed(world: vec3f) -> vec3f {
   return result;
 }
 
+// The shadows come first, one for each hole. A star or a planet behind them is seen shifted.
+fn occluder(i: u32) -> vec3f {
+  if (i < u32(view.camera.w)) { return view.occluders[i].xyz; }
+  return lensed(view.occluders[i].xyz);
+}
+
 ${SEEN_SHIFT}
 
 @vertex fn vs(@builtin(vertex_index) k: u32, @builtin(instance_index) n: u32) -> Out {
@@ -349,7 +355,7 @@ ${SEEN_SHIFT}
   // Hidden behind a horizon's shadow, a star or a planet.
   let ray = world - view.camera.xyz;
   for (var i = 0u; i < u32(view.extra.y); i++) {
-    let centre = view.occluders[i].xyz - view.camera.xyz;
+    let centre = occluder(i) - view.camera.xyz;
     let t = dot(centre, ray) / max(dot(ray, ray), 1e-6);
     if (t > 0.0 && t < 1.0 && length(centre - ray * t) < view.occluders[i].w) { return out; }
   }
@@ -403,7 +409,7 @@ ${SEEN_SHIFT}
   // The shadow, star or planet in front that this point reaches over the most.
   var most = 0.0;
   for (var i = 0u; i < u32(view.extra.y); i++) {
-    let centre = view.occluders[i].xyz - view.camera.xyz;
+    let centre = occluder(i) - view.camera.xyz;
     let t = dot(centre, ray) / max(dot(ray, ray), 1e-6);
     // The point's world radius at the depth of the body, not of the parcel.
     let over = view.occluders[i].w + max(t, 0.0) * reach * clip.w / focal
