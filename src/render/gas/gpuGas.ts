@@ -1,6 +1,6 @@
 /// <reference types="@webgpu/types" />
-import { DONOR_RATE } from '../../physics/types.ts';
-import { CELLS, CLEAR, DEPOSIT, DRAW, FIELD, MOVE, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
+import { DONOR_RATE, MAX_MASSIVE_BODIES } from '../../physics/types.ts';
+import { CELLS, CLEAR, DEPOSIT, DRAW, FIELD, MOVE, PARAMS_BYTES, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
 import { FEWEST, FULL, GAS_STRIDE } from './seed.ts';
 
 
@@ -10,6 +10,13 @@ export interface GasHole {
   mass: number; rs: number;
   /** Spin axis of the hole's disk and its outer edge in Rs, for the feed. */
   disk?: readonly [x: number, y: number, z: number, outer: number];
+}
+
+/** A star or planet: it pulls the gas, and gas that reaches its surface stays there. */
+export interface GasBody {
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  mass: number; radius: number;
 }
 
 export interface GasView {
@@ -27,7 +34,7 @@ export interface GasView {
 }
 
 /** The settings of the force law that the user can change. */
-export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number; feed?: boolean; ringSupply?: number }
+export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number; feed?: boolean; ringSupply?: number; softening?: number }
 
 /** Longest gravity substep in simulated seconds. */
 const SUBSTEP = 0.02;
@@ -61,7 +68,7 @@ export class GpuGas {
     private readonly canvas: HTMLCanvasElement | null,
   ) {
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
-    this.params = buffer(240, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.params = buffer(PARAMS_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.view = buffer(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.due = buffer(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     this.mass = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
@@ -138,10 +145,11 @@ export class GpuGas {
   }
 
   /** Advance by dt. Hole states are those at the end of the interval. */
-  step(holes: readonly GasHole[], dt: number, model: GasModel = { newtonian: false, viscosity: 0 }): void {
+  step(holes: readonly GasHole[], dt: number, model: GasModel = { newtonian: false, viscosity: 0 },
+    solids: readonly GasBody[] = []): void {
     // A paused scene does not move, but new parcels still need their density to be drawn.
     if (!this.parcels || (dt <= 0 && !this.fresh)) return;
-    const data = new ArrayBuffer(240);
+    const data = new ArrayBuffer(PARAMS_BYTES);
     const f = new Float32Array(data);
     const u = new Uint32Array(data);
     holes.slice(0, 4).forEach((h, i) => {
@@ -157,6 +165,14 @@ export class GpuGas {
     f[56] = !model.feed ? 0 : model.ringSupply && holes.length === 2 ? 2 : 1;
     f[58] = model.ringSupply ?? 0;
     u[57] = this.steps++;
+    const soft = model.softening ?? 0;
+    f[59] = soft * soft;
+    const bodies = solids.slice(0, MAX_MASSIVE_BODIES);
+    bodies.forEach((b, i) => {
+      f.set([b.x, b.y, b.z, b.mass], 60 + i * 4);
+      f.set([b.vx, b.vy, b.vz, b.radius], 60 + (MAX_MASSIVE_BODIES + i) * 4);
+    });
+    u[60 + 8 * MAX_MASSIVE_BODIES] = bodies.length;
     this.device.queue.writeBuffer(this.params, 0, data);
     // The donor's rate, whole parcels at a time (ringSupply.law.test.ts).
     this.donorDue = model.feed && holes.length ? this.donorDue + DONOR_RATE * this.count * dt : 0;

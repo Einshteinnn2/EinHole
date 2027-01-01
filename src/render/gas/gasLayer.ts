@@ -1,6 +1,6 @@
 import type { PhysicsEngine } from '../../physics/engine.ts';
 import { MAX_PARTICLES, type MassiveBody } from '../../physics/types.ts';
-import { GpuGas, type GasHole, type GasView } from './gpuGas.ts';
+import { GpuGas, type GasBody, type GasHole, type GasModel, type GasView } from './gpuGas.ts';
 import { FEWEST, FULL, seedGas } from './seed.ts';
 
 /** Most GPU parcels; four to a CPU parcel, so the particle slider still counts. */
@@ -21,6 +21,30 @@ export const GAS_READY = 'einhole-gas-ready';
 function diskOf(b: MassiveBody): [number, number, number, number] {
   const way = b.spin >= 0 ? 1 : -1;
   return [way * b.diskNormalX, way * b.diskNormalY, way * b.diskNormalZ, b.diskOuterMul];
+}
+
+/**
+ * Everything that pulls the gas, and the settings of the law, as the CPU engine has them.
+ * Bodies are at their drawn places: ahead of the last physics step.
+ */
+export function gasForces(engine: PhysicsEngine): { holes: GasHole[]; solids: GasBody[]; model: GasModel } {
+  const lag = engine.frameLag;
+  const holes: GasHole[] = [], solids: GasBody[] = [];
+  for (const b of engine.bodies) {
+    if (!b.active) continue;
+    const state = {
+      x: b.posX + lag * b.velX, y: b.posY + lag * b.velY, z: b.posZ + lag * b.velZ,
+      vx: b.velX, vy: b.velY, vz: b.velZ, mass: b.mass * engine.config.G,
+    };
+    if (b.kind === 'black_hole') holes.push({ ...state, rs: b.radius, disk: diskOf(b) });
+    else solids.push({ ...state, radius: b.radius });
+  }
+  const model = {
+    newtonian: !engine.config.usePaczynskiWiita, viscosity: engine.config.viscosityAlpha,
+    softening: engine.config.softening,
+    feed: engine.config.enableAccretionFeed, ringSupply: engine.ringSupply,
+  };
+  return { holes, solids, model };
 }
 
 /**
@@ -85,18 +109,9 @@ export class GasLayer {
       return false;
     }
     this.canvas.style.display = 'block';
-    const lag = engine.frameLag;
-    const states = holes.map((b) => ({
-      x: b.posX + lag * b.velX, y: b.posY + lag * b.velY, z: b.posZ + lag * b.velZ,
-      vx: b.velX, vy: b.velY, vz: b.velZ, mass: b.mass * engine.config.G, rs: b.radius,
-      disk: diskOf(b),
-    }));
-    const model = {
-      newtonian: !engine.config.usePaczynskiWiita, viscosity: engine.config.viscosityAlpha,
-      feed: engine.config.enableAccretionFeed, ringSupply: engine.ringSupply,
-    };
+    const { holes: states, solids, model } = gasForces(engine);
     const advance = (dt: number) => {
-      gas.step(states, dt, model);
+      gas.step(states, dt, model, solids);
       gas.render(view, drawnHoles);
     };
     if (this.speed !== 'known') {

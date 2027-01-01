@@ -4,6 +4,7 @@
  * Source: https://arxiv.org/abs/1012.1885 (Price 2012, smoothed particle hydrodynamics)
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PARAMS_BYTES } from './gas.wgsl.ts';
 import { GpuGas } from './gpuGas.ts';
 import { GAS_STRIDE } from './seed.ts';
 
@@ -19,7 +20,7 @@ async function card() {
     createCommandEncoder: () => ({ beginComputePass: () => pass, finish: noop }),
     addEventListener: noop, lost: new Promise(noop),
     queue: { submit: noop, writeBuffer: (_: unknown, __: number, data: ArrayBuffer) => {
-      if (data.byteLength === 240) params = new Float32Array(data);
+      if (data.byteLength === PARAMS_BYTES) params = new Float32Array(data);
     } },
   };
   vi.stubGlobal('GPUBufferUsage', {});
