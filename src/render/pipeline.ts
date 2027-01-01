@@ -50,8 +50,6 @@ export class RelativisticRenderer {
 
   drsScale = 1.0;
   private gasLayer: GasLayer | null = null;
-  /** The gas layer has taken gas of two or more holes. */
-  private gasOfHoles = false;
   private readonly gasViewProjection = new THREE.Matrix4();
   contextLost = false;
 
@@ -1009,13 +1007,6 @@ export class RelativisticRenderer {
     this.gasViewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     const drawn = this.bhPosRs.slice(0, bhCount).map((h) =>
       ({ x: h.x, y: h.y, z: h.z, vx: 0, vy: 0, vz: 0, mass: 0, rs: h.w }));
-    // A scene without holes replaced one with them: its gas goes with its layer.
-    if (bhCount >= 2) this.gasOfHoles = true;
-    else if (!bhCount && this.gasOfHoles) {
-      this.gasOfHoles = false;
-      this.gasLayer?.dispose();
-      this.gasLayer = new GasLayer(this.renderer.domElement);
-    }
     p2u.uHideDisk.value = this.gasLayer?.frame(engine,
       {
         viewProjection: this.gasViewProjection.elements,
