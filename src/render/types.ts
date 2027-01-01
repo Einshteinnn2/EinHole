@@ -34,7 +34,6 @@ export interface RenderSettings {
 }
 
 export interface AudioModulation {
-  coronaBoost: number;
   diskTurbulence: number;
   bloomBoost: number;
   fieldPulse: number;
@@ -62,7 +61,6 @@ export const DEFAULT_RENDER_SETTINGS: RenderSettings = {
 };
 
 export const ZERO_AUDIO_MODULATION: AudioModulation = {
-  coronaBoost: 0,
   diskTurbulence: 0,
   bloomBoost: 0,
   fieldPulse: 0,
