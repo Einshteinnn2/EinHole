@@ -52,10 +52,27 @@ describe('what the gas layer hands the graphics card', () => {
     expect(gas.load.mock.calls[0][0].length).toBe(8_000 * GAS_STRIDE);
   });
 
+  it('the card is timed on the step a two-hole scene takes, not a shorter one', async () => {
+    const { gas, measured } = await start(25_000);
+    await measured();
+    expect(new Set(gas.step.mock.calls.map(([, dt]) => dt))).toEqual(new Set([0.1]));
+  });
+
+  it('a larger count that fails leaves the count that ran', async () => {
+    const { gas, layer, engine, measured } = await start(25_000);
+    // Three reads time 50 000; the next count fails.
+    gas.read.mockResolvedValueOnce(new Float32Array()).mockResolvedValueOnce(new Float32Array())
+      .mockResolvedValueOnce(new Float32Array()).mockRejectedValue(new Error('out of memory'));
+    await measured();
+    expect(layer.frame(engine, {} as never, [])).toBe(true);
+    expect(gas.load.mock.calls[0][0].length).toBe(50_000 * GAS_STRIDE);
+    expect(gas.destroy).not.toHaveBeenCalled();
+  });
+
   it('a weak device keeps the fewest parcels, never none, for the whole scene', async () => {
     const { gas, layer, engine, measured, wait } = await start(25_000, { fixed: 40, per: 200 });
     await measured();
-    for (let i = 0; i < 100; i++, wait(500)) expect(layer.frame(engine, {} as never, [])).toBe(true);
+    for (let i = 0; i < 100; i++, wait(100)) expect(layer.frame(engine, {} as never, [])).toBe(true);
     expect(gas.load.mock.calls.map(([data]) => data.length / GAS_STRIDE)).toEqual([25_000]);
     expect(gas.destroy).not.toHaveBeenCalled();
   });

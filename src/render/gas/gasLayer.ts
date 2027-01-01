@@ -13,6 +13,8 @@ const CAPS = [50_000, 100_000, PARCELS];
 const BUDGET_MS = 16;
 /** Frames in each of two timed windows. The faster window counts: a stall is not the card's speed. */
 const MEASURED = 4;
+/** What a timed frame advances: a two-hole scene runs at speed 3, so this is its frame at 30 a second. */
+const TIMED_DT = 3 / 30;
 /** Sent on the window when the gas may be drawn, so that a paused scene draws it. */
 export const GAS_READY = 'einhole-gas-ready';
 
@@ -102,7 +104,7 @@ export class GasLayer {
       // Hidden, not removed: the gas is drawn at the size it will have.
       this.canvas.style.visibility = 'hidden';
       // A copy of the scene's own gas, so that a scene change cannot empty the timed parcels.
-      void this.measure(gas, seedGas(engine, PARCELS, Math.random), () => advance(1 / 60));
+      void this.measure(gas, seedGas(engine, PARCELS, Math.random), () => advance(TIMED_DT));
       return false;
     }
     this.canvas.style.visibility = '';
@@ -115,6 +117,7 @@ export class GasLayer {
   private async measure(gas: GpuGas, parcels: Float32Array<ArrayBuffer>, frame: () => void): Promise<void> {
     this.speed = 'measuring';
     let cap = FEWEST;
+    let timed = false;
     try {
       for (const count of CAPS) {
         gas.load(parcels.subarray(0, count * GAS_STRIDE));
@@ -128,12 +131,14 @@ export class GasLayer {
           await gas.read();
           ms = Math.min(ms, (performance.now() - start) / MEASURED);
         }
+        timed = true;
         if (ms > BUDGET_MS) break;
         cap = count;
       }
     } catch {
-      // A browser that cannot run the gas keeps the disk of the CPU.
-      cap = 0;
+      // No count ever ran: this browser cannot run the gas and keeps the disk of the CPU.
+      // After a count that ran, a failed larger one leaves what fitted.
+      if (!timed) cap = 0;
     }
     if (this.gas !== gas) return;
     // A hidden tab says nothing about the device: time it again later.
