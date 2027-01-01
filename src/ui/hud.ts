@@ -209,7 +209,7 @@ export class HudController {
       if ((event.target as Element).closest(selector)) this.choices++;
     };
     this.root.addEventListener('click', (e) => choose(e, '[data-scene], #btn-reset, #btn-defaults, #btn-preset-load'), { capture: true });
-    this.root.addEventListener('input', (e) => choose(e, '.control-row input, .toggle-row input, #ctl-timescale'), { capture: true });
+    this.root.addEventListener('input', (e) => choose(e, '.control-row input:not(#ctl-volume, #ctl-seek, #ctl-mass, #ctl-camspeed), .toggle-row input, #ctl-timescale'), { capture: true });
 
     // Time controls
     this.elPauseBtn.addEventListener('click', () => this.setPaused(this.cb.onTogglePause()));

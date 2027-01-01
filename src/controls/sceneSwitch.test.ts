@@ -1,7 +1,7 @@
 // A new scene takes nothing from the one before it, also with long frames.
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
-import { afterAll, beforeAll, expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test, onTestFinished } from 'vitest';
 import type { Page } from 'playwright';
 
 let server: Awaited<ReturnType<typeof createServer>>;
@@ -95,7 +95,7 @@ const move = (id: string, value: string) => page.evaluate(([i, v]) => {
   slider.dispatchEvent(new Event('input', { bubbles: true }));
 }, [id, value] as const);
 
-/** The user picks a preset file; `then` is clicked before the page has read it. */
+/** The user picks a preset file; `then` is clicked, or moved, before the page has read it. */
 const importPreset = (physics: object, then?: string) => page.evaluate(([own, next]) => {
   const config = (window as unknown as { engine: { config: object } }).engine.config;
   const file = JSON.stringify({ sceneId: 'binary', particleCount: 2000, physics: { ...config, ...own }, render: {} });
@@ -104,7 +104,9 @@ const importPreset = (physics: object, then?: string) => page.evaluate(([own, ne
   const input = document.querySelector<HTMLInputElement>('#ctl-preset-import')!;
   input.files = files.files;
   input.dispatchEvent(new Event('change', { bubbles: true }));
-  if (next) document.querySelector<HTMLElement>(next)!.click();
+  const other = next ? document.querySelector<HTMLElement>(next)! : undefined;
+  if (other instanceof HTMLInputElement) other.dispatchEvent(new Event('input', { bubbles: true }));
+  else other?.click();
 }, [physics, then] as const);
 const scene = () => page.evaluate(() => document.querySelector<HTMLElement>('[data-scene][aria-pressed="true"]')!.dataset.scene);
 
@@ -113,6 +115,9 @@ test('an imported file applies, also when a panel is closed meanwhile', async ()
   await importPreset({ G: 2 }, '[data-open="menu"]');
   await expect.poll(scene, { timeout: 30_000 }).toBe('binary');
   expect((await speedNow()).G).toBe(2);
+  // The camera speed is not in a preset, so moving it does not drop the file.
+  await importPreset({ G: 3 }, '#ctl-camspeed');
+  await expect.poll(async () => (await speedNow()).G, { timeout: 30_000 }).toBe(3);
   await click('#btn-defaults');
 }, 120_000);
 
@@ -124,6 +129,14 @@ test('a scene chosen after an import wins over the file that is still being read
   expect((await speedNow()).G).toBe(1);
 }, 120_000);
 
+/** The user throws the chosen body. Straight to the scene: on this small page the panels cover it. */
+const throwBody = () => page.evaluate(() => {
+  const at = { clientX: 100, clientY: 130, button: 0, bubbles: true };
+  const canvas = document.querySelector('#viewport')!;
+  canvas.dispatchEvent(new PointerEvent('pointerdown', at));
+  canvas.dispatchEvent(new PointerEvent('pointerup', at));
+});
+
 /** The user picks a speed, and the slow device ends the slider below it. */
 const holdBelow = async (speed: string) => {
   await move('#ctl-timescale', speed);
@@ -134,11 +147,36 @@ test('a speed the slow device could not reach is still the chosen one in the nex
   await click('[data-scene="gargantua"]');
   if (await page.evaluate(() => document.querySelector('#btn-pause')!.getAttribute('aria-label') === 'Продовжити')) await click('#btn-pause');
   const cdp = await page.context().newCDPSession(page);
+  onTestFinished(async () => { await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); });
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 20 });
   await move('#ctl-timescale', '10');
   await expect.poll(async () => (await speedNow()).timeScale, { timeout: 90_000, interval: 500 }).toBeLessThan(10);
   await click('[data-scene="cloud"]');
   expect((await speedNow()).timeScale).toBe(10);
+  // The slider moved while the speed is held down is the new choice.
+  await holdBelow('10');
+  await move('#ctl-timescale', '0.5');
+  await click('[data-scene="cloud"]');
+  expect((await speedNow()).timeScale).toBe(0.5);
+  // A thrown body does not lower a held choice that is faster than its own.
+  await holdBelow('10');
+  await click('[data-create="star"]');
+  await throwBody();
+  await click('[data-scene="cloud"]');
+  expect((await speedNow()).timeScale).toBe(10);
+  // A preset saved while the speed is held down keeps the chosen speed.
+  await holdBelow('3');
+  await click('#btn-preset-save');
+  await move('#ctl-timescale', '1');
+  await click('#btn-preset-load');
+  expect((await speedNow()).timeScale).toBe(3);
+  // Default settings end the held choice: it does not come back in the next scene.
+  await holdBelow('10');
+  await click('#btn-defaults');
+  const usual = (await speedNow()).timeScale;
+  expect(usual).toBeLessThan(10);
+  await click('[data-scene="cloud"]');
+  expect((await speedNow()).timeScale).toBe(usual);
   // A preset loaded while the speed is held down brings its own speed, and keeps it.
   await holdBelow('2');
   await importPreset({ timeScale: 3 });
@@ -149,22 +187,17 @@ test('a speed the slow device could not reach is still the chosen one in the nex
   await click('[data-scene="binary"]');
   await holdBelow('2');
   await click('[data-create="star"]');
-  await page.evaluate(() => {
-    // Straight to the scene: on this small page the panels cover it.
-    const at = { clientX: 100, clientY: 130, button: 0, bubbles: true };
-    const canvas = document.querySelector('#viewport')!;
-    canvas.dispatchEvent(new PointerEvent('pointerdown', at));
-    canvas.dispatchEvent(new PointerEvent('pointerup', at));
-  });
+  await throwBody();
   await expect.poll(async () => (await speedNow()).timeScale, { timeout: 30_000 }).toBe(3);
   await click('#btn-reset');
   expect((await speedNow()).timeScale).toBe(3);
   await click('[data-scene="gargantua"]');
   expect((await speedNow()).timeScale).toBe(2);
   // The pointer on the scene started the music: stop it, so the next test reads a still panel.
-  await click('#btn-music');
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-}, 180_000);
+  if (await page.evaluate(() => document.querySelector('#btn-music')!.getAttribute('aria-pressed') === 'true')) await click('#btn-music');
+  // The presets carried their own parcel count.
+  await click('#btn-defaults');
+}, 400_000);
 
 // Last, because it slows the page far down.
 test('a slow device changes no setting', async () => {
