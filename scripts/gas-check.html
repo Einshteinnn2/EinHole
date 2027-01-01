@@ -51,9 +51,8 @@
     return { n, r: r / n, rms: Math.sqrt(spread / n), L: L / n, p: Math.hypot(px, py, pz) / n, vx: px / n, x: cx / n, bad };
   };
 
-  // Light of one parcel through the real draw pipeline, into a texture instead of a screen.
-  const light = async () => {
-    const size = 64;
+  // The real draw pipeline, into a 64 px texture instead of a screen.
+  const screen = async (size = 64) => {
     let device, texture;
     const gas = await GpuGas.create({
       clientWidth: size, clientHeight: size,
@@ -66,23 +65,51 @@
         getCurrentTexture: () => texture,
       }),
     });
-    // Speed 0.3 c towards the camera (+1) or away from it (−1).
-    return async (towards, temperature, doppler) => {
-      gas.load(new Float32Array([0, 0, 0, 1, 0, 0, 1.5 * towards, 0]));
-      gas.render({ viewProjection: [0.125, 0, 0, 0, 0, 0.125, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
-        camera: { x: 0, y: 0, z: 20 }, size: 1, brightness: 1 / 45000, temperature, doppler, occluders: [] }, []);
+    /** Draws, then gives the pixels as RGBA or BGRA bytes. */
+    const draw = async (view) => {
+      gas.render(view, []);
       const read = device.createBuffer({ size: size * size * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
       const encoder = device.createCommandEncoder();
       encoder.copyTextureToBuffer({ texture }, { buffer: read, bytesPerRow: size * 4 }, [size, size]);
       device.queue.submit([encoder.finish()]);
       await read.mapAsync(GPUMapMode.READ);
-      const pixels = new Uint8Array(read.getMappedRange());
-      const red = texture.format.startsWith('bgra') ? 2 : 0;
-      const sum = [0, 0, 0];
-      for (let k = 0; k < pixels.length; k += 4) [red, 1, 2 - red].forEach((c, i) => (sum[i] += pixels[k + c]));
+      const pixels = new Uint8Array(read.getMappedRange()).slice();
       read.destroy();
+      return pixels;
+    };
+    return { gas, size, draw, red: () => (texture.format.startsWith('bgra') ? 2 : 0) };
+  };
+  const flat = (scale) => [scale, 0, 0, 0, 0, scale, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+
+  // Light of one parcel.
+  const light = async () => {
+    const { gas, draw, red } = await screen();
+    // Speed 0.3 c towards the camera (+1) or away from it (−1).
+    return async (towards, temperature, doppler) => {
+      gas.load(new Float32Array([0, 0, 0, 1, 0, 0, 1.5 * towards, 0]));
+      const pixels = await draw({ viewProjection: flat(0.125), camera: { x: 0, y: 0, z: 20 }, size: 1,
+        brightness: 1 / 45000, temperature, doppler, occluders: [] });
+      const sum = [0, 0, 0];
+      for (let k = 0; k < pixels.length; k += 4) [red(), 1, 2 - red()].forEach((c, i) => (sum[i] += pixels[k + c]));
       return sum;
     };
+  };
+
+  // Lit width in pixels, and light, of `count` parcels on one node at rest (gasSplat.law.test.ts).
+  window.width = async (count) => {
+    const { gas, size, draw, red } = await screen(2048);
+    const parcels = new Float32Array(count * GAS_STRIDE);
+    for (let k = 0; k < count; k++) parcels[k * GAS_STRIDE + 3] = 1;
+    gas.load(parcels);
+    // A paused scene: no time passes, and the drawing still needs the density.
+    gas.step([], 0, { newtonian: false, viscosity: 0, pressure: 0 });
+    const pixels = await draw({ viewProjection: flat(0.032), camera: { x: 0, y: 0, z: 20 }, size: 0.2,
+      brightness: 1 / 2000, temperature: 1, doppler: 0, occluders: [] });
+    let lit = 0, light = 0;
+    for (let x = 0; x < size; x++) if (pixels[((size / 2) * size + x) * 4 + red()]) lit++;
+    // The tonemap is 1 - exp(-2 c): undo it to add light.
+    for (let k = 0; k < pixels.length; k += 4) light -= Math.log(1 - Math.min(254, pixels[k + red()]) / 255) / 2;
+    return { lit, light };
   };
 
   window.run = async () => {

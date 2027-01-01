@@ -1,4 +1,5 @@
 import { DEFAULT_PHYSICS_CONFIG } from '../../physics/types.ts';
+import { FULL } from './seed.ts';
 /**
  * Gas as a pressure medium. Parcels carry their own velocity and feel the holes
  * directly (Paczyński-Wiita, the force law of the CPU engine). A grid measures
@@ -259,7 +260,18 @@ ${SEEN_SHIFT}
   let length2 = length(flow);
   let along = select(vec2f(1.0, 0.0), flow / length2, length2 > 1e-5);
   let across = vec2f(-along.y, along.x);
-  let width = view.size.y * clamp(40.0 / clip.w, 0.6, 2.5);
+  let base = view.size.y * clamp(40.0 / clip.w, 0.6, 2.5);
+  let node = clamp(vec3i(round(p.pos + vec3f(${GRID[0] / 2}, ${GRID[1] / 2}, ${GRID[2] / 2}))), vec3i(0),
+    vec3i(${GRID[0] - 1}, ${GRID[1] - 1}, ${GRID[2] - 1}));
+  let density = field[(node.x * ${GRID[1]} + node.y) * ${GRID[2]} + node.z].w;
+  // SPH splat: support 2h, h = 1.2 (m/rho)^(1/2) (Price 2007), so neighbours overlap.
+  // The disk is thinner than a grid cell, so the mass in a cell is its surface density.
+  // The field counts mass as ${FULL} parcels would; h follows the parcels really there.
+  let number = density * f32(arrayLength(&parcels)) / ${FULL}.0;
+  let support = min(2.4 / sqrt(max(number, 1.0)), 1.5);
+  let focal = length(vec3f(view.viewProj[0][1], view.viewProj[1][1], view.viewProj[2][1]));
+  // Thin gas close to the camera: a point's half width stays under 2 % of the screen height.
+  let width = max(base, min(support * focal / clip.w, 0.04));
   let reach = width + min(length2, 6.0 * width);
   let corner = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[k];
   let offset = (along * corner.x * reach + across * corner.y * width) / aspect;
@@ -272,10 +284,9 @@ ${SEEN_SHIFT}
   let color = mix(cool, vec3f(0.72, 0.82, 1.0), clamp(heat * 2.0 - 1.0, 0.0, 1.0));
   // Spread the parcel's light over its streak.
   out.color = color * view.size.z * (0.5 + heat) * (width / reach) * shift * shift * shift;
+  // A wider splat holds the same light.
+  out.color *= base * base / (width * width);
   // Hot gas radiates with the square of its density.
-  let node = clamp(vec3i(round(p.pos + vec3f(${GRID[0] / 2}, ${GRID[1] / 2}, ${GRID[2] / 2}))), vec3i(0),
-    vec3i(${GRID[0] - 1}, ${GRID[1] - 1}, ${GRID[2] - 1}));
-  let density = field[(node.x * ${GRID[1]} + node.y) * ${GRID[2]} + node.z].w;
   out.color *= clamp(sqrt(density / view.extra.x), 0.15, 2.5);
   // Gravitational redshift dims what is deep in a well.
   for (var i = 0u; i < u32(view.camera.w); i++) {
@@ -298,5 +309,5 @@ export const TONEMAP = /* wgsl */ `
 }
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let c = textureLoad(light, vec2i(at.xy), 0).rgb;
-  return vec4f(1.0 - exp(-c), 1.0);
+  return vec4f(1.0 - exp(-2.0 * c), 1.0);
 }`;
