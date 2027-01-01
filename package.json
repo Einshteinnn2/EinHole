@@ -13,12 +13,13 @@
     "lint": "biome lint --error-on-warnings --only=suspicious/noSkippedTests --only=suspicious/noFocusedTests src && knip && node scripts/check-docs.mjs",
     "check:laws": "node scripts/check-laws.mjs",
     "gate": "node scripts/gate.mjs",
-    "check:code": "npm run lint && npm test",
+    "check:code": "npm run lint && npm test -- --exclude \"src/render/**\"",
+    "check:render": "vitest run src/render",
     "check:scene": "node scripts/check-load.mjs --check && node scripts/check-gas.mjs",
     "check:desktop": "node scripts/smoke-demo.mjs --only=desktop",
     "check:phone": "node scripts/smoke-demo.mjs --only=phone",
     "check:settings": "node scripts/smoke-demo.mjs --only=settings",
-    "verify": "npm run check:code && npm run check:laws && npm run build && npm run check:scene && npm run check:desktop && npm run check:phone && npm run check:settings"
+    "verify": "npm run check:code && npm run check:render && npm run check:laws && npm run build && npm run check:scene && npm run check:desktop && npm run check:phone && npm run check:settings"
   },
   "dependencies": {
     "three": "^0.188.0"
