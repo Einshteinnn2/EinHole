@@ -50,10 +50,6 @@ export function createSeededRng(seed: number): () => number {
 const CONTACT_STRETCH = (10.686 / 6.902) ** (2 / 3);
 /** Mirrored parcel pairs a fully disrupted star breaks into. */
 const DISRUPTION_PAIRS = 1200;
-/** Seconds for the separation of touching horizons to fall by a factor e. */
-const PLUNGE_TIME = 4;
-/** Merge once the separation is this fraction of the two radii. */
-const MERGE_AT = 0.3;
 
 /** Simulated seconds in which colliding parcels lose most relative motion. */
 const COLLISION_TIME = 0.8;
@@ -470,12 +466,8 @@ export class PhysicsEngine {
         const r = Math.hypot(x, y, z);
         const M = a.mass + b.mass;
         const touch = a.radius + b.radius;
-        if (r <= MERGE_AT * touch) {
-          this.merge(a.mass >= b.mass ? a : b, a.mass >= b.mass ? b : a);
-          continue;
-        }
         if (r <= touch) {
-          this.plunge(a, b, dt);
+          this.merge(a.mass >= b.mass ? a : b, a.mass >= b.mass ? b : a);
           continue;
         }
         if (!enableGravitationalWaves) continue;
@@ -495,26 +487,6 @@ export class PhysicsEngine {
         b.velX -= kx * wb; b.velY -= ky * wb; b.velZ -= kz * wb;
       }
     }
-  }
-
-  /**
-   * Touching horizons do not glue together. The pair keeps its angular
-   * momentum, so it whirls faster while the separation shrinks, then merges.
-   */
-  private plunge(a: MassiveBody, b: MassiveBody, dt: number): void {
-    const x = a.posX - b.posX, y = a.posY - b.posY, z = a.posZ - b.posZ;
-    const r = Math.hypot(x, y, z);
-    const vx = a.velX - b.velX, vy = a.velY - b.velY, vz = a.velZ - b.velZ;
-    const radial = (x * vx + y * vy + z * vz) / (r * r);
-    let tx = vx - radial * x, ty = vy - radial * y, tz = vz - radial * z;
-    const spinUp = Math.min(1 + dt / PLUNGE_TIME, (0.6 * this.config.c) / Math.max(Math.hypot(tx, ty, tz), 1e-9));
-    tx *= spinUp; ty *= spinUp; tz *= spinUp;
-    const inward = -1 / PLUNGE_TIME;
-    const dx = inward * x + tx - vx, dy = inward * y + ty - vy, dz = inward * z + tz - vz;
-    // Equal and opposite in momentum: the centre of mass keeps its course.
-    const M = a.mass + b.mass;
-    a.velX += (dx * b.mass) / M; a.velY += (dy * b.mass) / M; a.velZ += (dz * b.mass) / M;
-    b.velX -= (dx * a.mass) / M; b.velY -= (dy * a.mass) / M; b.velZ -= (dz * a.mass) / M;
   }
 
   private merge(keep: MassiveBody, gone: MassiveBody): void {

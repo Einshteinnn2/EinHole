@@ -163,6 +163,37 @@
     out.fed = await eaten(true);
     out.fedLater = stats(await advance(5, [hole], { newtonian: false, viscosity: 0, pressure: 0, feed: true }));
 
+    // Reference 1: an eccentric Paczyński-Wiita orbit (arXiv:0904.0913), integrated outside
+    // the engine with SciPy DOP853 (Radau agrees): (x, z) at t = 10, 20, 30, 40.
+    const exact = [[5.17266, 8.63279], [-5.18937, -1.80289], [7.60905, 4.43127], [-1.74806, 11.70921]];
+    gas.load(new Float32Array([12, 0, 0, 1, 0, 0, 1.0986889, 0]));
+    out.ellipse = [];
+    for (const [x, z] of exact) {
+      const d = await advance(10, [hole], { newtonian: false, viscosity: 0, pressure: 0 });
+      out.ellipse.push(Math.hypot(d[0] - x, d[1], d[2] - z));
+    }
+    // Reference 2: one step of a barotropic Euler fluid, a = -∇h with h = cs² ln(ρ + ρ0),
+    // which tends to the isothermal law (doi:10.1086/588755) where ρ ≫ ρ0. Density rises
+    // linearly along x. cs² = 0.0625 and ρ0 = 4 are the shader's own choice: this checks the
+    // gradient, its sign and its interpolation, not those two numbers.
+    const at = [];
+    for (let x = -8; x < 8; x++) for (let y = -3; y <= 3; y++) for (let z = -3; z <= 3; z++)
+      for (let m = 0; m < x + 20; m++) at.push([x + 0.5, y, z]);
+    const ramp = new Float32Array(at.length * GAS_STRIDE);
+    at.forEach(([x, y, z], k) => ramp.set([x, y, z, 1], k * GAS_STRIDE));
+    gas.load(ramp);
+    gas.step([], 1 / 30, { newtonian: false, viscosity: 0 });
+    const pushed = await gas.read();
+    const norm = 100_000 / at.length;
+    out.slope = { worst: 0, across: 0 };
+    at.forEach(([x, y, z], k) => {
+      if (x < -5 || x > 5 || Math.abs(y) > 2 || Math.abs(z) > 2) return;
+      const exact = -0.0625 * norm / (norm * (x + 19.5) + 4);
+      const [vx, vy, vz] = pushed.subarray(k * GAS_STRIDE + 4, k * GAS_STRIDE + 7);
+      out.slope.worst = Math.max(out.slope.worst, Math.abs(vx * 30 / exact - 1));
+      out.slope.across = Math.max(out.slope.across, Math.hypot(vy, vz) * 30 / -exact);
+    });
+
     // The common ring of two holes: swallowed gas and gas that left come back 1.5 separations out.
     const pair = [hole, { ...hole, x: 20 }];
     const lost = ring(400, 16, 1.28, 1.3);
