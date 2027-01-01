@@ -1,19 +1,23 @@
 import { chromium } from 'playwright';
 
+import { SKY_ANISOTROPY } from './shaders/sky.glsl.ts';
+
 export type Uniforms = Record<string, { type: '1f' | '1i' | '2f' | '3f' | '4f' | 'mat3'; value: number[] }>;
 
 /**
  * Run one of the engine's fragment shaders on a software GPU and read one output
- * back as floats, one row of pixels. No textures are bound, so every lookup is black.
+ * back as floats, one row of pixels. No textures are bound, so every lookup is black, unless
+ * `checker` puts a black and white checker of that size on unit 1.
  */
-export async function renderRows(frag: string, jobs: { uniforms: Uniforms; width: number; output: number }[]) {
+export async function renderRows(frag: string, jobs: { uniforms: Uniforms; width: number; output: number }[],
+  checker?: { width: number; height: number; stripes?: boolean }) {
   const browser = await chromium.launch({
     executablePath: import.meta.env.CHROMIUM_PATH,
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
   });
   try {
     const page = await browser.newPage();
-    return await page.evaluate(({ frag, jobs }) => {
+    return await page.evaluate(({ frag, jobs, checker, anisotropy }) => {
       const gl = document.createElement('canvas').getContext('webgl2')!;
       if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('no float render targets');
       const program = gl.createProgram()!;
@@ -34,7 +38,7 @@ export async function renderRows(frag: string, jobs: { uniforms: Uniforms; width
       gl.enableVertexAttribArray(p);
       gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0);
       // Samplers of different types must not share a texture unit.
-      for (const [name, unit] of [['uDiskGas', 0], ['uSky', 1], ['uNoise', 2]] as const) {
+      for (const [name, unit] of [['uDiskGas', 0], ['uStars', 1], ['uMilkyWay', 1], ['uNoise', 2]] as const) {
         gl.uniform1i(gl.getUniformLocation(program, name), unit);
       }
       // A white surface map, so a planet probe reflects what falls on it.
@@ -42,6 +46,19 @@ export async function renderRows(frag: string, jobs: { uniforms: Uniforms; width
       gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      if (checker) {
+        const { width: w, height: h, stripes } = checker;
+        const texels = new Uint8Array(4 * w * h);
+        for (let i = 0; i < w * h; i++) texels.fill(((stripes ? 0 : i % w) + Math.floor(i / w)) % 2 ? 255 : 0, 4 * i, 4 * i + 4);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, texels);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        // Filtered as the engine filters its sky maps.
+        const filter = gl.getExtension('EXT_texture_filter_anisotropic');
+        if (filter) gl.texParameterf(gl.TEXTURE_2D, filter.TEXTURE_MAX_ANISOTROPY_EXT,
+          Math.min(anisotropy, gl.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+      }
       gl.activeTexture(gl.TEXTURE0);
       gl.uniform1i(gl.getUniformLocation(program, 'uMap'), 3);
       return jobs.map(({ uniforms, width, output }) => {
@@ -69,7 +86,7 @@ export async function renderRows(frag: string, jobs: { uniforms: Uniforms; width
         if (error) throw new Error(`GL error ${error}`);
         return Array.from(pixels);
       });
-    }, { frag, jobs });
+    }, { frag, jobs, checker, anisotropy: SKY_ANISOTROPY });
   } finally {
     await browser.close();
   }

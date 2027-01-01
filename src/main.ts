@@ -55,7 +55,6 @@ class EinHoleApp {
   private selected: MassiveBody | null = null;
   private paused = false;
   private readonly frameGate = new FrameGate();
-  private ownFrames = 0;
   private starSeenAt = 0;
   private nextIsPlanet = true;
   private regimeScene: ScenePresetId | null = null;
@@ -373,14 +372,10 @@ class EinHoleApp {
     } else {
       delete this.renderer.renderer.domElement.dataset.framed;
     }
-    // The draw count of others: a late sky map bakes outside this loop.
-    const { camera, renderer } = this.renderer;
-    if (this.frameGate.shouldDraw(this.paused, [renderer.info.render.frame - this.ownFrames,
-      this.engine.simTime, ...camera.matrixWorld.elements])) {
-      const before = renderer.info.render.frame;
+    const { camera } = this.renderer;
+    if (this.frameGate.shouldDraw(this.paused, [this.engine.simTime, ...camera.matrixWorld.elements])) {
       this.renderer.updateDrs(frameMs);
       this.renderer.render(this.engine, this.engine.simTime + this.engine.frameLag);
-      this.ownFrames += renderer.info.render.frame - before;
     }
 
     this.telemetryTimer += frameMs;

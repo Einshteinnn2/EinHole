@@ -16,7 +16,7 @@ const UNDARKENED = TEXEL * (0.35 + 2.5 * TEXEL) + TEXEL * TEXEL * 0.25;
 
 describe('the sky behind a black hole', () => {
   it('is as bright in the ring from 4.7 to 10 degrees as where nothing bends it', async () => {
-    const lookup = 'vec4 sky = texture(uSky, dir);';
+    const lookup = 'vec4 sky = skyTexel(dir);';
     expect(GEODESIC_RAYMARCH_FRAG).toContain(lookup);
     const even = GEODESIC_RAYMARCH_FRAG.replace(lookup, `vec4 sky = vec4(${TEXEL});`);
     const [row] = await renderRows(even, [{
@@ -41,5 +41,34 @@ describe('the sky behind a black hole', () => {
     const ratios = ring.map((x) => row[4 * x] / UNDARKENED);
     console.log('sky in the ring / undarkened:', Math.min(...ratios).toFixed(3), 'to', Math.max(...ratios).toFixed(3));
     for (const ratio of ratios) expect(ratio).toBeCloseTo(1, 3);
+  }, 120_000);
+});
+
+describe('the sharpness of the sky', () => {
+  // Stripes of latitude as fine as the star map (4096 x 2048), seen with two pixels to a texel.
+  // A copy into a coarser cube, or a coarser mip level, turns them into even grey. At 80 degrees
+  // of declination a pixel spans about six times more texels of longitude than of latitude.
+  it.each([
+    ['near the first view', [1, 0, 0, 0, 1, 0, 0, 0, 1], false],
+    ['at declination 80 degrees', [-0.70528, -0.1539, -0.69202, 0.14938, -0.9865, 0.06714, -0.69301, -0.05603, 0.71875], true],
+  ] as const)('keeps the finest detail of the star map %s', async (_, basis, stripes) => {
+    const pixel = (0.5 * 2 * Math.PI) / 4096;
+    const [row] = await renderRows(GEODESIC_RAYMARCH_FRAG, [{
+      width: WIDTH, output: 0,
+      uniforms: {
+        uCamPos: { type: '3f', value: [0, 0, -DISTANCE] },
+        uCamBasis: { type: 'mat3', value: [...basis] },
+        // A one-row picture with square pixels.
+        uTanHalfFov: { type: '1f', value: [pixel / 2] },
+        uAspect: { type: '1f', value: [WIDTH] },
+        uResolution: { type: '2f', value: [WIDTH, 1] },
+        uBhCount: { type: '1i', value: [0] },
+        uStarBrightness: { type: '1f', value: [1] },
+      },
+    }], { width: 4096, height: 2048, stripes });
+    const red = row.filter((_, i) => i % 4 === 0);
+    console.log('checker on screen:', Math.min(...red).toFixed(3), 'to', Math.max(...red).toFixed(3));
+    expect(Math.max(...red)).toBeGreaterThan(0.1);
+    expect(Math.min(...red)).toBeLessThan(0.05 * Math.max(...red));
   }, 120_000);
 });

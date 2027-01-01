@@ -1,3 +1,4 @@
+import { SKY_GLSL } from './sky.glsl.ts';
 export const FULLSCREEN_VERT = /* glsl */ `// GLSL ES 3.00 (#version 300 es via THREE.GLSL3)
 precision highp float;
 
@@ -102,8 +103,7 @@ uniform float uNebulaBrightness;
 uniform float uStarBrightness;
 uniform float uAudioCorona;
 uniform float uAudioTurbulence;
-uniform highp samplerCube uSky;  // baked star map, see sky.glsl.ts
-uniform sampler2D uNoise;  // tiling noise: coarse, medium, fine
+${SKY_GLSL}uniform sampler2D uNoise;  // tiling noise: coarse, medium, fine
 uniform vec4 uFlash[3];    // xyz = direction on the wall, w = intensity
 uniform float uJet[4];     // jet power of each hole, follows its accretion
 
@@ -176,7 +176,7 @@ vec3 blackbodyRGB(float tempK) {
 
 // --- The sky: stars and galaxy from real data, see sky.glsl.ts ---
 vec3 sampleSky(vec3 dir) {
-  vec4 sky = texture(uSky, dir);
+  vec4 sky = skyTexel(dir);
   // With no black hole the gas is the subject: the sky steps back.
   float gain = uBhCount == 0 ? 0.5 : 1.0;
   // Now and then a region of the galaxy brightens, as clouds lit from inside.
@@ -615,7 +615,7 @@ void main() {
   accumLight = lightSum / float(samples);
 
   // No emissive shell. An unresolved ray also receives no background.
-  // Sampled outside the branch so the cube map keeps valid mip derivatives.
+  // Sampled outside the branch so the sky maps keep valid mip derivatives.
   vec3 sky = sampleSky(normalize(vel));
   if (escaped) accumLight += transmittance * sky;
   // The pixel the silhouette crosses is covered in part: blend in the limb. Nothing else is
