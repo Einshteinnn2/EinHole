@@ -32,6 +32,8 @@ task → gate → PR → review + CI → squash → Firebase → live check
 
 1. **Scope.** One problem per PR. Include the goal, non-goals and acceptance
    check. Keep the owner's request in plain language.
+   Write no new module, algorithm, script, tool or dependency until a search finds no trusted, maintained
+   ready one. Proof in the PR body before the code: places, queries, candidates (link, stars, release date), why not.
 2. **Proof.** Pick the relevant check.
 
    | Task | First move | Proof |
@@ -83,5 +85,21 @@ Sharp phone shots for a look change: `SMOKE_SCALE=3 npm run gate`.
 
 ## Rules
 
-- Physics follows real laws. No painted-on effects or per-object scripts.
 - Protocols and checks, not prose.
+
+## Invariants
+
+Goal: a physics engine, not a cartoon. What the screen shows follows from physical laws.
+`held`: a test checks the rule. `part`: a test checks a piece, the gap is named. `open`: no test.
+A new or changed test updates its row.
+
+| # | Invariant | Test | State |
+| - | --------- | ---- | ----- |
+| 1 | Bodies and gas move only by gravity, inertia and gas forces. No scripted paths. | `src/physics/physics.test.ts` `src/physics/invariants.test.ts` | part: nothing rejects a new scripted path |
+| 2 | An added body gets an orbit. A speed set by the user stays unchanged. | `src/physics/physics.test.ts` | part: a tapped star or planet |
+| 3 | The stronger source pulls the gas: hole from star, heavy star from light star, hole from hole. | `src/physics/physics.test.ts` `src/physics/tidalTails.law.test.ts` | part: gas between two stars, and between hole and star |
+| 4 | Compression and friction heat the gas visibly. | `src/physics/physics.test.ts` | part: collision heat in the engine, not on screen |
+| 5 | Polar jets are fed only by infalling gas. | | open |
+| 6 | Light comes only from a source or is bent by gravity. No painted halos. Solid bodies are opaque. | `src/render/emission.law.test.ts` `src/render/shadow.law.test.ts` `src/render/body.law.test.ts` | held |
+| 7 | Lag changes neither settings nor laws. Memory does not grow in a long scene. | `src/physics/timeRate.law.test.ts` `src/controls/sceneSwitch.test.ts` | part: memory growth |
+| 8 | A simplification is allowed only if it is not visible and its law test is green. | `scripts/law-gate.test.mjs` | part: the gate asks for a law test, not for invisibility |
