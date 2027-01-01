@@ -404,7 +404,7 @@ describe('Gargantua close passage', () => {
     expect(total).toBeCloseTo(initialMass, 6);
   });
 
-  it('keeps the regularized plunge and breakup below light speed in the live disk', () => {
+  it('keeps the regularized plunge and breakup near light speed at most in the live disk', () => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'gargantua', 5000);
     const p = engine.particles;
@@ -604,15 +604,14 @@ describe('recurring infall', () => {
   }, 60_000);
 });
 
-/** Parcels that survive `seconds`: velocity Verlet, no gas forces, the pair pulls with the larger r_s. */
+/** Parcels that survive `seconds`: velocity Verlet, no gas forces; hole pulls hole by softened Newton. */
 function flybyReference(engine: PhysicsEngine, seconds: number): number {
   const { G, c } = engine.config, p = engine.particles, dt = 1 / 480;
   const h = engine.bodies.filter((b) => b.active).map((b) => (
     { m: b.mass, rs: 2 * G * b.mass / c ** 2, x: [b.posX, b.posY, b.posZ], v: [b.velX, b.velY, b.velZ] }));
-  const big = Math.max(h[0].rs, h[1].rs);
   const pull = (rs: number, r: number) => G / (r * Math.max(r - rs, 0.05 * rs) ** 2);
   const pair = () => {
-    const d = h[1].x.map((x, k) => x - h[0].x[k]), f = pull(big, Math.hypot(...d));
+    const d = h[1].x.map((x, k) => x - h[0].x[k]), f = G / Math.hypot(...d, engine.config.softening) ** 3;
     return [d.map((x) => x * f * h[1].m), d.map((x) => -x * f * h[0].m)];
   };
   const on = (q: Float64Array) => {
@@ -646,8 +645,7 @@ function flybyReference(engine: PhysicsEngine, seconds: number): number {
 describe('black holes act on each other and on the gas', () => {
   const holes = (engine: PhysicsEngine) => engine.bodies.filter((b) => b.active && b.kind === 'black_hole');
 
-  // Gravitational-wave merger time grows as a^4 (Peters 1964): the binary at d = 19
-  // The bare binary scene (d = 19, masses 18 and 12) needs 5c^5 d^4 / (256 G^3 m1 m2 (m1+m2)) =
+  // Gravitational-wave merger time grows as a^4 (Peters 1964). The bare binary scene (d = 19, masses 18 and 12) needs 5c^5 d^4 / (256 G^3 m1 m2 (m1+m2)) =
   // 1227 s. Gas only shortens it. The merger scene at d = 11.5 is about ten times sooner.
   it.each([['merger', 180], ['binary', 1227], ['tidal_collision', 1800]] as const)('%s: the pair spirals in and merges', (id, seconds) => {
     const engine = new PhysicsEngine();
@@ -670,6 +668,7 @@ describe('black holes act on each other and on the gas', () => {
     const p = engine.particles;
     // Test particles, as in the reference: gas with weight also feeds and grows the holes.
     p.mass.fill(1e-12);
+    engine.config.enableGravitationalWaves = false;
     engine.initializeState();
     const kept = flybyReference(engine, 40);
     // Parcels of the first disk, followed by index.
@@ -686,9 +685,9 @@ describe('black holes act on each other and on the gas', () => {
     expect(spread()).toBe(0);
     for (let i = 0; i < 60 * 40; i++) engine.update(1 / 60);
     expect(spread()).toBeGreaterThan(0.05);
-    // What the reference loses is lost by the law. 7%: the measured gap is 4 to 5%, from the gas
-    // forces and the force sampling of the engine, which the reference does not have.
-    expect(Math.abs(p.aliveCount / kept - 1)).toBeLessThan(0.07);
+    // What the reference loses is lost by the law. 3%: measured gap 0.9% (1904 and 1922 parcels),
+    // from the gas forces of the engine, which the reference does not have.
+    expect(Math.abs(p.aliveCount / kept - 1)).toBeLessThan(0.03);
   }, 120_000);
 
   it('viscosity makes disk gas drift inward and conserves momentum', () => {
