@@ -137,7 +137,7 @@ export class InteractionController {
         if (b.kind === 'black_hole' && Number.isFinite(starDistance)) continue;
       }
       center.set(b.posX, b.posY, b.posZ);
-      const hitRadius = Math.max(b.kind === 'black_hole' ? b.radius * 2.2 : b.radius * 1.8, 1.3);
+      const hitRadius = Math.max(b.radius * (b.kind === 'black_hole' ? 2.2 : b.kind === 'planet' ? 2.5 : 1.8), 1.3);
       const distToRay = this.raycaster.ray.distanceToPoint(center);
       if (distToRay <= hitRadius) {
         const camDist = this.renderer.camera.position.distanceTo(center);
