@@ -1,20 +1,25 @@
 /**
  * @law Light comes from matter. Beside its photosphere a star shows nothing: the corona is far
- *      too faint to be seen outside an eclipse. A pixel the silhouette crosses is covered in part.
+ *      too faint to be seen outside an eclipse. A pixel the silhouette crosses is covered in part,
+ *      also for the light drawn behind the star afterwards. Granules are about 1/700 of a solar
+ *      radius, far below a pixel here, so the disc shows limb darkening and no grain.
  * Source: https://doi.org/10.1093/mnras/81.5.361 (Milne 1921, the limb); corona:
- *         https://scied.ucar.edu/solar-corona
+ *         https://scied.ucar.edu/solar-corona; granules: https://doi.org/10.12942/lrsp-2009-2
  */
 import { describe, expect, it } from 'vitest';
 import { renderRows } from './glsl.fixture.ts';
 import { cut } from './shader.fixture.ts';
 import { GEODESIC_RAYMARCH_FRAG } from './shaders/geodesicRaymarch.glsl.ts';
+import { PARTICLES_FRAG } from './shaders/particles.glsl.ts';
+import { ACES_COMPOSITE_FRAG } from './shaders/postprocess.glsl.ts';
+import { DEFAULT_RENDER_SETTINGS } from './types.ts';
 
 const D = 15, WIDTH = 1024, TAN = 6 / D;
 
 /** One row through the middle of a star of radius 1 seen from D, stretched along the row. */
-async function row(shift: number, stretch: number) {
-  const [pixels] = await renderRows(GEODESIC_RAYMARCH_FRAG.replace(/^#version.*\n/, ''), [{
-    width: WIDTH, output: 0,
+async function pixelsOf(shift: number, stretch: number, output = 0, frag = GEODESIC_RAYMARCH_FRAG) {
+  const [pixels] = await renderRows(frag.replace(/^#version.*\n/, ''), [{
+    width: WIDTH, output,
     uniforms: {
       uCamPos: { type: '3f', value: [0, 0, -D] },
       uCamBasis: { type: 'mat3', value: [1, 0, 0, 0, 1, 0, 0, 0, 1] },
@@ -31,6 +36,11 @@ async function row(shift: number, stretch: number) {
       uStarVelocityTemp: { type: '4f', value: [0, 0, 0, 5800] },
     },
   }]);
+  return pixels;
+}
+
+async function row(shift: number, stretch: number, frag?: string) {
+  const pixels = await pixelsOf(shift, stretch, 0, frag);
   return Array.from({ length: WIDTH }, (_, i) => pixels[4 * i] + pixels[4 * i + 1] + pixels[4 * i + 2]);
 }
 
@@ -55,6 +65,22 @@ describe('the traced star', () => {
     expect(far).toBeGreaterThan(0);
     expect(near / far).toBeGreaterThan(2);
     expect(near / far).toBeLessThan(4);
+  }, 120_000);
+
+  it('tells later passes which share of each pixel it hides', async () => {
+    const pixel = 598, out = beyond(pixel, 1);
+    for (const [at, share] of [[-3, 1], [0, 0.5], [0.25, 0.25], [2, 0]]) {
+      const depth = await pixelsOf(out - at, 1, 1);
+      expect(depth[4 * pixel + 3]).toBeCloseTo(share, 1);
+      // The hidden share lies at the star, not at infinity.
+      if (share) expect(depth[4 * pixel]).toBeLessThan(D);
+    }
+  }, 120_000);
+
+  it('shows no grain: brightness only falls from the centre to the edge', async () => {
+    const grainy = GEODESIC_RAYMARCH_FRAG.replace('float fbm3D(vec3 p) {', 'float fbm3D(vec3 p) { return fract(p.x * 1.7 + p.y);');
+    const light = await row(0, 1, grainy);
+    for (let i = WIDTH / 2; beyond(i + 1, 1) < -1; i++) expect(light[i + 1]).toBeLessThanOrEqual(light[i] + 1e-4);
   }, 120_000);
 });
 
@@ -87,5 +113,52 @@ describe('what shades a star', () => {
     }
     const [round] = await law('gravityDarkening', 'gravityDarkening(1.0, 1.0, 9000.0)', 1);
     expect(round.y).toBe(1);
+  }, 120_000);
+});
+
+// One parcel of disk gas, 20 from the camera, at the centre of its sprite.
+const PARCEL: Record<string, string> = { vCamDist: '20', vAlive: '1', vWeight: '1', vShift: '1', vTemp: '8000', vStreak: '1,0' };
+
+/** What that parcel adds to a pixel a star in front of it hides in part. */
+async function sprite(share: number) {
+  const probe = PARTICLES_FRAG.replace(/^#version.*\n/, '')
+    .replace(/^(?:flat )?in (float|int|vec2|vec3) (\w+);/gm, (_, type, name) => `${type} ${name} = ${type}(${PARCEL[name] ?? '0'});`)
+    .replace('texture(uHorizonDepth, screenUv)', `vec4(10.0, 0.0, 0.0, ${share.toFixed(2)})`)
+    .replaceAll('gl_PointCoord', 'vec2(0.5)');
+  const [pixel] = await renderRows(probe, [{ width: 1, output: 0, uniforms: {
+    uBhCount: { type: '1i', value: [1] }, uOpacity: { type: '1f', value: [1] },
+  } }]);
+  return pixel[0];
+}
+
+describe('what a star hides', () => {
+  it('dims a sprite behind it by the share of the pixel it fills, never in one hard step', async () => {
+    const open = await sprite(0), half = await sprite(0.5);
+    expect(half).toBeLessThan(0.5 * open);
+    expect(half).toBeGreaterThan(0);
+    expect(await sprite(1)).toBe(0);
+  }, 120_000);
+});
+
+/** The value on the screen of one linear colour: the real last pass at the default exposure. */
+async function shown(colours: number[][]) {
+  const frag = ACES_COMPOSITE_FRAG.replace(/^#version.*\n/, '')
+    .replace('texture(uSceneHdr, uv).rgb', 'uColour');
+  const pixels = await renderRows(frag.replace('void main', 'uniform vec3 uColour;\nvoid main'), colours.map((value) => (
+    { width: 1, output: 0, uniforms: {
+      uColour: { type: '3f' as const, value },
+      uExposure: { type: '1f' as const, value: [DEFAULT_RENDER_SETTINGS.exposure] },
+    } })));
+  return pixels.map(([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b);
+}
+
+describe('the star on the screen', () => {
+  it('is not clipped to white: the limb is seen darker than the centre', async () => {
+    const linear = await pixelsOf(0, 1);
+    const radius = WIDTH / 2 - beyond(WIDTH / 2, 1);
+    const at = (r: number) => [0, 1, 2].map((c) => linear[4 * Math.round(WIDTH / 2 + r * radius) + c]);
+    const [centre, limb] = await shown([at(0), at(0.95)]);
+    expect(centre).toBeLessThan(0.92);
+    expect(limb / centre).toBeLessThan(0.92);
   }, 120_000);
 });
