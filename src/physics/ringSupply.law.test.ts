@@ -9,7 +9,10 @@
  *      Tolerance 0.2: the engine holes use the Paczynski-Wiita force and move inward.
  *      The same model treats the gas as test particles: it feeds the jets, and does not change the
  *      mass or the orbit of a hole.
+ *      The stream supply of a single hole follows the same model. A real disk is far lighter
+ *      than its hole: a heavier disk breaks up under its own gravity (Goodman 2003).
  * Source: https://doi.org/10.1093/mnras/stt1787
+ * Source: https://doi.org/10.1046/j.1365-8711.2003.06241.x
  */
 import { describe, expect, it } from 'vitest';
 import { loadScenePreset, SCENE_PRESETS, SUPPLIED_SCENES } from '../scenes/presets.ts';
@@ -106,6 +109,25 @@ describe('Gas supply of the common ring', () => {
     expect(one.absorbedCount).toBeGreaterThan(eaten);
     expect(engine.jetPower(one.id)).toBeGreaterThan(1.5 * power);
     expect(one.mass).toBe(mass);
+  });
+
+  it('adds no weight to a single hole through its supply stream', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', COUNT);
+    engine.config.enableAccretionFeed = true;
+    const bh = engine.bodies.find((b) => b.kind === 'black_hole')!;
+    const p = engine.particles;
+    const drop = () => {
+      p.posX[0] = bh.posX; p.posY[0] = bh.posY; p.posZ[0] = bh.posZ;
+      p.velX[0] = bh.velX; p.velY[0] = bh.velY; p.velZ[0] = bh.velZ;
+      engine.update(1 / 60);
+    };
+    // The first fall is gas of the scene; the slot then holds supplied gas.
+    drop();
+    const mass = bh.mass, eaten = bh.absorbedCount;
+    drop();
+    expect(bh.absorbedCount).toBeGreaterThan(eaten);
+    expect(bh.mass - mass).toBeLessThan(0.5 * p.mass[0]);
   });
 
   it('stops with the external supply switch: swallowed gas does not come back', () => {

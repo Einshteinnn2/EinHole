@@ -1132,6 +1132,8 @@ export class PhysicsEngine {
     const jitter = () => 0.97 + this.rng() * 0.06;
     this.placeSupplied(index, bh.posX + rx, bh.posY + ry, bh.posZ + rz,
       bh.velX + tx * speed * jitter(), bh.velY + ty * speed * jitter(), bh.velZ + tz * speed * jitter());
+    // Test particles, as in the ring supply: an endless supply with weight would grow the hole.
+    p.donor[index] = SUPPLIED_GAS;
   }
 
   /**
