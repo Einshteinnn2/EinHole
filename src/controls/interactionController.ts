@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SCENE_RADIUS } from '../physics/types.ts';
+import { mainSequenceTemperature } from '../physics/mainSequence.ts';
 import type { PhysicsEngine } from '../physics/engine.ts';
 import type { BodyKind, ImpulseMode, MassiveBody } from '../physics/types.ts';
 import type { RelativisticRenderer } from '../render/pipeline.ts';
@@ -236,7 +237,7 @@ export class InteractionController {
         velX: vx,
         velY: vy,
         velZ: vz,
-        colorTemp: kind === 'black_hole' ? 6800 : kind === 'star' ? 8400 : 3500,
+        colorTemp: kind === 'black_hole' ? 6800 : kind === 'star' ? mainSequenceTemperature(mass) : 3500,
         diskNormalX: 0,
         diskNormalY: 1,
         diskNormalZ: 0,

@@ -2,6 +2,7 @@ import type { MassiveBody } from '../physics/types.ts';
 import { PhysicsEngine, createSeededRng } from '../physics/engine.ts';
 import { PARTICLE_FLAG_ALIVE } from '../physics/particlePool.ts';
 import { circularOrbitalSpeed, DEFAULT_PARTICLE_COUNT } from '../physics/types.ts';
+import { mainSequenceTemperature } from '../physics/mainSequence.ts';
 
 export type ScenePresetId = 'gargantua' | 'binary' | 'tidal_collision' | 'cloud' | 'algol';
 
@@ -271,7 +272,7 @@ export function loadScenePreset(
       mass: mStar,
       radius: rStar,
       ...state(mBH / totalM),
-      colorTemp: 7600,
+      colorTemp: mainSequenceTemperature(mStar),
       diskNormalX: 0,
       diskNormalY: 1,
       diskNormalZ: 0,
@@ -589,7 +590,7 @@ export function spawnInfallingStar(
     radius,
     posX: bh.posX + at(pu, pv, 0), posY: bh.posY + at(pu, pv, 1), posZ: bh.posZ + at(pu, pv, 2),
     velX: bh.velX + at(vu, vv, 0), velY: bh.velY + at(vu, vv, 1), velZ: bh.velZ + at(vu, vv, 2),
-    colorTemp: planet ? 2600 + 900 * random() : 5200 + 6000 * random(),
+    colorTemp: planet ? 2600 + 900 * random() : mainSequenceTemperature(mass),
     diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0,
     diskInnerMul: 0, diskOuterMul: 0, spin: 0,
   }) !== null;
