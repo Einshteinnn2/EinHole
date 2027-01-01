@@ -12,6 +12,8 @@ class FakeAudio extends EventTarget {
   crossOrigin = '';
   loop = false;
   volume = 1;
+  currentTime = 0;
+  duration = Number.NaN;
   private abort: (() => void) | null = null;
 
   constructor() {
@@ -39,6 +41,7 @@ class FakeContext {
   createBiquadFilter = node;
   createGain = node;
   createMediaElementSource = node;
+  createAnalyser = () => ({ ...node(), fftSize: 0, getByteTimeDomainData: (data: Uint8Array) => data.fill(192) });
 }
 
 describe('music with the scene', () => {
@@ -109,6 +112,25 @@ describe('music with the scene', () => {
     FakeAudio.slow = false;
     music.hold(false);
     expect(FakeAudio.last.paused).toBe(false);
+  });
+
+  it('seeks only inside a track whose length is known', async () => {
+    await music.start();
+    music.seek(30);
+    expect([music.duration, music.position]).toEqual([0, 0]);
+    FakeAudio.last.duration = 100;
+    music.seek(30);
+    expect(music.position).toBe(30);
+    music.seek(500);
+    expect(music.position).toBe(100);
+  });
+
+  it('reports the loudness of the signal and silence when stopped', async () => {
+    expect(music.level()).toBe(0);
+    await music.start();
+    expect(music.level()).toBeCloseTo(0.5);
+    music.stop();
+    expect(music.level()).toBe(0);
   });
 
   it('notices a pause from outside the page', async () => {

@@ -11,6 +11,9 @@ export class MusicPlayer {
   onTrackChange: (() => void) | null = null;
   private filter: BiquadFilterNode | null = null;
   private gain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private samples = new Uint8Array(0);
+  onTimeChange: (() => void) | null = null;
   private volume = DEFAULT_VOLUME;
   private wanted = false;
   private held = false;
@@ -27,6 +30,7 @@ export class MusicPlayer {
     if (!this.audioEl) {
       this.audioEl = new Audio();
       this.audioEl.crossOrigin = 'anonymous';
+      for (const type of ['timeupdate', 'durationchange', 'emptied']) this.audioEl.addEventListener(type, () => this.onTimeChange?.());
       this.audioEl.addEventListener('ended', () => {
         this.loadTrack(this.track + 1);
         void this.audioEl?.play();
@@ -54,6 +58,30 @@ export class MusicPlayer {
     this.onTrackChange?.();
   }
 
+  /** Seconds played of the current track. */
+  get position(): number {
+    return this.audioEl?.currentTime || 0;
+  }
+
+  /** Length of the current track in seconds; 0 until the browser knows it. */
+  get duration(): number {
+    const seconds = this.audioEl?.duration ?? 0;
+    return Number.isFinite(seconds) ? seconds : 0;
+  }
+
+  seek(seconds: number): void {
+    if (this.audioEl && this.duration) this.audioEl.currentTime = Math.max(0, Math.min(this.duration, seconds));
+  }
+
+  /** Loudness of the signal now, 0..1 (RMS of the waveform). */
+  level(): number {
+    if (!this.analyser || !this.isPlaying()) return 0;
+    this.analyser.getByteTimeDomainData(this.samples);
+    let sum = 0;
+    for (const sample of this.samples) sum += ((sample - 128) / 128) ** 2;
+    return Math.sqrt(sum / this.samples.length);
+  }
+
   setVolume(value: number): void {
     this.volume = value;
     if (this.gain) this.gain.gain.value = value;
@@ -71,7 +99,10 @@ export class MusicPlayer {
       this.filter.frequency.value = 18000 * Math.pow(500 / 18000, DEFAULT_MUFFLE);
       this.gain = ctx.createGain();
       this.mediaNode = ctx.createMediaElementSource(el);
-      this.mediaNode.connect(this.filter).connect(this.gain).connect(ctx.destination);
+      this.analyser = ctx.createAnalyser();
+      this.analyser.fftSize = 256;
+      this.samples = new Uint8Array(this.analyser.fftSize);
+      this.mediaNode.connect(this.filter).connect(this.gain).connect(this.analyser).connect(ctx.destination);
       this.setVolume(this.volume);
     }
     // A start by hand overrides a paused scene.
@@ -129,6 +160,7 @@ export class MusicPlayer {
     this.ctx = null;
     this.mediaNode?.disconnect();
     this.mediaNode = null;
+    this.analyser = null;
     this.audioEl = null;
   }
 }
