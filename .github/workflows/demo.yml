@@ -138,13 +138,13 @@ jobs:
           # An edge can serve the new HTML before the files it loads.
           missing_assets() {
             local file
-            (cd dist && find assets -type f) | while read -r file; do
-              curl --silent --fail --max-time 10 --output /dev/null "$1/$file" || echo "$file"
+            (cd dist && find . -type f -printf '%P\n') | while read -r file; do
+              curl --silent --fail --max-time 5 --output /dev/null "${1%/}/$file" || echo "$file"
             done
           }
 
           wait_for_release() {
-            local url=$1 body="$RUNNER_TEMP/firebase-index.html" status missing attempt attempts=12
+            local url=$1 body="$RUNNER_TEMP/firebase-index.html" status missing attempt attempts=12 deadline=$((SECONDS + 120))
             for ((attempt=1; attempt<=attempts; attempt++)); do
               if status=$(curl --silent --show-error --max-time 5 --output "$body" \
                 --write-out '%{http_code}' "$url") && [[ "$status" == 200 ]]; then
@@ -158,11 +158,14 @@ jobs:
               else
                 echo "Attempt $attempt/$attempts: $url returned HTTP ${status:-000}"
               fi
+              if ((SECONDS >= deadline)); then
+                break
+              fi
               if ((attempt < attempts)); then
                 sleep 3
               fi
             done
-            echo "::error::$url did not serve the verified dist/index.html after $attempts attempts"
+            echo "::error::$url did not serve the verified dist"
             return 1
           }
 
