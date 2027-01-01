@@ -177,7 +177,7 @@ fn ringGas(id: u32) -> Parcel {
       let r = length(d);
       let horizon = rs * (1.0 - params.newtonian);
       // Swallowed at the marginally bound orbit, as on the CPU.
-      if (r < max(2.0 * horizon, 1.05 * rs)) { p.alive = 0.0; eater = j; }
+      if (r < 2.0 * rs) { p.alive = 0.0; eater = j; }
       let gap = max(r - horizon, max(0.05 * horizon, 1e-3));
       let pw = 1.0 / (max(r, 1e-3) * gap * gap);
       accel += params.holes[j].w * pw * d;
