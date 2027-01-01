@@ -2,7 +2,6 @@ import { MAX_PARTICLES } from './types.ts';
 
 export const PARTICLE_FLAG_ALIVE = 1;
 export const PARTICLE_FLAG_TIDAL = 2;
-export const RELEASE = 6;
 
 /**
  * Flat Structure-of-Arrays (SoA) particle pool for zero-allocation physics ticks.
@@ -29,9 +28,6 @@ export class ParticlePool {
 
   /** Effective radiative temperature in Kelvin (2000 .. 25000) */
   readonly temp: Float32Array;
-  /** Stripped gas, RELEASE floats a slot: place on its star in star radii (xyz),
-   * that radius, its surface temperature and which body it was. */
-  readonly release: Float32Array;
   /** Small test-particle mass (used for momentum conservation on BH capture) */
   readonly mass: Float32Array;
   /** Particle lifetime in simulation seconds */
@@ -58,7 +54,6 @@ export class ParticlePool {
     this.accZ = new Float32Array(capacity);
 
     this.temp = new Float32Array(capacity);
-    this.release = new Float32Array(RELEASE * capacity);
     this.mass = new Float32Array(capacity);
     this.age = new Float32Array(capacity);
     this.flags = new Uint8Array(capacity);
@@ -86,7 +81,6 @@ export class ParticlePool {
     const wasAlive = (this.flags[index] & PARTICLE_FLAG_ALIVE) !== 0;
     const isAlive = (flags & PARTICLE_FLAG_ALIVE) !== 0;
 
-    this.release.fill(0, RELEASE * index, RELEASE * (index + 1));
     this.posX[index] = px;
     this.posY[index] = py;
     this.posZ[index] = pz;

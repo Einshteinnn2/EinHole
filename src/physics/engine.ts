@@ -21,7 +21,7 @@ import type {
 } from './types.ts';
 import {
   PARTICLE_FLAG_ALIVE,
-  PARTICLE_FLAG_TIDAL, RELEASE,
+  PARTICLE_FLAG_TIDAL,
   ParticlePool,
 } from './particlePool.ts';
 
@@ -999,15 +999,12 @@ export class PhysicsEngine {
         if (near === far || ((p.flags[near] | p.flags[far]) & PARTICLE_FLAG_ALIVE)) break;
         // Frozen-in release (Stone, Sari & Loeb 2013): every parcel keeps the
         // velocity of the star, so the energy spread and the stream come from
-        // gravity alone. Before breakup, gas leaves through a nozzle around each
-        // tip (Lubow & Shu 1975), so the stream starts as a thread. Model: the star
-        // just fills its lobe at the fluid Roche limit, so it overfills by
-        // R × overflow, and the quadratic saddle opens to √2 times that. At
-        // disruption cut a uniform sphere into mirrored layers of equal mass.
+        // gravity alone. Before breakup, shed pairs at the tips. At disruption
+        // cut a uniform sphere into mirrored layers of equal mass.
         const layer = disrupted ? 2 * Math.sin(Math.asin((emitted + 0.5) / pairs) / 3) : 1;
         const tip = length * layer;
-        const angle = this.rng() * 2 * Math.PI;
-        const spread = length * Math.sqrt((disrupted ? 1 - layer ** 2 : 2 * overflow ** 2) * this.rng());
+        const angle = disrupted ? this.rng() * 2 * Math.PI : 0;
+        const spread = disrupted ? length * Math.sqrt((1 - layer ** 2) * this.rng()) : 0;
         const u = spread * Math.cos(angle), v = spread * Math.sin(angle);
         const sx = tide.x * tip + u * ux + v * tide.y * uz;
         const sy = tide.y * tip + v * (tide.z * ux - tide.x * uz);
@@ -1026,9 +1023,6 @@ export class PhysicsEngine {
             mass,
             PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL
           );
-          const s = sign / star.radius;
-          p.release.set([s * sx, s * sy, s * sz, star.radius, star.colorTemp, this.bodies.indexOf(star)],
-            RELEASE * (sign === 1 ? near : far));
         }
       }
       if (emitted === pairs && disrupted) {
