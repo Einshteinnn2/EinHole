@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome lint --error-on-warnings --only=suspicious/noSkippedTests --only=suspicious/noFocusedTests src && knip && node scripts/check-docs.mjs && node scripts/check-laws.mjs",
     "gate": "node scripts/gate.mjs",
-    "verify": "npm run lint && npm test && npm run build && node scripts/smoke-demo.mjs && node scripts/check-load.mjs --check && node scripts/check-gas.mjs"
+    "verify": "npm run lint && npm test && npm run build && node scripts/check-load.mjs --check && node scripts/check-gas.mjs && node scripts/smoke-demo.mjs"
   },
   "dependencies": {
     "three": "^0.188.0"

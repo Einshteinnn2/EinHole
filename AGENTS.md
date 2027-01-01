@@ -74,7 +74,8 @@ Imports between `src/` folders: `.dependency-cruiser.json`.
 
 ## Gate
 
-`npm run gate` → lint, law sources, imports, tests → build → desktop + phone → gas laws.
+`npm run gate` → lint, law sources, imports, tests → build → load, gas laws → desktop + phone.
+Sharp phone shots for a look change: `SMOKE_SCALE=3 npm run gate`.
 
 - Fresh checkout or lockfile change → `npm ci`. Let any setup hook finish first.
 - Gate uses Node from `.nvmrc` and installs Chromium inside the checkout.
