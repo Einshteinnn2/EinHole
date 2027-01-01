@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { GasCollisions } from './collisions.ts';
+import { PhysicsEngine } from './engine.ts';
 import { ParticlePool } from './particlePool.ts';
 
 /** A cube of gas on a fine lattice, many parcels to a cell. */
@@ -45,5 +46,52 @@ describe('compression heat', () => {
       gas.compress(p, 0);
       expect(Math.abs(factor() - 1)).toBeLessThan(0.05);
     }
+  });
+});
+
+/** A cloud of 8000 parcels and no bodies, every parcel moving towards the centre at `rate` × distance. */
+function cloud(rate: number) {
+  const side = 20, engine = new PhysicsEngine(), p = engine.particles;
+  for (let i = 0; i < side ** 3; i++) {
+    const [x, y, z] = [i % side, (i / side | 0) % side, i / side / side | 0].map((k) => 7.2 * ((k + 0.5) / side - 0.5));
+    p.setParticle(i, x, y, z, -rate * x, -rate * y, -rate * z, 2800, 1e-4);
+  }
+  engine.initializeState();
+  const centre = (side >> 1) * (1 + side + side * side);
+  const run = (seconds: number) => {
+    for (let i = 0; i < seconds / engine.config.fixedDt; i++) engine.step(engine.config.fixedDt);
+  };
+  return { engine, p, centre, run };
+}
+
+describe('compression heat in the running engine', () => {
+  it('falling-together gas gets hotter than its speed alone makes it', () => {
+    const { p, centre, run } = cloud(0.2);
+    run(1.5);
+    // The centre parcel barely moves, so its speed gives about 2800 K.
+    expect(p.temp[centre]).toBeGreaterThan(3800);
+  });
+
+  it('a new total mass is not a compression', () => {
+    const { engine, p, centre, run } = cloud(0);
+    run(0.2);
+    engine.scaleGasMass(4);
+    run(0.2);
+    expect(p.squeeze[centre]).toBeCloseTo(1, 1);
+  });
+
+  it('a slot refilled after capture starts with no history', () => {
+    const engine = new PhysicsEngine({ enableAccretionFeed: true }), p = engine.particles;
+    engine.addBody({
+      name: 'hole', kind: 'black_hole', mass: 10, radius: 1, posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0,
+      colorTemp: 6000, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 3, diskOuterMul: 8, spin: 0,
+    });
+    p.setParticle(0, 0.1, 0, 0, 0, 0, 0, 4000, 1e-4);
+    engine.initializeState();
+    p.density[0] = 100;
+    p.compression[0] = p.squeeze[0] = 5;
+    engine.step(engine.config.fixedDt);
+    expect(Math.hypot(p.posX[0], p.posZ[0])).toBeGreaterThan(1);
+    expect(p.squeeze[0]).toBe(1);
   });
 });

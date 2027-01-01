@@ -3,6 +3,8 @@ import { PARTICLE_FLAG_ALIVE, type ParticlePool } from './particlePool.ts';
 /** Edge of one collision cell in scene units. */
 const CELL = 0.9;
 const SLOTS = 1 << 17;
+/** Edge of a density cell: wide enough that shear alone changes the estimate little. */
+const DENSITY_CELL = 0.9;
 /** Kelvin gained per (scene unit / second)² of random motion turned into heat. */
 const HEAT = 1400;
 const MAX_TEMP = 22000;
@@ -15,6 +17,47 @@ const SELF = 8 / 27;
 const ADIABAT = 2 / 3;
 /** Seconds in which squeezed gas radiates the extra heat away. */
 const COOLING = 5;
+
+/** Numbers the grid points it is asked about from 0: an open hash on three integers. */
+class KeyTable {
+  size = 0;
+  private slot = new Int32Array(0);
+  private key = new Int32Array(0);
+  private used = new Int32Array(0);
+
+  /** Room for `count` keys. The table stays at most half full. */
+  grow(count: number): void {
+    const slots = 2 ** Math.ceil(Math.log2(2 * count));
+    this.slot = new Int32Array(slots).fill(-1);
+    this.key = new Int32Array(3 * count);
+    this.used = new Int32Array(count);
+    this.size = 0;
+  }
+
+  index(x: number, y: number, z: number): number {
+    const { slot, key } = this;
+    const mask = slot.length - 1;
+    let h = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & mask;
+    let n = slot[h];
+    while (n >= 0 && (key[3 * n] !== x || key[3 * n + 1] !== y || key[3 * n + 2] !== z)) {
+      h = (h + 1) & mask;
+      n = slot[h];
+    }
+    if (n >= 0) return n;
+    n = this.size++;
+    slot[h] = n;
+    this.used[n] = h;
+    key[3 * n] = x;
+    key[3 * n + 1] = y;
+    key[3 * n + 2] = z;
+    return n;
+  }
+
+  clear(): void {
+    for (let n = 0; n < this.size; n++) this.slot[this.used[n]] = -1;
+    this.size = 0;
+  }
+}
 
 /**
  * Sticky particles (after Lin & Pringle 1976, a forerunner of SPH). Parcels
@@ -39,13 +82,17 @@ export class GasCollisions {
     this.count = new Int32Array(capacity);
   }
 
-  /** Mass at the cell centres around the gas: an open hash table, grown once to fit. */
-  private nodeSlot = new Int32Array(SLOTS).fill(-1);
-  private nodeKey = new Int32Array(3 * (SLOTS >> 1));
-  private nodeMass = new Float64Array(SLOTS >> 1);
-  private nodeHash = new Int32Array(SLOTS >> 1);
-  private readonly corner = new Int32Array(8);
-  private readonly weight = new Float64Array(8);
+  /**
+   * The density grid of `compress`: mass at the nodes around the gas. Parcels in
+   * one cube share its 8 nodes, so the nodes are looked up once for each cube.
+   */
+  private readonly cubes = new KeyTable();
+  private readonly nodes = new KeyTable();
+  private cubeNode = new Int32Array(0);
+  private nodeMass = new Float64Array(0);
+  private nodeHeat = new Float64Array(0);
+  private cubeOfParcel = new Int32Array(0);
+  private weight = new Float64Array(0);
 
   /**
    * Compression work: a parcel's temperature factor follows (ρ/ρ_before)^(γ−1),
@@ -54,65 +101,91 @@ export class GasCollisions {
    * lone parcel does not flicker as it crosses cells.
    */
   compress(p: ParticlePool, dt: number): void {
-    const { corner, weight } = this;
-    const { flags, posX, posY, posZ, mass, density, squeeze } = p;
-    let nodes = 0;
-    const spread = (i: number) => {
-      const x = posX[i] / CELL, y = posY[i] / CELL, z = posZ[i] / CELL;
+    this.deposit(p);
+    this.heat(p, dt);
+  }
+
+  /** First half of `compress`: the mass grid, apart so the engine can spread the cost. */
+  deposit(p: ParticlePool): void {
+    const { flags, posX, posY, posZ, mass, density } = p;
+    const { cubes, nodes } = this;
+    // Sized for the parcels in use, in powers of two, so it grows a few times at most.
+    if (this.cubeOfParcel.length < p.count) {
+      const size = 2 ** Math.ceil(Math.log2(p.count));
+      this.cubeOfParcel = new Int32Array(size);
+      this.weight = new Float64Array(8 * size);
+      this.cubeNode = new Int32Array(8 * size);
+      this.nodeMass = new Float64Array(8 * size);
+      this.nodeHeat = new Float64Array(8 * size);
+      cubes.grow(size);
+      nodes.grow(8 * size);
+    }
+    const { cubeOfParcel, weight, cubeNode, nodeMass, nodeHeat } = this;
+    for (let i = 0; i < p.count; i++) {
+      cubeOfParcel[i] = -1;
+      if (!(flags[i] & PARTICLE_FLAG_ALIVE) || !(mass[i] > 0)) continue;
+      const x = posX[i] / DENSITY_CELL, y = posY[i] / DENSITY_CELL, z = posZ[i] / DENSITY_CELL;
       const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
       const fx = x - ix, fy = y - iy, fz = z - iz;
-      for (let c = 0; c < 8; c++) {
-        const a = c & 1, b = (c >> 1) & 1, d = c >> 2;
-        weight[c] = (a ? fx : 1 - fx) * (b ? fy : 1 - fy) * (d ? fz : 1 - fz);
-        const u = ix + a, v = iy + b, w = iz + d, mask = this.nodeSlot.length - 1;
-        let h = (Math.imul(u, 73856093) ^ Math.imul(v, 19349663) ^ Math.imul(w, 83492791)) & mask;
-        let node = this.nodeSlot[h];
-        while (node >= 0 && (this.nodeKey[3 * node] !== u || this.nodeKey[3 * node + 1] !== v || this.nodeKey[3 * node + 2] !== w)) {
-          h = (h + 1) & mask;
-          node = this.nodeSlot[h];
+      const before = cubes.size;
+      const cube = cubes.index(ix, iy, iz);
+      if (cube === before) {
+        for (let c = 0; c < 8; c++) {
+          const known = nodes.size;
+          const node = nodes.index(ix + (c & 1), iy + ((c >> 1) & 1), iz + (c >> 2));
+          if (node === known) nodeMass[node] = nodeHeat[node] = 0;
+          cubeNode[8 * cube + c] = node;
         }
-        if (node < 0) {
-          node = nodes++;
-          this.nodeSlot[h] = node;
-          this.nodeHash[node] = h;
-          this.nodeKey[3 * node] = u;
-          this.nodeKey[3 * node + 1] = v;
-          this.nodeKey[3 * node + 2] = w;
-          this.nodeMass[node] = 0;
-        }
-        corner[c] = node;
       }
-    };
-    // A parcel touches 8 nodes: grow before the table can fill.
-    const need = 16 * p.count;
-    if (need > this.nodeSlot.length) {
-      const size = 2 ** Math.ceil(Math.log2(need));
-      this.nodeSlot = new Int32Array(size).fill(-1);
-      this.nodeKey = new Int32Array(3 * (size >> 1));
-      this.nodeMass = new Float64Array(size >> 1);
-      this.nodeHash = new Int32Array(size >> 1);
+      cubeOfParcel[i] = cube;
+      if (density[i] < 0) density[i] = 0;
+      for (let c = 0; c < 8; c++) {
+        const w = (c & 1 ? fx : 1 - fx) * (c & 2 ? fy : 1 - fy) * (c & 4 ? fz : 1 - fz);
+        weight[8 * i + c] = w;
+        nodeMass[cubeNode[8 * cube + c]] += w * mass[i];
+      }
     }
-    for (let i = 0; i < p.count; i++) {
-      if (!(flags[i] & PARTICLE_FLAG_ALIVE) || !(mass[i] > 0)) continue;
-      spread(i);
-      for (let c = 0; c < 8; c++) this.nodeMass[corner[c]] += weight[c] * mass[i];
-    }
+    cubes.clear();
+    nodes.clear();
+  }
+
+  /**
+   * Second half: heat from the change of density. A slot refilled since `deposit`
+   * is not in the grid (density −1) and waits for the next pass.
+   */
+  heat(p: ParticlePool, dt: number): void {
+    const { flags, mass, density, compression, squeeze } = p;
+    const { cubeOfParcel, weight, cubeNode, nodeMass, nodeHeat } = this;
+    const inGrid = (i: number) => flags[i] & PARTICLE_FLAG_ALIVE && density[i] >= 0 && cubeOfParcel[i] >= 0;
     const kept = Math.exp(-dt / COOLING);
     for (let i = 0; i < p.count; i++) {
-      if (!(flags[i] & PARTICLE_FLAG_ALIVE) || !(mass[i] > 0)) continue;
-      spread(i);
+      if (!inGrid(i)) continue;
+      const cube = cubeOfParcel[i];
       let rho = 0, self = 0;
       for (let c = 0; c < 8; c++) {
-        rho += weight[c] * this.nodeMass[corner[c]];
-        self += weight[c] * weight[c];
+        const w = weight[8 * i + c];
+        rho += w * nodeMass[cubeNode[8 * cube + c]];
+        self += w * w;
       }
       rho += mass[i] * (SELF - self);
-      let factor = squeeze[i];
+      let factor = compression[i];
       if (density[i] > 0 && rho > 0) factor *= (rho / density[i]) ** ADIABAT;
       density[i] = rho;
-      squeeze[i] = 1 + (Math.min(8, Math.max(0.25, factor)) - 1) * kept;
+      compression[i] = 1 + (Math.min(8, Math.max(0.25, factor)) - 1) * kept;
+      for (let c = 0; c < 8; c++) nodeHeat[cubeNode[8 * cube + c]] += weight[8 * i + c] * mass[i] * compression[i];
     }
-    for (let n = 0; n < nodes; n++) this.nodeSlot[this.nodeHash[n]] = -1;
+    // One parcel's own estimate is noisy, so the shown factor is the mass mean around it.
+    for (let i = 0; i < p.count; i++) {
+      if (!inGrid(i)) continue;
+      const cube = cubeOfParcel[i];
+      let sum = 0, around = 0;
+      for (let c = 0; c < 8; c++) {
+        const node = cubeNode[8 * cube + c], w = weight[8 * i + c];
+        sum += w * nodeHeat[node];
+        around += w * nodeMass[node];
+      }
+      squeeze[i] = sum / around;
+    }
   }
 
   /** `strength` in (0, 1] is the share of relative motion removed now. */

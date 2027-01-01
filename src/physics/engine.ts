@@ -417,8 +417,13 @@ export class PhysicsEngine {
       if (p.count) this.gas.compute(p, this.config.G, this.config.softening);
       // Positions are synchronous here, so neighbours really are neighbours.
       this.collisions.apply(p, 1 - Math.exp(-dt * this.gasStride / COLLISION_TIME));
-      this.collisions.compress(p, dt * this.gasStride);
+      if (this.gasStride < 3) this.collisions.compress(p, dt * this.gasStride);
       this.kickGas(halfDt * this.gasStride);
+    } else if (this.gasStride >= 3) {
+      // The density pass takes two later steps, so it adds to no collision step.
+      const part = this.pairStride < this.gasStride ? this.pairStride : Math.floor(this.gasStride / 3);
+      if (this.gasPhase === part) this.collisions.deposit(p);
+      else if (this.gasPhase === 2 * part) this.collisions.heat(p, dt * this.gasStride);
     }
 
     for (const fed of this.inflow.values()) {
@@ -875,6 +880,8 @@ export class PhysicsEngine {
     const { count, mass } = this.particles;
     if (!(factor > 0) || factor === 1) return;
     for (let i = 0; i < count; i++) mass[i] *= factor;
+    // New masses are not a compression: the next pass measures the density afresh.
+    this.particles.density.fill(-1);
   }
 
   /**
@@ -918,6 +925,7 @@ export class PhysicsEngine {
         this.copyAlongOrbit(gas[k % n], slot);
       }
     }
+    p.density.fill(-1);
     this.initializeState();
   }
 
@@ -1032,6 +1040,10 @@ export class PhysicsEngine {
     p.accY[index] = 0;
     p.accZ[index] = 0;
     p.temp[index] = 3600 + this.rng() * 1400;
+    // The slot now holds new gas: nothing was measured on it yet.
+    p.density[index] = -1;
+    p.compression[index] = 1;
+    p.squeeze[index] = 1;
     p.age[index] = 0;
     p.flags[index] = PARTICLE_FLAG_ALIVE;
   }
