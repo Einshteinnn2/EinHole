@@ -16,6 +16,17 @@ void main() {
  *  - location 0: Linear HDR Radiance (RGBA16F)
  *  - location 1: Horizon depth, capture flag integrated disk opacity and stellar visibility
  */
+/** How a photosphere shines, for the traced star and for a star drawn as a mesh. */
+export const STAR_LIGHT_GLSL = /* glsl */ `// Near white at the centre of a star at rest, short of clipping.
+const float STAR_EXPOSURE = 2.0;
+// The Sun's limb in red, green and blue: blue darkens faster, so the edge turns orange. The
+// quadratic coefficients follow procedural-planets (MIT) and are checked against Neckel & Labs.
+vec3 limbDarkening(float mu) {
+  float x = 1.0 - mu;
+  return 1.0 - vec3(0.36, 0.47, 0.62) * x - vec3(0.24, 0.24, 0.20) * x * x;
+}
+`;
+
 export const GEODESIC_RAYMARCH_FRAG = /* glsl */ `// GLSL ES 3.00 (#version 300 es via THREE.GLSL3)
 precision highp float;
 
@@ -297,7 +308,10 @@ vec3 inverseTide(vec3 v) {
 // First intersection as a fraction of this curved ray's short chord.
 // Projecting to the closest point avoids subtracting large squared lengths.
 float starMiss;  // closest approach of the bent ray to the star, in stellar radii
-vec3 starOffset; // from the star to that point
+vec3 starPoint;  // the ray there
+vec3 starDir;    // and its direction
+vec3 starFront;  // light gathered in front of that point
+float starClear; // and what is left to see through there
 
 float starIntersection(vec3 pos, vec3 segment) {
   vec3 p = inverseTide(pos - uStarPosRadius.xyz);
@@ -309,11 +323,25 @@ float starIntersection(vec3 pos, vec3 segment) {
   // Only what lies ahead counts: looking away from the star, the camera is not an approach.
   if (closest > 0.0 && dot(nearest, nearest) < starMiss * starMiss * radius2) {
     starMiss = length(nearest) / uStarPosRadius.w;
-    starOffset = nearest;
+    starPoint = pos + clamp(closest, 0.0, 1.0) * segment;
+    starDir = normalize(segment);
   }
   if (dot(nearest, nearest) > radius2) return 2.0;
   vec3 offset = p + closest * v;
   return max(0.0, closest - sqrt(max(0.0, radius2 - dot(offset, offset)) / a));
+}
+
+${STAR_LIGHT_GLSL}
+// A tide weakens gravity at the stretched tips and adds to it at the sides, and a surface is as
+// hot as its gravity lets it be (von Zeipel; Lucy below about 7000 K). The tide is read from the
+// engine's own stretch, cosTide is the angle from the tidal axis on the undeformed star.
+float gravityDarkening(float cosTide, float stretch, float kelvin) {
+  float gravity = 1.0 - 2.0 * (1.0 - 1.0 / stretch) * (1.5 * cosTide * cosTide - 0.5);
+  // The law fails toward break-up, where it overstates how dark the weak side is (Espinosa Lara &
+  // Rieutord 2011, doi 10.1051/0004-6361/201117252, for rotation). Below 0.3 it eases to a floor
+  // with no kink: a hard clamp drew a flat dark cap with a rim on the tip.
+  if (gravity < 0.3) gravity = 0.1 + 0.2 * exp((gravity - 0.3) / 0.2);
+  return pow(gravity, kelvin > 7000.0 ? 0.25 : 0.08);
 }
 
 vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
@@ -325,23 +353,26 @@ vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
   vec3 radial = normalize(rel);
   vec3 localDir = localDirection(rayDir, radial, lapse);
   float mu = clamp(dot(normal, -localDir), 0.0, 1.0);
-  float limb = 0.08 + 0.92 * mu;
+  vec3 limb = limbDarkening(mu);
   // The simulation supplies a Newtonian velocity. Bound its use as an
   // approximate local velocity near the horizon to keep the shift finite.
   vec3 beta = uStarVelocityTemp.xyz / max(uLightSpeed, 1e-5);
   beta /= max(1.0, length(beta) / 0.95);
   float shift = sqrt(1.0 - dot(beta, beta)) / (1.0 + dot(localDir, beta));
   float g = mix(1.0, lapse * shift / cameraLapse, uDopplerStrength);
-  // Anchor granules to the undeformed stellar surface so the pattern
-  // stretches with the gas. A shallower, cooler layer is seen at the limb.
-  float granules = fbm3D(material * 8.0 + vec3(uTime * 0.18)) - 0.47;
-  float temperature = uStarVelocityTemp.w * g * (0.79 + 0.21 * mu + 0.19 * granules);
+  // Granules are far below a pixel: no grain. The limb law already holds the colour of the
+  // shallower, cooler layer seen at the edge.
+  float zone = gravityDarkening(dot(uStarAxisStretch.xyz, normalize(material)), uStarAxisStretch.w,
+                                uStarVelocityTemp.w);
+  float temperature = uStarVelocityTemp.w * zone * g;
   // Compress the peak of the beaming response before the shared ACES
   // pass to retain the photosphere's structure during a close approach.
   float beam = g * g * g;
   float light = 1.3 * beam / (1.0 + 0.4 * beam);
-  // Well above display white, so bloom turns the disc into a light source.
-  return blackbodyRGB(temperature) * (1.25 * light * limb * exp2(2.6 * granules));
+  // Exposed to near white at the centre, short of clipping: a source of light, whose limb law
+  // still shows and whose glare comes from the bloom pass. A cooler zone radiates as the fourth
+  // power less.
+  return blackbodyRGB(temperature) * (STAR_EXPOSURE * zone * zone * zone * zone * light * limb);
 }
 
 // Polar jets. Magnetic fields fling a share of the accreting plasma out at
@@ -453,7 +484,10 @@ void main() {
   escaped = uBhCount == 0;
   starVisible = false;
   starMiss = 1e4;
-  starOffset = vec3(1.0);
+  starPoint = vec3(0.0);
+  starDir = rayDir;
+  starFront = vec3(0.0);
+  starClear = 1.0;
 
   // A static observer measures the local direction. Convert it to spatial
   // derivatives with respect to the affine parameter at unit energy.
@@ -526,7 +560,12 @@ void main() {
     vel += (hStep / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
     if (uBhCount > 1) vel = normalize(vel);
 
+    float missBefore = starMiss;
     float surface = traceStar ? starIntersection(pos, segment) : 2.0;
+    if (starMiss < missBefore) {
+      starFront = accumLight;
+      starClear = transmittance;
+    }
     bool hitStar = surface <= 1.0;
     if (hitStar) segment *= surface;
     if (transmittance > 0.001 && uDiskDensity > 0.0 && surface > 0.0) {
@@ -553,16 +592,23 @@ void main() {
   // Sampled outside the branch so the cube map keeps valid mip derivatives.
   vec3 sky = sampleSky(normalize(vel), dot(normalize(vel), rayDir));
   if (escaped) accumLight += transmittance * sky;
-  // Stellar corona: light scattered around the photosphere. It follows the bent
-  // ray, so it surrounds the star where the star is seen.
-  if (traceStar && starMiss < 1e3) {
-    float rays = 0.75 + 0.5 * noise3D(normalize(starOffset) * 7.0 + uTime * 0.4);
-    accumLight += blackbodyRGB(uStarVelocityTemp.w * 1.25)
-                * (1.1 * exp(-max(starMiss - 1.0, 0.0) * 2.4 * rays) * step(1.0, starMiss)
-                   + 0.10 / (1.0 + starMiss * starMiss * 0.3));
+  // The pixel the silhouette crosses is covered in part: blend in the limb. Nothing else is
+  // drawn around a star, whose corona is far too faint to be seen beside the photosphere.
+  // One pixel there, in the star's own radii: the long sides of a stretched star set the scale.
+  // How fast the miss distance grows per pixel there: a stretched star is blunt at the flanks, sharp at the tips.
+  vec3 edgeNormal = normalize(inverseTide(inverseTide(starPoint - uStarPosRadius.xyz)));
+  float edgeWidth = pixelAngle * length(starPoint - uCamPos) * length(inverseTide(edgeNormal)) / uStarPosRadius.w;
+  // Share of this pixel that the star fills, half at the silhouette: light drawn later,
+  // behind the star, is hidden by that share and not by whole pixels.
+  float starCover = traceStar ? clamp(0.5 - (starMiss - 1.0) / edgeWidth, 0.0, 1.0) : 0.0;
+  if (starCover > 0.0 && !starVisible) horizonDist = min(horizonDist, length(starPoint - uCamPos));
+  if (traceStar && !starVisible && starMiss > 1.0 && starMiss < 1.0 + edgeWidth) {
+    float cover = 1.0 - (starMiss - 1.0) / edgeWidth;
+    // The covered part looks as a hit does: what lies in front, then the photosphere.
+    accumLight = mix(accumLight, starFront + starClear * photosphere(starPoint, starDir, cameraLapse), cover);
   }
   accumLight += jetLight(rayDir, horizonDist, transmittance);
   outColor = vec4(max(accumLight, vec3(0.0)), 1.0);
-  outDepth = vec4(horizonDist, captured ? 1.0 : 0.0, 1.0 - transmittance, starVisible ? 1.0 : 0.0);
+  outDepth = vec4(horizonDist, captured ? 1.0 : 0.0, 1.0 - transmittance, starCover);
 }
 `;

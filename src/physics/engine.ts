@@ -45,6 +45,8 @@ export function createSeededRng(seed: number): () => number {
  *   pseudo-Newtonian potential near black holes (exact outside 3 R_s, force held constant inside,
  *   capture at 1.05 R_s).
  */
+/** Length/width of an n = 3/2 star at Roche contact (Antonetti & Goodman 2022, Table 1, q = 1e-4). */
+const CONTACT_STRETCH = (10.686 / 6.902) ** (2 / 3);
 /** Mirrored parcel pairs a fully disrupted star breaks into. */
 const DISRUPTION_PAIRS = 1200;
 /** Seconds for the separation of touching horizons to fall by a factor e. */
@@ -76,6 +78,12 @@ export function ringdown(rs: number, c: number, t: number): number {
  */
 function holePull(G: number, rs: number, r: number): number {
   return r < 3 * rs ? G / (4 * rs * rs * r) : G / (r * (r - rs) ** 2);
+}
+
+/** Roche lobe radius of a star with q = its mass / companion mass, per separation. */
+function rocheLobe(q: number): number {
+  const k = Math.cbrt(q);
+  return 0.49 * k * k / (0.6 * k * k + Math.log(1 + k));
 }
 
 /** Potential of that pull, per unit of both masses. */
@@ -541,7 +549,7 @@ export class PhysicsEngine {
     if (!p.count) return;
     const { G, softening, usePaczynskiWiita, absorptionRadiusMul } = this.config;
     const eps2 = softening * softening;
-    const { count, flags, posX, posY, posZ, accX, accY, accZ, mass, velX, velY, velZ } = p;
+    const { count, flags, donor, posX, posY, posZ, accX, accY, accZ, mass, velX, velY, velZ } = p;
     accX.fill(0, 0, count);
     accY.fill(0, 0, count);
     accZ.fill(0, 0, count);
@@ -559,7 +567,7 @@ export class PhysicsEngine {
         // Torn-off matter has left its star for good. The model has no gas
         // pressure, so the star's pull would only drag shed parcels back
         // through it and fling them out with an energy the hole never gave.
-        if (!isBH && flags[i] & PARTICLE_FLAG_TIDAL) continue;
+        if (!isBH && flags[i] & PARTICLE_FLAG_TIDAL && donor[i] === b.id) continue;
         const dx = x - posX[i], dy = y - posY[i], dz = z - posZ[i];
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 <= capture2) continue;
@@ -959,21 +967,36 @@ export class PhysicsEngine {
     if (G <= 0) return null;
     let field: TidalField | null = null;
     for (const bh of this.bodies) {
-      if (!bh.active || bh.kind !== 'black_hole') continue;
+      if (!bh.active || bh === star || bh.mass <= 0) continue;
       const dx = bh.posX - star.posX;
       const dy = bh.posY - star.posY;
       const dz = bh.posZ - star.posZ;
       const distance = Math.hypot(dx, dy, dz);
       if (distance <= bh.radius || distance === 0) continue;
       const gradient = 2 * G * bh.mass / distance ** 3;
-      if (field && gradient <= field.gradient) continue;
+      // A hole strips at the fluid Roche limit, a star at the donor's Roche lobe (Eggleton 1983).
+      const roche = bh.kind === 'black_hole'
+        ? 2.44 * star.radius * Math.cbrt(bh.mass / star.mass)
+        : star.radius / rocheLobe(star.mass / bh.mass);
+      if (bh.kind !== 'black_hole') {
+        // A lobe exists only for a bound pair, and another star takes the gas only when the
+        // donor fills that lobe and no hole is already stripping it.
+        const v2 = (bh.velX - star.velX) ** 2 + (bh.velY - star.velY) ** 2 + (bh.velZ - star.velZ) ** 2;
+        if (distance >= roche || v2 / 2 >= G * (star.mass + bh.mass) / distance) continue;
+        if (field && (field.source.kind !== 'black_hole' ? roche / distance <= field.roche / field.distance
+          : field.distance < field.roche)) continue;
+      } else if (field) {
+        if (field.source.kind !== 'black_hole' && distance >= roche) continue;
+        if (field.source.kind === 'black_hole' && gradient <= field.gradient) continue;
+      }
       const restoring = G * star.mass / star.radius ** 3;
       field = {
         source: bh,
         x: dx / distance, y: dy / distance, z: dz / distance,
-        stretch: 1 / Math.max(0.4, 1 - gradient / restoring),
+        // A whole star is at most as long as at Roche contact; past that it sheds and breaks up.
+        stretch: Math.min(CONTACT_STRETCH, 1 / Math.max(0.4, 1 - gradient / restoring)),
         distance,
-        roche: 2.44 * star.radius * Math.cbrt(bh.mass / star.mass),
+        roche,
         gradient,
       };
     }
@@ -993,7 +1016,10 @@ export class PhysicsEngine {
       const pairs = Math.min(disrupted ? DISRUPTION_PAIRS : 1, Math.floor((p.capacity - p.aliveCount) / 2));
       if (pairs === 0) continue;
       const fraction = disrupted ? 1 : Math.min(1, overflow ** 2 * dt / dynamicalTime);
-      const mass = Math.fround(star.mass * fraction / (2 * pairs));
+      // A lobe overflows through its inner point only; a torn star leaves both ways.
+      const sides = !disrupted && tide.source.kind !== 'black_hole' ? [1] : [1, -1];
+      // A lobe never empties the star in one step: its recoil needs mass left behind.
+      const mass = Math.fround(star.mass * Math.min(fraction, sides.length === 1 ? 0.5 : 1) / (sides.length * pairs));
       if (mass <= 0) continue;
       // Keep the mirrored tips inside the wall. Reserve a Float32 rounding
       // margin when the star itself grazes the boundary.
@@ -1005,12 +1031,23 @@ export class PhysicsEngine {
       const leg = Math.hypot(tide.x, tide.z);
       const ux = leg > 0 ? tide.z / leg : 1;
       const uz = leg > 0 ? -tide.x / leg : 0;
+      // A star that overflows its lobe turns with the binary (Lubow & Shu 1975): gas at the
+      // inner point moves with that rotation, slower than the star's centre around the companion.
+      let wx = 0, wy = 0, wz = 0;
+      if (sides.length === 1) {
+        const { source, distance, x, y, z } = tide;
+        const vx = star.velX - source.velX, vy = star.velY - source.velY, vz = star.velZ - source.velZ;
+        // omega = (r x v) / d^2, with r from the companion to the star.
+        wx = -(y * vz - z * vy) / distance;
+        wy = -(z * vx - x * vz) / distance;
+        wz = -(x * vy - y * vx) / distance;
+      }
       let emitted = 0;
       for (; emitted < pairs; emitted++) {
         // Pool recycling can suggest a live slot. Never erase its mass.
         const near = p.acquireSlot(p.capacity);
-        const far = p.acquireSlot(p.capacity);
-        if (near === far || ((p.flags[near] | p.flags[far]) & PARTICLE_FLAG_ALIVE)) break;
+        const far = sides.length === 2 ? p.acquireSlot(p.capacity) : -1;
+        if (near === far || (p.flags[near] | (far < 0 ? 0 : p.flags[far])) & PARTICLE_FLAG_ALIVE) break;
         // Frozen-in release (Stone, Sari & Loeb 2013): every parcel keeps the
         // velocity of the star, so the energy spread and the stream come from
         // gravity alone. Before breakup, shed pairs at the tips. At disruption
@@ -1023,27 +1060,39 @@ export class PhysicsEngine {
         const sx = tide.x * tip + u * ux + v * tide.y * uz;
         const sy = tide.y * tip + v * (tide.z * ux - tide.x * uz);
         const sz = tide.z * tip + u * uz - v * tide.y * ux;
-        this.tidal.push(near, far);
-        for (const sign of [1, -1]) {
+        this.tidal.push(...(far < 0 ? [near] : [near, far]));
+        for (const sign of sides) {
           p.setParticle(
             sign === 1 ? near : far,
             star.posX + sign * sx,
             star.posY + sign * sy,
             star.posZ + sign * sz,
-            star.velX,
-            star.velY,
-            star.velZ,
+            star.velX + wy * sz - wz * sy,
+            star.velY + wz * sx - wx * sz,
+            star.velZ + wx * sy - wy * sx,
             Math.min(18000, star.colorTemp * 1.35),
             mass,
             PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL
           );
+          p.donor[sign === 1 ? near : far] = star.id;
         }
+      }
+      if (sides.length === 1 && emitted > 0) {
+        // The star recoils: the gas it loses keeps the centre of mass and the momentum.
+        const sx = tide.x * length, sy = tide.y * length, sz = tide.z * length;
+        const k = mass * emitted / (star.mass - mass * emitted);
+        star.posX -= k * sx;
+        star.posY -= k * sy;
+        star.posZ -= k * sz;
+        star.velX -= k * (wy * sz - wz * sy);
+        star.velY -= k * (wz * sx - wx * sz);
+        star.velZ -= k * (wx * sy - wy * sx);
       }
       if (emitted === pairs && disrupted) {
         star.active = false;
         star.mass = 0;
       } else {
-        const lost = 2 * mass * emitted;
+        const lost = sides.length * mass * emitted;
         star.radius *= Math.cbrt(1 - lost / star.mass);
         star.mass -= lost;
       }
@@ -1115,11 +1164,18 @@ export class PhysicsEngine {
   launchVelocity(x: number, y: number, z: number, dx: number, dy: number, dz: number,
     holeMass = 0): [number, number, number] {
     const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
-    if (!holes.length) return [dx * 0.22, dy * 0.22, dz * 0.22];
     const gap = (h: MassiveBody) => Math.hypot(h.posX - x, h.posY - y, h.posZ - z);
-    const owner = holes.reduce((a, h) => (h.mass / gap(h) ** 2 > a.mass / gap(a) ** 2 ? h : a));
-    const local = holes.every((h) => h === owner || gap(owner) <
-      0.5 * Math.hypot(h.posX - owner.posX, h.posY - owner.posY, h.posZ - owner.posZ));
+    const stars = holeMass > 0 ? [] : this.bodies.filter((b) => b.active && b.kind === 'star' && b.mass > 0);
+    const centres = holes.length ? holes : stars;
+    if (!centres.length) return [dx * 0.22, dy * 0.22, dz * 0.22];
+    const pull = (a: MassiveBody, h: MassiveBody) => (h.mass / gap(h) ** 2 > a.mass / gap(a) ** 2 ? h : a);
+    // A star or planet placed inside a star's Roche lobe starts from that star's motion.
+    const hosts = stars.filter((s) => [...holes, ...stars].every((o) => o === s ||
+      gap(s) < rocheLobe(s.mass / o.mass) * Math.hypot(o.posX - s.posX, o.posY - s.posY, o.posZ - s.posZ)));
+    const host = hosts.length ? hosts.reduce(pull) : undefined;
+    const owner = host ?? centres.reduce(pull);
+    const local = host !== undefined || centres.length === 1 || (holes.length > 0 && holes.every((h) => h === owner || gap(owner) <
+      0.5 * Math.hypot(h.posX - owner.posX, h.posY - owner.posY, h.posZ - owner.posZ)));
     if (holeMass > 0) {
       // Inside one member's Hill sphere the new hole orbits that member.
       const orbit = this.encounterOrbit(local ? [owner] : holes, x, y, z, Math.hypot(dx, dy, dz), holeMass);
@@ -1128,18 +1184,18 @@ export class PhysicsEngine {
     let mass = owner.mass;
     let c = [owner.posX, owner.posY, owner.posZ, owner.velX, owner.velY, owner.velZ];
     if (!local) {
-      mass = holes.reduce((sum, h) => sum + h.mass, 0);
-      c = [0, 1, 2, 3, 4, 5].map((k) => holes.reduce((sum, h) =>
+      mass = centres.reduce((sum, h) => sum + h.mass, 0);
+      c = [0, 1, 2, 3, 4, 5].map((k) => centres.reduce((sum, h) =>
         sum + h.mass / mass * [h.posX, h.posY, h.posZ, h.velX, h.velY, h.velZ][k], 0));
     }
-    const r = Math.max(Math.hypot(c[0] - x, c[1] - y, c[2] - z), 1e-3);
+    const r = Math.max(Math.hypot(c[0] - x, c[1] - y, c[2] - z), host?.radius ?? 1e-3);
     const drag = Math.hypot(dx, dy, dz);
     // A star or planet moves by the hole's Paczynski-Wiita pull; a hole orbits a hole by Newton's.
     const circular = circularOrbitalSpeed(mass, r, this.config.G, this.config.c,
-      holeMass <= 0 && this.config.usePaczynskiWiita, true);
+      holeMass <= 0 && this.config.usePaczynskiWiita && !host && holes.length > 0, !host && holes.length > 0);
     if (drag <= TAP_DRAG * r) {
       // A body left at rest has no angular momentum and falls straight in.
-      const main = local ? owner : holes.reduce((a, h) => (h.mass > a.mass ? h : a));
+      const main = local ? owner : centres.reduce((a, h) => (h.mass > a.mass ? h : a));
       const t = progradeTangent(main, x - c[0], y - c[1], z - c[2]);
       if (t) return [c[3] + t[0] * circular, c[4] + t[1] * circular, c[5] + t[2] * circular];
     }

@@ -71,6 +71,9 @@ bending.
 NASA/Goddard Space Flight Center Scientific Visualization Studio,
 [Deep Star Maps 2020](https://svs.gsfc.nasa.gov/4851). Gaia DR2: ESA/Gaia/DPAC.
 
+Planet surfaces: Mars and Jupiter maps by [Solar System Scope](https://www.solarsystemscope.com/textures/),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), scaled to 1024x512.
+
 ## Get help or contribute
 
 [Report a bug, ask a question, or suggest an idea][issues]. For development

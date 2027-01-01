@@ -35,7 +35,12 @@ export class ParticlePool {
   /** Bitmask flags: bit 0 = alive, bit 1 = tidal stream */
   readonly flags: Uint8Array;
 
+  /** Id of the star a tidal parcel left; only that star no longer pulls it. */
+  readonly donor: Int32Array;
+
   private recycleCursor = 0;
+  /** No dead slot lies below this index. */
+  private firstDead = 0;
 
   constructor(capacity: number = MAX_PARTICLES) {
     this.capacity = capacity;
@@ -57,6 +62,7 @@ export class ParticlePool {
     this.mass = new Float32Array(capacity);
     this.age = new Float32Array(capacity);
     this.flags = new Uint8Array(capacity);
+    this.donor = new Int32Array(capacity);
   }
 
   clear(): void {
@@ -64,6 +70,7 @@ export class ParticlePool {
     this.count = 0;
     this.aliveCount = 0;
     this.recycleCursor = 0;
+    this.firstDead = 0;
   }
 
   setParticle(
@@ -94,6 +101,7 @@ export class ParticlePool {
     this.accZ[index] = 0;
 
     this.temp[index] = temp;
+    this.donor[index] = 0;
     this.mass[index] = mass;
     this.age[index] = 0;
     this.flags[index] = flags;
@@ -112,26 +120,30 @@ export class ParticlePool {
     if ((this.flags[index] & PARTICLE_FLAG_ALIVE) !== 0) {
       this.flags[index] = 0;
       this.aliveCount--;
+      if (index < this.firstDead) this.firstDead = index;
+      // Physics and drawing walk `count` slots: leave no dead tail.
+      while (this.count > 0 && !(this.flags[this.count - 1] & PARTICLE_FLAG_ALIVE)) this.count--;
     }
   }
 
   /**
-   * Allocates a dead slot (or overwrites oldest slot if pool is full) without heap allocation.
+   * The lowest dead slot, else a new one, else (pool full) the oldest. No heap allocation.
    */
   acquireSlot(maxSlots: number): number {
     const limit = Math.min(maxSlots, this.capacity);
-    if (this.count < limit) {
-      return this.count++;
-    }
-    // Search for a dead slot starting from recycleCursor
     const flags = this.flags;
-    for (let k = 0; k < 64; k++) {
-      const idx = (this.recycleCursor + k) % limit;
-      if ((flags[idx] & PARTICLE_FLAG_ALIVE) === 0) {
-        this.recycleCursor = (idx + 1) % limit;
-        return idx;
+    const used = Math.min(this.count, limit);
+    for (let i = this.firstDead; i < used; i++) {
+      if ((flags[i] & PARTICLE_FLAG_ALIVE) === 0) {
+        this.firstDead = i + 1;
+        return i;
       }
     }
+    if (this.count < limit) {
+      this.firstDead = this.count + 1;
+      return this.count++;
+    }
+    this.firstDead = used;
     const idx = this.recycleCursor % limit;
     this.recycleCursor = (idx + 1) % limit;
     return idx;

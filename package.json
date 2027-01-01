@@ -12,7 +12,12 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome lint --error-on-warnings --only=suspicious/noSkippedTests --only=suspicious/noFocusedTests src && knip && node scripts/check-docs.mjs && node scripts/check-laws.mjs",
     "gate": "node scripts/gate.mjs",
-    "verify": "npm run lint && npm test && npm run build && node scripts/check-load.mjs --check && node scripts/check-gas.mjs && node scripts/smoke-demo.mjs"
+    "check:code": "npm run lint && npm test",
+    "check:scene": "node scripts/check-load.mjs --check && node scripts/check-gas.mjs",
+    "check:desktop": "node scripts/smoke-demo.mjs --only=desktop",
+    "check:phone": "node scripts/smoke-demo.mjs --only=phone",
+    "check:settings": "node scripts/smoke-demo.mjs --only=settings",
+    "verify": "npm run check:code && npm run build && npm run check:scene && npm run check:desktop && npm run check:phone && npm run check:settings"
   },
   "dependencies": {
     "three": "^0.188.0"
@@ -24,9 +29,9 @@
     "dependency-cruiser": "18.9.1",
     "knip": "6.58.0",
     "playwright": "1.66.1",
-    "typescript": "^5.7.3",
-    "vite": "^6.1.0",
-    "vitest": "^4.1.12"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   },
   "knip": {
     "ignoreFiles": [

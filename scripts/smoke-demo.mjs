@@ -3,11 +3,13 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { chromium, devices } from 'playwright';
 import { preview } from 'vite';
 
-// Usage: node scripts/smoke-demo.mjs [URL]. Without a URL it serves dist/ itself.
-const server = process.argv[2]
+// Usage: node scripts/smoke-demo.mjs [URL] [--only=desktop|phone|settings]. Without a URL it serves dist/ itself.
+const only = process.argv.find((arg) => arg.startsWith('--only='))?.slice('--only='.length);
+const target = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
+const server = target
   ? null
   : await preview({ logLevel: 'error' });
-const url = process.argv[2] ?? server.resolvedUrls.local[0];
+const url = target ?? server.resolvedUrls.local[0];
 // Controls and errors do not depend on pixel density, and software WebGL pays for every pixel.
 // Layout is in CSS pixels, so it stays as on the device. SMOKE_SCALE=3 gives sharp shots.
 const deviceScaleFactor = Number(process.env.SMOKE_SCALE) || 0.5;
@@ -15,6 +17,8 @@ const profiles = {
   desktop: { viewport: { width: 960, height: 540 }, deviceScaleFactor },
   phone: { ...devices['iPhone 15'], deviceScaleFactor },
 };
+// Its own part, on the local build only: software WebGL takes long over every picture.
+if (server) profiles.settings = { viewport: { width: 640, height: 400 }, deviceScaleFactor };
 await mkdir('shots', { recursive: true });
 const expectedHtml = await readFile('dist/index.html');
 const browser = await chromium.launch({
@@ -24,7 +28,9 @@ const browser = await chromium.launch({
 
 const errors = [];
 try {
+  assert(!only || profiles[only], `Unknown profile ${only}`);
   for (const [name, options] of Object.entries(profiles)) {
+    if (only && name !== only) continue;
     const page = await browser.newPage(options);
     page.setDefaultTimeout(30_000);
     page.on('pageerror', (error) => errors.push(error.message));
@@ -72,6 +78,75 @@ try {
       const gl = canvas.getContext('webgl2');
       return gl && !gl.isContextLost();
     }), 'Demo has no live WebGL 2 context');
+
+    // Every setting of the scene reaches it: on a paused scene the picture changes, or the
+    // saved preset, which is read from the engine, does.
+    if (name === 'settings') {
+      await page.locator('#btn-pause').click();
+      await page.locator('[data-open="settings"]').click();
+      await page.locator('[data-panel-mode="advanced"]').click();
+      // Without a value: the far end of the slider, or the other state of the box. Returns the old value.
+      const set = (id, value) => page.evaluate(([id, value]) => {
+        const input = document.getElementById(`ctl-${id}`);
+        const box = input.type === 'checkbox';
+        const old = box ? input.checked : input.value;
+        if (box) input.checked = value ?? !old;
+        else input.value = value ?? (old - input.min > (input.max - input.min) / 2 ? input.min : input.max);
+        input.dispatchEvent(new Event(box ? 'change' : 'input', { bubbles: true }));
+        if (id === 'pcount') input.dispatchEvent(new Event('change', { bubbles: true }));
+        return old;
+      }, [id, value]);
+      const changes = async (id, read, what) => {
+        const before = await read();
+        const old = await set(id);
+        assert.notEqual(await read(), before, `${id} does not ${what}`);
+        await set(id, old);
+      };
+      const saved = () => page.evaluate(() => {
+        document.getElementById('btn-preset-save').click();
+        const { name, ...preset } = Object.values(JSON.parse(localStorage.getItem('einhole_user_presets_v1'))).at(-1);
+        localStorage.clear();
+        return JSON.stringify(preset);
+      });
+      assert(await page.locator('[data-basic] #ctl-tidal').count(), 'Break-up of bodies is not on the basic tab');
+      for (const id of ['timescale', 'g', 'pw', 'feed', 'tidal', 'gw', 'visc', 'pcount']) await changes(id, saved, 'reach the scene');
+      // The lightest scene: every picture below is drawn faster.
+      await set('pcount', '2000');
+      await set('detail', '0.5');
+      // Auto resolution would redraw on its own.
+      await set('drs', false);
+      await page.keyboard.press('Escape');
+      // After two frames: a slow renderer otherwise hands out the frame from before the change.
+      const shot = async () => {
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        return (await page.screenshot({ clip: { x: 0, y: 60, width: 640, height: 260 }, timeout: 90_000 })).toString('base64');
+      };
+      // The camera may still be gliding: take the picture once two in a row agree.
+      const picture = async () => {
+        let last = await shot();
+        for (let i = 0; i < 20; i++) {
+          await page.waitForTimeout(300);
+          const next = await shot();
+          if (next === last) return next;
+          last = next;
+        }
+        assert.fail('A paused scene does not stand still');
+      };
+      for (const id of ['detail', 'density', 'temp', 'doppler', 'bloom', 'nebula', 'stars', 'fov', 'mass']) {
+        await changes(id, picture, 'change the picture');
+      }
+      // A scene without a black hole keeps its settings in place, off, with the reason.
+      await page.locator('[data-open="scenes"]').click();
+      await page.locator('[data-scene="cloud"]').click();
+      assert.deepEqual(await page.evaluate(() => ['density', 'temp', 'visc', 'doppler', 'feed', 'tidal', 'pw', 'gw']
+        .filter((id) => {
+          const input = document.getElementById(`ctl-${id}`);
+          return !input.disabled || !input.closest('.locked') || input.closest('.control-row, .toggle-row').style.display === 'none';
+        })), [], 'A setting of a black hole is not off in the cloud');
+      console.log(`${name}: passed`);
+      await page.close();
+      continue;
+    }
 
     // Every visible control is fully on screen and nothing covers it.
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('button, input')]
@@ -260,6 +335,35 @@ try {
       await page.keyboard.press('ArrowRight');
       assert(await time() > sought, `${name}: the keyboard did not seek`);
       await page.locator('#sheet-tracks [data-close-sheet]').click();
+
+      // An open panel lets the scene through: a bright orange backdrop keeps its light and its colour. The
+      // text stays readable on it by its own dark outline.
+      await page.locator('#hud-root [data-open="settings"]').first().click();
+      await still('[data-sheet="settings"]');
+      const edge = await page.locator('[data-sheet="settings"]').boundingBox();
+      await page.evaluate(() => {
+        const flat = document.createElement('div');
+        flat.id = 'backdrop';
+        flat.style.cssText = 'position:fixed;inset:0;background:rgb(255,180,100)';
+        document.querySelector('#hud-root').before(flat);
+      });
+      // The whole page: a clipped screenshot leaves the backdrop filter out.
+      const shot = await page.screenshot({ scale: 'css', timeout: 120_000 });
+      const [red, green, blue] = await page.evaluate(async ([data, x, y]) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${data}`;
+        await image.decode();
+        const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+        context.drawImage(image, 0, 0);
+        return Array.from(context.getImageData(x, y, 1, 1).data);
+      }, [shot.toString('base64'), Math.round(edge.x + 4), Math.round(edge.y + edge.height / 2)]);
+      assert(red > 160 && red < 200 && green / red > 0.6 && green / red < 0.75 && blue / red < 0.45,
+        `${name}: orange (255,180,100) shows as (${red},${green},${blue}) through the panel`);
+      const outline = await page.locator('[data-sheet="settings"] .sheet-body, [data-sheet="settings"] .panel-body').first()
+        .evaluate((el) => [getComputedStyle(el).webkitTextStrokeWidth, getComputedStyle(el).paintOrder]);
+      assert(parseFloat(outline[0]) >= 3 && outline[1].startsWith('stroke'), `${name}: the text has no outline (${outline})`);
+      await page.evaluate(() => document.querySelector('#backdrop').remove());
+      await page.locator('[data-sheet="settings"] [data-close-sheet]').click();
 
       // No open panel hides the black hole, and the open volume covers no close button.
       const size = page.viewportSize();
