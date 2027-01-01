@@ -21,7 +21,7 @@ import type {
 } from './types.ts';
 import {
   PARTICLE_FLAG_ALIVE,
-  PARTICLE_FLAG_TIDAL,
+  PARTICLE_FLAG_TIDAL, RELEASE,
   ParticlePool,
 } from './particlePool.ts';
 
@@ -1026,7 +1026,8 @@ export class PhysicsEngine {
             PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL
           );
           const s = sign / star.radius;
-          p.release.set([s * sx, s * sy, s * sz, star.radius], 4 * (sign === 1 ? near : far));
+          p.release.set([s * sx, s * sy, s * sz, star.radius, star.colorTemp, this.bodies.indexOf(star)],
+            RELEASE * (sign === 1 ? near : far));
         }
       }
       if (emitted === pairs && disrupted) {

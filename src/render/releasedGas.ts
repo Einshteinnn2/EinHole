@@ -1,6 +1,12 @@
-import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, type ParticlePool } from '../physics/particlePool.ts';
+import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, RELEASE, type ParticlePool } from '../physics/particlePool.ts';
 
-interface Cloud { n: number; x: number; y: number; z: number; square: number; start: number; heat: number }
+interface Cloud {
+  n: number; x: number; y: number; z: number; square: number; start: number; heat: number;
+  radius: number; temp: number;
+}
+
+// One key for a release: the body and the moment (ages stay far below 1e6).
+const releaseKey = (p: ParticlePool, i: number) => p.release[RELEASE * i + 5] * 1e6 + p.age[i];
 
 /**
  * How far each release of stripped gas has expanded. Parcels released together
@@ -14,16 +20,20 @@ export class ReleasedGas {
   private readonly clouds = new Map<number, Cloud>();
 
   /** Returns the largest release, or null when no stripped gas is left. */
-  measure(p: ParticlePool): { x: number; y: number; z: number; heat: number } | null {
+  measure(p: ParticlePool): Readonly<Cloud> | null {
     this.clouds.clear();
     for (let i = 0; i < p.count; i++) {
-      const radius = p.release[4 * i + 3];
+      const radius = p.release[RELEASE * i + 3];
       if ((p.flags[i] & PARTICLE_FLAG_ALIVE) === 0 || (p.flags[i] & PARTICLE_FLAG_TIDAL) === 0 || radius <= 0) continue;
-      let c = this.clouds.get(p.age[i]);
-      if (!c) this.clouds.set(p.age[i], (c = { n: 0, x: 0, y: 0, z: 0, square: 0, start: 0, heat: 0 }));
+      const key = releaseKey(p, i);
+      let c = this.clouds.get(key);
+      if (!c) {
+        const temp = p.release[RELEASE * i + 4];
+        this.clouds.set(key, (c = { n: 0, x: 0, y: 0, z: 0, square: 0, start: 0, heat: 0, radius, temp }));
+      }
       const x = p.posX[i], y = p.posY[i], z = p.posZ[i];
       c.n++; c.x += x; c.y += y; c.z += z; c.square += x * x + y * y + z * z;
-      c.start += radius ** 2 * (p.release[4 * i] ** 2 + p.release[4 * i + 1] ** 2 + p.release[4 * i + 2] ** 2);
+      c.start += radius ** 2 * (p.release[RELEASE * i] ** 2 + p.release[RELEASE * i + 1] ** 2 + p.release[RELEASE * i + 2] ** 2);
     }
     let largest: Cloud | null = null;
     for (const c of this.clouds.values()) {
@@ -36,7 +46,7 @@ export class ReleasedGas {
     return largest;
   }
 
-  heat(age: number): number {
-    return this.clouds.get(age)?.heat ?? 0;
+  heat(p: ParticlePool, i: number): number {
+    return this.clouds.get(releaseKey(p, i))?.heat ?? 0;
   }
 }

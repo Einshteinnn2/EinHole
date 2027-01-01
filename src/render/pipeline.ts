@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { PhysicsEngine, ringdown } from '../physics/engine.ts';
-import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from '../physics/particlePool.ts';
+import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, RELEASE } from '../physics/particlePool.ts';
 import { DEBRIS_LIFE, MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
 import {
   AudioModulation,
@@ -45,7 +45,6 @@ const RIPPLE_SECONDS = 3.5;
 export class RelativisticRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera: THREE.PerspectiveCamera;
-  private lastStar: { radius: number; temp: number } | null = null;
   private readonly releases = new ReleasedGas();
   readonly settings: RenderSettings;
 
@@ -82,7 +81,7 @@ export class RelativisticRenderer {
   private readonly particleGasAttr: THREE.BufferAttribute;
   private readonly particleFlagAttr: THREE.BufferAttribute;
   private readonly particleSurfaceAttr = new THREE.BufferAttribute(new Float32Array(3 * MAX_PARTICLES), 3);
-  private readonly particleHeatAttr = new THREE.BufferAttribute(new Float32Array(2 * MAX_PARTICLES), 2);
+  private readonly particleHeatAttr = new THREE.BufferAttribute(new Float32Array(3 * MAX_PARTICLES), 3);
   private readonly particleMaterial: THREE.RawShaderMaterial;
   private readonly particlePoints: THREE.Points;
   /** Same parcels drawn wide and faint: streams and bridges read as gas. */
@@ -303,7 +302,6 @@ export class RelativisticRenderer {
         uDiskSheet: { value: new THREE.Vector2(1, 0) },
         uHalo: { value: 0 },
         uGrainTime: { value: 0 },
-        uStarTemp: { value: 0 },
       },
     });
     // Uniform objects are shared, so one update feeds both passes.
@@ -652,11 +650,11 @@ export class RelativisticRenderer {
   // The light the star's surface scattered does not stop in one frame: it follows
   // the freshly released gas and fades as that gas cools.
   private traceReleasedStar(cloud: ReturnType<ReleasedGas['measure']>): boolean {
-    if (!this.lastStar || !cloud || cloud.heat < 0.05) return false;
+    if (!cloud || cloud.heat < 0.05) return false;
     const u = this.pass1Material.uniforms;
-    u.uStarPosRadius.value.set(cloud.x, cloud.y, cloud.z, this.lastStar.radius);
+    u.uStarPosRadius.value.set(cloud.x, cloud.y, cloud.z, cloud.radius);
     u.uStarAxisStretch.value.set(0, 0, 0, 1);
-    u.uStarVelocityTemp.value.set(0, 0, 0, this.lastStar.temp);
+    u.uStarVelocityTemp.value.set(0, 0, 0, cloud.temp);
     u.uStarGone.value = Math.min(1, Math.max(1e-3, 1 - cloud.heat));
     return true;
   }
@@ -888,8 +886,6 @@ export class RelativisticRenderer {
           p1u.uStarPosRadius.value.set(mesh.position.x, mesh.position.y, mesh.position.z, b.radius);
           p1u.uStarGone.value = 0;
           this.particleMaterial.uniforms.uGrainTime.value = elapsedSec;
-          this.particleMaterial.uniforms.uStarTemp.value = b.colorTemp;
-          this.lastStar = { radius: b.radius, temp: b.colorTemp };
           p1u.uStarAxisStretch.value.copy(mat.uniforms.uTide.value);
           p1u.uStarVelocityTemp.value.set(b.velX, b.velY, b.velZ, b.colorTemp);
         }
@@ -970,9 +966,9 @@ export class RelativisticRenderer {
       gasDst[i3 + 2] = p.age[i];
       flagDst[i] = pFlags[i];
       if (pFlags[i] & PARTICLE_FLAG_TIDAL) {
-        this.particleSurfaceAttr.array.set(p.release.subarray(4 * i, 4 * i + 3), 3 * i);
-        this.particleHeatAttr.array[2 * i] = p.release[4 * i + 3];
-        this.particleHeatAttr.array[2 * i + 1] = this.releases.heat(p.age[i]);
+        const r = RELEASE * i;
+        this.particleSurfaceAttr.array.set(p.release.subarray(r, r + 3), 3 * i);
+        this.particleHeatAttr.array.set([p.release[r + 3], this.releases.heat(p, i), p.release[r + 4]], 3 * i);
       }
       this.particleVelocity[i3] = p.velX[i];
       this.particleVelocity[i3 + 1] = p.velY[i];

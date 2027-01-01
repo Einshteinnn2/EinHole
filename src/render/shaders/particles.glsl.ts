@@ -12,7 +12,7 @@ in vec3 aGas; // temperature, mass and age
 in vec3 aVelocity;
 in float aFlags;
 in vec3 aSurface; // place on the star it left, in star radii
-in vec2 aHeat;    // that radius, and temperature left after expansion (1 = still the surface)
+in vec3 aHeat;    // that radius, temperature left after expansion (1 = still the surface), star's temperature
 
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
@@ -47,7 +47,7 @@ out float vShift; // observed brightness after gravitational redshift and Dopple
 flat out float vHalo;
 flat out float vDepth; // peak optical depth of one debris parcel
 flat out vec3 vSurface; // aSurface in view axes
-flat out vec3 vGrain;   // sprite width in star radii, heat left, photosphere's g
+flat out vec4 vGrain;   // sprite width in star radii, heat left, photosphere's g, star's temperature
 
 // kappa: optical depth times area per unit mass. Stellar gas is very opaque (electron
 // scattering alone, 0.34 cm2/g, gives a star's debris stream tau >> 1), so the stream has
@@ -66,7 +66,7 @@ void main() {
   vHalo = uHalo;
   vStreak = vec2(1.0, 0.0);
   vSurface = vec3(0.0);
-  vGrain = vec3(0.0);
+  vGrain = vec4(0.0);
   vAge = aGas.z;
   vAlive = mod(aFlags, 2.0);
   vTidal = step(1.5, aFlags);
@@ -219,7 +219,7 @@ void main() {
       float moving = sqrt(1.0 - dot(beta, beta)) / (1.0 - dot(beta, normalize(uCamPos - worldPos)));
       g = mix(1.0, lapse * moving / cameraLapse, uDopplerStrength);
     }
-    vGrain = vec3(gl_PointSize / (pxPerUnit * max(aHeat.x, 1e-4)), aHeat.y, g);
+    vGrain = vec4(gl_PointSize / (pxPerUnit * max(aHeat.x, 1e-4)), aHeat.y, g, aHeat.z);
   }
   if (uHalo > 0.5) {
     if (vTidal > 0.5 || uBhCount == 0 || vKind != 0 || (gl_VertexID / int(vWeight)) % 5 != 0) {
@@ -256,11 +256,10 @@ in float vShift;
 flat in float vHalo;
 flat in float vDepth;
 flat in vec3 vSurface;
-flat in vec3 vGrain;
+flat in vec4 vGrain;
 
 uniform mat4 modelViewMatrix;
 uniform float uGrainTime; // the star's surface clock when it last stood whole
-uniform float uStarTemp;  // and its surface temperature
 
 ${NOISE3D}
 
@@ -336,11 +335,11 @@ void main() {
       float g = vGrain.z;
       float beam = g * g * g;
       float light = 1.3 * beam / (1.0 + 0.4 * beam);
-      vec3 surface = blackbodyRGB(uStarTemp * g * (0.79 + 0.21 * mu + 0.19 * granules))
+      vec3 surface = blackbodyRGB(vGrain.w * g * (0.79 + 0.21 * mu + 0.19 * granules))
         * (1.25 * light * (0.08 + 0.92 * mu) * exp2(2.6 * granules));
       // The corona light that lies in front of the disc (the photosphere pass
       // adds the same), which this opaque gas would otherwise cover.
-      surface += blackbodyRGB(uStarTemp * 1.25) * 0.10 / (1.0 + 0.3 * dot(spot, spot));
+      surface += blackbodyRGB(vGrain.w * 1.25) * 0.10 / (1.0 + 0.3 * dot(spot, spot));
       source = mix(source, surface, heat);
     }
     outColor = debrisLight(tau, source);
