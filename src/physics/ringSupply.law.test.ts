@@ -12,7 +12,7 @@
  * Source: https://doi.org/10.1093/mnras/stt1787
  */
 import { describe, expect, it } from 'vitest';
-import { loadScenePreset } from '../scenes/presets.ts';
+import { loadScenePreset, SCENE_PRESETS, SUPPLIED_SCENES } from '../scenes/presets.ts';
 import { PhysicsEngine } from './engine.ts';
 
 const COUNT = 2000;
@@ -116,6 +116,17 @@ describe('Gas supply of the common ring', () => {
     p.velX[0] = one.velX; p.velY[0] = one.velY; p.velZ[0] = one.velZ;
     engine.update(1 / 60);
     expect(p.aliveCount).toBeLessThan(before);
+  });
+
+  // The app takes its default of the external supply from this list.
+  it('is on by default in the scenes with a ring and in the central hole scene only', () => {
+    const ringed = SCENE_PRESETS.filter(({ id }) => {
+      const engine = new PhysicsEngine();
+      loadScenePreset(engine, id, 200);
+      return engine.ringSupply > 0;
+    }).map(({ id }) => id);
+    expect(ringed).toEqual(['binary', 'merger']);
+    expect([...SUPPLIED_SCENES].sort()).toEqual(['binary', 'gargantua', 'merger']);
   });
 
   it('ends with the pair: a hole added after the merger gets no ring', () => {

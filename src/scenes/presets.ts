@@ -14,6 +14,9 @@ export interface ScenePresetInfo {
   defaultCameraTarget: [number, number, number];
 }
 
+/** Scenes that start with the external gas supply on: the central hole and the two with a ring. */
+export const SUPPLIED_SCENES: readonly ScenePresetId[] = ['gargantua', 'binary', 'merger'];
+
 export const SCENE_PRESETS: readonly ScenePresetInfo[] = [
   {
     id: 'gargantua',
