@@ -132,8 +132,24 @@ try {
         }
         assert.fail('A paused scene does not stand still');
       };
-      for (const id of ['detail', 'density', 'temp', 'doppler', 'bloom', 'nebula', 'stars', 'fov', 'mass']) {
-        await changes(id, picture, 'change the picture');
+      // The largest difference of one colour, 0 to 255. A paused scene settles by 1 or 2 on its own.
+      const difference = (a, b) => page.evaluate(async (shots) => {
+        const [x, y] = await Promise.all(shots.map(async (shot) => {
+          const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot}`)).blob());
+          const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+          context.drawImage(image, 0, 0);
+          return context.getImageData(0, 0, image.width, image.height).data;
+        }));
+        return x.reduce((most, value, i) => Math.max(most, Math.abs(value - y[i])), 0);
+      }, [a, b]);
+      // Nothing is put back: the picture after one setting is the picture before the next.
+      // Detail takes a small step, because software WebGL pays for every pixel.
+      let last = await picture();
+      for (const [id, value] of [['bloom'], ['detail', '0.6'], ['density'], ['temp'], ['doppler'], ['nebula'], ['stars'], ['fov'], ['mass']]) {
+        await set(id, value);
+        const next = await picture();
+        assert(await difference(last, next) > 3, `${id} does not change the picture`);
+        last = next;
       }
       // A scene without a black hole keeps its settings in place, off, with the reason.
       await page.locator('[data-open="scenes"]').click();
