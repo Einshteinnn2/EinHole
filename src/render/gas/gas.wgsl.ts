@@ -247,6 +247,33 @@ fn ringGas(id: u32) -> Parcel {
   parcels[id.x] = p;
 }`;
 
+/** The user's impulse, by the law of engine.applyImpulse (gasImpulse.law.test.ts). */
+export const IMPULSE = /* wgsl */ `
+struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
+struct Impulse {
+  at: vec4f,                  // centre, radius
+  direction: vec4f,           // unit direction, strength
+  axis: vec4f,                // unit swirl axis, mode: 0 directional, 1 attract, 2 repel, 3 swirl
+}
+@group(0) @binding(0) var<storage, read_write> parcels: array<Parcel>;
+@group(0) @binding(1) var<uniform> impulse: Impulse;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= arrayLength(&parcels) || parcels[id.x].alive == 0.0) { return; }
+  let out = parcels[id.x].pos - impulse.at.xyz;
+  let d2 = dot(out, out);
+  if (d2 >= impulse.at.w * impulse.at.w || d2 < 1e-8) { return; }
+  let d = sqrt(d2);
+  let falloff = 1.0 - d / max(impulse.at.w, 1e-4);
+  var way = impulse.direction.xyz;
+  if (impulse.axis.w > 2.5) {
+    let turn = cross(impulse.axis.xyz, out);
+    way = turn / max(length(turn), 1e-9);
+  } else if (impulse.axis.w > 0.5) {
+    way = out / d * select(-1.0, 1.0, impulse.axis.w > 1.5);
+  }
+  parcels[id.x].vel += way * impulse.direction.w * falloff * falloff;
+}`;
+
 /** Doppler factor of gas with velocity beta (in c), seen along `sight`, faded in by strength. */
 export const SEEN_SHIFT = /* wgsl */ `
 fn seenShift(beta: vec3f, sight: vec3f, strength: f32) -> f32 {
@@ -311,6 +338,12 @@ fn lensed(world: vec3f) -> vec3f {
   return result;
 }
 
+// The shadows come first, one for each hole. A star or a planet behind them is seen shifted.
+fn occluder(i: u32) -> vec3f {
+  if (i < u32(view.camera.w)) { return view.occluders[i].xyz; }
+  return lensed(view.occluders[i].xyz);
+}
+
 ${SEEN_SHIFT}
 
 @vertex fn vs(@builtin(vertex_index) k: u32, @builtin(instance_index) n: u32) -> Out {
@@ -322,7 +355,7 @@ ${SEEN_SHIFT}
   // Hidden behind a horizon's shadow, a star or a planet.
   let ray = world - view.camera.xyz;
   for (var i = 0u; i < u32(view.extra.y); i++) {
-    let centre = view.occluders[i].xyz - view.camera.xyz;
+    let centre = occluder(i) - view.camera.xyz;
     let t = dot(centre, ray) / max(dot(ray, ray), 1e-6);
     if (t > 0.0 && t < 1.0 && length(centre - ray * t) < view.occluders[i].w) { return out; }
   }
@@ -376,7 +409,7 @@ ${SEEN_SHIFT}
   // The shadow, star or planet in front that this point reaches over the most.
   var most = 0.0;
   for (var i = 0u; i < u32(view.extra.y); i++) {
-    let centre = view.occluders[i].xyz - view.camera.xyz;
+    let centre = occluder(i) - view.camera.xyz;
     let t = dot(centre, ray) / max(dot(ray, ray), 1e-6);
     // The point's world radius at the depth of the body, not of the parcel.
     let over = view.occluders[i].w + max(t, 0.0) * reach * clip.w / focal

@@ -1,6 +1,6 @@
 /// <reference types="@webgpu/types" />
-import { DONOR_RATE, MAX_MASSIVE_BODIES } from '../../physics/types.ts';
-import { CELLS, CLEAR, DEPOSIT, DRAW, FIELD, MOVE, PARAMS_BYTES, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
+import { DONOR_RATE, MAX_MASSIVE_BODIES, type ImpulseParams } from '../../physics/types.ts';
+import { CELLS, CLEAR, DEPOSIT, DRAW, FIELD, IMPULSE, MOVE, PARAMS_BYTES, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
 import { FEWEST, FULL, GAS_STRIDE } from './seed.ts';
 
 
@@ -38,6 +38,8 @@ export interface GasModel { newtonian: boolean; viscosity: number; pressure?: nu
 
 /** Longest gravity substep in simulated seconds. */
 const SUBSTEP = 0.02;
+/** Mode numbers of the IMPULSE shader. */
+const MODES = { directional: 0, attract: 1, repel: 2, swirl: 3 } as const;
 
 /** The gas medium on the graphics card. Physics in gas.wgsl.ts. */
 export class GpuGas {
@@ -56,6 +58,8 @@ export class GpuGas {
   private readonly due: GPUBuffer;
   private donorDue = 0;
   private drawGroup: GPUBindGroup | null = null;
+  private readonly kick: GPUBuffer;
+  private kickGroup: GPUBindGroup | null = null;
   private light: GPUTexture | null = null;
   private lightGroup: GPUBindGroup | null = null;
   private context: GPUCanvasContext | null = null;
@@ -65,10 +69,12 @@ export class GpuGas {
     private readonly compute: GPUComputePipeline[],
     private readonly draw: GPURenderPipeline,
     private readonly tonemap: GPURenderPipeline,
+    private readonly push: GPUComputePipeline,
     private readonly canvas: HTMLCanvasElement | null,
   ) {
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
     this.params = buffer(PARAMS_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.kick = buffer(48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.view = buffer(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.due = buffer(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     this.mass = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
@@ -89,6 +95,7 @@ export class GpuGas {
       const module = (code: string) => device.createShaderModule({ code });
       const compute = await Promise.all([CLEAR, DEPOSIT, FIELD, POTENTIAL, MOVE].map((code) =>
         device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(code) } })));
+      const push = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(IMPULSE) } });
       const drawModule = module(DRAW);
       const add: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one' };
       const draw = await device.createRenderPipelineAsync({
@@ -102,7 +109,7 @@ export class GpuGas {
         vertex: { module: tone },
         fragment: { module: tone, targets: [{ format: navigator.gpu.getPreferredCanvasFormat() }] },
       });
-      const gas = new GpuGas(device, compute, draw, tonemap, canvas);
+      const gas = new GpuGas(device, compute, draw, tonemap, push, canvas);
       // Without a surface to draw on, the old gas has to stay.
       if (!canvas || gas.context) return gas;
       gas.destroy();
@@ -139,6 +146,7 @@ export class GpuGas {
         bind(move, this.potential, this.parcels, this.params, this.due),
       ];
       this.drawGroup = bind(this.draw, this.parcels, this.view, this.field);
+      this.kickGroup = bind(this.push, this.parcels, this.kick);
     }
     this.device.queue.writeBuffer(this.parcels!, 0, data);
     this.fresh = true;
@@ -189,6 +197,24 @@ export class GpuGas {
       pass.setBindGroup(0, this.groups[i]);
       pass.dispatchWorkgroups(Math.ceil(items[i] / 64));
     });
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  /** The user's push, at once: a paused scene takes it too. */
+  impulse(p: ImpulseParams): void {
+    if (!this.parcels) return;
+    const unit = (x = 0, y = 0, z = 0): [number, number, number] => {
+      const length = Math.hypot(x, y, z) || 1;
+      return [x / length, y / length, z / length];
+    };
+    this.device.queue.writeBuffer(this.kick, 0, new Float32Array([p.x, p.y, p.z, p.radius,
+      ...unit(p.dirX, p.dirY, p.dirZ), p.strength, ...unit(p.axisX, p.axisY ?? 1, p.axisZ), MODES[p.mode]]));
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(this.push);
+    pass.setBindGroup(0, this.kickGroup!);
+    pass.dispatchWorkgroups(Math.ceil(this.count / 64));
     pass.end();
     this.device.queue.submit([encoder.finish()]);
   }

@@ -2,7 +2,7 @@
  * Pass 2: 3D N-Body Test Particles with Analytical Gravitational Lensing
  * and Event Horizon Depth Occlusion against Pass 1 MRT depth buffer.
  */
-import { STAR_LIGHT_GLSL } from './geodesicRaymarch.glsl.ts';
+import { PLANET_LIGHT_GLSL, STAR_LIGHT_GLSL } from './geodesicRaymarch.glsl.ts';
 export const PARTICLES_VERT = /* glsl */ `// GLSL ES 3.00 (#version 300 es via THREE.GLSL3)
 precision highp float;
 
@@ -376,11 +376,8 @@ uniform vec3 uCamPos;
 uniform float uTempK;
 uniform float uIsStar;
 uniform vec3 uBeta;          // velocity of the star as a share of the speed of light
-uniform vec4 uHole;          // the hole of a one-hole scene: xyz and rs (0: none)
 uniform float uDopplerStrength;
 uniform sampler2D uMap;      // surface albedo of this planet
-uniform vec4 uLight[4];      // xyz = light source, w = its black body temperature (0 = off)
-uniform vec4 uLightPower;
 
 in vec2 vUv;
 in vec3 vNormalWorld;
@@ -407,11 +404,7 @@ vec3 blackbodyRGB(float tempK) {
 }
 
 ${STAR_LIGHT_GLSL}
-// Lambert's law: a surface element shows this part of what falls on it, from any direction.
-float lambert(vec3 n, vec3 toLight) {
-  return max(dot(n, toLight), 0.0);
-}
-
+${PLANET_LIGHT_GLSL}
 void main() {
   vec2 screenUv = gl_FragCoord.xy / uResolution;
   vec4 horizonSample = texture(uHorizonDepth, screenUv);
@@ -424,30 +417,21 @@ void main() {
 
   if (uIsStar > 0.5) {
     // The law of the traced star, at rest: granules are far below a pixel, so no grain.
-    // The shift of the traced star (geodesicRaymarch.glsl.ts), along a straight ray.
+    // The shift of the traced star (geodesicRaymarch.glsl.ts), along a straight ray: meshes
+    // are drawn only where there is no hole.
     vec3 beta = uBeta / max(1.0, length(uBeta) / 0.95);
     float shift = sqrt(1.0 - dot(beta, beta)) / (1.0 - dot(viewDir, beta));
-    float lapse = sqrt(max(0.0, 1.0 - uHole.w / max(length(vWorldPos - uHole.xyz), 1e-4)));
-    float cameraLapse = sqrt(max(1e-7, 1.0 - uHole.w / max(length(uCamPos - uHole.xyz), 1e-4)));
-    float g = mix(1.0, lapse * shift / cameraLapse, uDopplerStrength);
+    float g = mix(1.0, shift, uDopplerStrength);
     float zone = gravityDarkening(dot(uTide.xyz, normalize(vMaterial)), uTide.w, uTempK);
     vec3 col = starColour(uTempK, g, zone, limbDarkening(ndotv));
     // Alpha is the surface's light, for the glare (postprocess.glsl.ts).
     outColor = vec4(col, max(col.r, max(col.g, col.b)));
   } else {
-    // A planet only reflects: disk and star light by Lambert's law, so day and night
-    // follow the sources and the night side is dark. Brightness is not dimmed with
-    // distance: a far planet would be black at this exposure.
     vec3 n = normalize(vNormalWorld);
-    vec3 light = vec3(0.0);
-    for (int i = 0; i < 4; i++) {
-      if (uLight[i].w <= 0.0) continue;
-      light += blackbodyRGB(uLight[i].w) * uLightPower[i] * lambert(n, normalize(uLight[i].xyz - vWorldPos));
-    }
     // Coverage of the edge pixel smooths the outline of a small disk.
     float edge = sqrt(max(1.0 - ndotv * ndotv, 0.0));
     float alpha = clamp((1.0 - edge) / max(fwidth(edge), 1e-5), 0.0, 1.0);
-    outColor = vec4(texture(uMap, vUv).rgb * light * 1.25, alpha);
+    outColor = vec4(planetColour(texture(uMap, vUv).rgb, n, vWorldPos), alpha);
   }
 }
 `;
