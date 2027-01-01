@@ -126,6 +126,10 @@ try {
       assert.equal(await page.getByText('крок').count(), 0, 'A step item is back');
       assert.deepEqual(await page.locator('.hud-actions button').evaluateAll((all) => all.map((b) => b.id || b.dataset.open)),
         ['btn-music', 'tracks', 'menu']);
+      // The audio block stands alone: nothing of the scene or the menu is inside it, and the light is its own.
+      assert.deepEqual(await page.locator('.hud-audio button').evaluateAll((all) => all.map((b) => b.id || b.dataset.open)),
+        ['btn-music', 'tracks']);
+      assert.equal(await page.locator('.hud-audio #sound-glow').count(), 1, 'The light is not behind the audio block');
 
       // A still camera: pause, end the fly-in with one wheel step, wait until it settles.
       const distance = async () => parseFloat(await page.locator('#tel-distance').textContent());
@@ -234,7 +238,8 @@ try {
       const size = page.viewportSize();
       for (const view of phone ? [size, { width: 360, height: 640 }] : [size]) {
         await page.setViewportSize(view);
-        for (const sheet of ['scenes', 'camera', 'create', 'settings', 'menu', 'tracks']) {
+        for (const sheet of ['scenes', 'camera', 'create', 'settings', 'menu', 'tracks', 'telemetry']) {
+          if (sheet === 'telemetry') await page.locator('#hud-root [data-open="menu"]').click();
           await page.locator(`#hud-root [data-open="${sheet}"]`).first().click();
           const panel = page.locator(`[data-sheet="${sheet}"]`);
           await still(`[data-sheet="${sheet}"]`);
@@ -248,12 +253,34 @@ try {
           await page.keyboard.press('Tab');
           await box.waitFor({ state: 'visible' });
           await still('.sound');
+          assert.deepEqual(await panel.locator('button:visible').evaluateAll((all) => all.filter((b) => b.scrollHeight > b.clientHeight + 1).map((b) => b.textContent.trim())),
+            [], `${name}: text spills out of a button in ${sheet}`);
+          // What does not fit is announced, and the arrow goes away at the end.
+          const clipped = await panel.evaluate((el) => {
+            const body = el.querySelector('.sheet-body, .panel-body, .telemetry-grid');
+            return body ? body.scrollHeight - body.clientHeight > 2 : false;
+          });
+          await page.locator(`[data-sheet="${sheet}"]${clipped ? '.more' : ':not(.more)'}`).waitFor();
+          if (clipped) {
+            await panel.evaluate((el) => { el.querySelector('.sheet-body, .panel-body, .telemetry-grid').scrollTop = 1e4; });
+            await page.locator(`[data-sheet="${sheet}"]:not(.more)`).waitFor();
+          }
           await panel.locator('[data-close-sheet]').click({ trial: true });
           const volumeLeft = await box.evaluate((el) => el.getBoundingClientRect().left);
           assert(volumeLeft >= 0, `${name}: the volume starts ${volumeLeft}px off the screen`);
           await panel.locator('[data-close-sheet]').click();
         }
       }
+      // The card of a body, opened by a press on the hole, leaves the hole in view too.
+      if (phone) await page.setViewportSize({ width: 360, height: 640 });
+      const centre = page.viewportSize();
+      if (phone) await page.touchscreen.tap(centre.width / 2, centre.height / 2);
+      else await page.mouse.click(centre.width / 2, centre.height / 2);
+      await page.locator('#body-inspector').waitFor();
+      await still('#body-inspector');
+      const card = await page.locator('#body-inspector').evaluate((el) => el.getBoundingClientRect().toJSON());
+      assert(card.right < centre.width / 2 - 36 || card.top > centre.height / 2 + 36, `${name}: the body card hides the black hole (${JSON.stringify(card)})`);
+      await page.locator('#btn-insp-close').click();
       await page.setViewportSize(size);
       // Buttons are large enough for a finger.
       if (phone) assert.deepEqual(await page.locator('.hud-actions button, .hud-timebar button, .dock-button')

@@ -194,6 +194,7 @@ export class HudController {
       <button class="btn icon-only hud-reveal-pill" id="btn-reveal-hud" aria-label="Показати інтерфейс" title="Показати інтерфейс (H)">${ICONS.eye}</button>
       <header class="hud-topbar">
         <div class="hud-actions">
+          <div class="hud-box hud-audio" role="group" aria-label="Звук">
           <div class="sound" data-sound>
             <button class="btn icon-only" type="button" id="btn-music" aria-controls="sound-box"></button>
             <div class="sound-box" id="sound-box" role="group" aria-label="Гучність">
@@ -202,9 +203,12 @@ export class HudController {
             </div>
           </div>
           <button class="btn icon-only" type="button" data-sound data-open="tracks" aria-controls="sheet-tracks" aria-label="Треки" title="Треки">${ICONS.tracks}</button>
+          <div class="sound-glow" id="sound-glow" aria-hidden="true"><i></i></div>
+          </div>
+          <div class="hud-box">
           <button class="btn icon-only" type="button" data-open="menu" aria-controls="sheet-menu" aria-label="Меню" title="Меню">${ICONS.more}</button>
+          </div>
         </div>
-        <div class="sound-glow" id="sound-glow" aria-hidden="true"><i></i></div>
       </header>
       <section class="hud-sheet sheet-top" id="sheet-tracks" data-sheet="tracks" data-sound aria-label="Треки" hidden>
         <div class="sheet-header seek">
@@ -650,6 +654,7 @@ export class HudController {
     this.q('#btn-cancel-placement').addEventListener('click', () => this.setTool('inspect'));
 
     this.bindSound();
+    this.bindScrollCue();
 
     // Presets (localStorage + JSON export/import)
     this.q('#btn-preset-save').addEventListener('click', () => this.saveCurrentPreset());
@@ -678,6 +683,23 @@ export class HudController {
       status.hidden = false;
     }
     this.syncSound();
+  }
+
+  /** Marks an open panel that has more below: a scrollbar cannot be counted on, phones hide it. */
+  private bindScrollCue(): void {
+    const { signal } = this.soundEvents;
+    // Capture: a panel's scroll and a summary's toggle do not bubble.
+    for (const type of ['scroll', 'click', 'toggle']) this.root.addEventListener(type, () => this.markClipped(), { capture: true, signal });
+    window.addEventListener('resize', () => this.markClipped(), { signal });
+  }
+
+  private markClipped(): void {
+    requestAnimationFrame(() => {
+      this.root.querySelectorAll<HTMLElement>('.hud-sheet:not([hidden])').forEach((sheet) => {
+        const body = sheet.querySelector<HTMLElement>('.sheet-body, .panel-body, .telemetry-grid');
+        if (body) sheet.classList.toggle('more', body.scrollHeight - body.clientHeight - body.scrollTop > 2);
+      });
+    });
   }
 
   private bindSound(): void {
@@ -785,7 +807,7 @@ export class HudController {
     }, delay);
   }
 
-  /** A faint light under the sound control that follows the loudness of the signal. */
+  /** A light behind the audio block: it says where the music comes from and follows its loudness. */
   private glow(playing: boolean): void {
     this.elGlow.classList.toggle('on', playing);
     if (!playing || this.glowFrame || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -796,9 +818,9 @@ export class HudController {
       this.glowFrame = requestAnimationFrame(step);
       if (now - last < 33) return;
       last = now;
-      const target = Math.min(1, this.music.level() * 4);
-      // Slow rise and slower fall: it breathes, it does not flicker.
-      this.glowLevel += (target - this.glowLevel) * (target > this.glowLevel ? 0.12 : 0.05);
+      const target = Math.min(1, this.music.level() * 4.5);
+      // A quick rise and a slow fall: a pulse, not a flicker.
+      this.glowLevel += (target - this.glowLevel) * (target > this.glowLevel ? 0.3 : 0.08);
       this.elGlow.style.setProperty('--level', this.glowLevel.toFixed(3));
     };
     this.glowFrame = requestAnimationFrame(step);
@@ -960,6 +982,7 @@ export class HudController {
 
   updateTelemetry(fps: number): void {
     const metrics = this.engine.computeMetrics();
+    this.markClipped();
     const slow = this.timeRate.read(this.engine.simTime, performance.now(), this.engine.config.timeScale, this.paused);
     const readout = this.q('#val-timescale');
     readout.hidden = !slow;
