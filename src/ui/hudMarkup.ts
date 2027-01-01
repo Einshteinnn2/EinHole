@@ -17,10 +17,10 @@ export const ICONS = {
   reset: '<svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 1.5 6M4 5v6h6"/></svg>',
   sliders: '<svg viewBox="0 0 24 24"><path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>',
   eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3-6 10-6 10 6 10 6-3 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>',
+  eyeOff: '<svg viewBox="0 0 24 24"><path d="M2 12s3-6 10-6 10 6 10 6-3 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/><path d="m4 4 16 16"/></svg>',
   scenes: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="m5 16 5-5 4 4 2-2 3 3"/><path d="M15 9h.01"/></svg>',
   camera: '<svg viewBox="0 0 24 24"><path d="M3 9V5h4m10 0h4v4m0 6v4h-4M7 19H3v-4"/><circle cx="12" cy="12" r="3"/></svg>',
   create: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M8.5 12h7M12 8.5v7"/></svg>',
-  more: '<svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="2.8"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></svg>',
   star: '<svg viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></svg>',
   planet: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M7 14c3 1 8 1 11-3"/></svg>',
@@ -44,7 +44,7 @@ const CAMERAS: Record<CameraMode, string> = {
   static: 'Нерухома',
   cinematic: 'Автопілот',
 };
-export type Sheet = 'scenes' | 'camera' | 'create' | 'settings' | 'telemetry' | 'menu' | 'tracks';
+export type Sheet = 'scenes' | 'camera' | 'create' | 'settings' | 'telemetry' | 'tracks';
 
 function sheetHeader(id: Sheet, title: string): string {
   return `<div class="sheet-header"><h2 id="title-${id}">${title}</h2>
@@ -57,6 +57,7 @@ export function hudMarkup(r: RelativisticRenderer['settings'], p: PhysicsEngine[
   return `
       <button class="btn icon-only hud-reveal-pill" id="btn-reveal-hud" aria-label="Показати інтерфейс" title="Показати інтерфейс (H)">${ICONS.eye}</button>
       <header class="hud-topbar">
+        <div class="brand-mark">${ICONS.brand}<span>EinHole</span></div>
         <div class="hud-actions">
           <div class="hud-box hud-audio" role="group" aria-label="Звук">
           <div class="sound" data-sound>
@@ -68,9 +69,6 @@ export function hudMarkup(r: RelativisticRenderer['settings'], p: PhysicsEngine[
           </div>
           <button class="btn icon-only" type="button" data-sound data-open="tracks" aria-controls="sheet-tracks" aria-label="Треки" title="Треки">${ICONS.tracks}</button>
           <div class="sound-glow" id="sound-glow" aria-hidden="true"><i></i></div>
-          </div>
-          <div class="hud-box">
-          <button class="btn icon-only" type="button" data-open="menu" aria-controls="sheet-menu" aria-label="Меню" title="Меню">${ICONS.more}</button>
           </div>
         </div>
       </header>
@@ -86,7 +84,7 @@ export function hudMarkup(r: RelativisticRenderer['settings'], p: PhysicsEngine[
           ${TRACKS.map((t, i) => `<button class="btn choice" type="button" data-track="${i}" aria-pressed="false">${t.title}</button>`).join('')}
         </div>
       </section>
-      <section class="hud-sheet sheet-top" id="sheet-telemetry" data-sheet="telemetry" aria-labelledby="title-telemetry" hidden>
+      <section class="hud-sheet dock-sheet" id="sheet-telemetry" data-sheet="telemetry" aria-labelledby="title-telemetry" hidden>
         ${sheetHeader('telemetry', 'Телеметрія')}
         <dl class="telemetry-grid">
           <div class="metric-item"><dt>Кадрів за секунду</dt><dd><span class="metric-value" id="tel-fps">—</span></dd></div>
@@ -97,13 +95,6 @@ export function hudMarkup(r: RelativisticRenderer['settings'], p: PhysicsEngine[
           <div class="metric-item"><dt>Маса ЧД · захоплено</dt><dd id="tel-mass">—</dd></div>
           <div class="metric-item"><dt>Відстань · межа</dt><dd id="tel-distance">—</dd></div>
         </dl>
-      </section>
-      <section class="hud-sheet sheet-top" id="sheet-menu" data-sheet="menu" aria-labelledby="title-menu" hidden>
-        ${sheetHeader('menu', 'Меню')}
-        <div class="sheet-body">
-          <button class="btn choice" id="btn-hide-hud" title="Приховати інтерфейс (H)">${ICONS.eye} Приховати інтерфейс</button>
-          <button class="btn choice" type="button" data-open="telemetry" aria-controls="sheet-telemetry">${ICONS.pulse} Телеметрія</button>
-        </div>
       </section>
       <aside class="hud-sheet settings-sheet" id="settings-panel" data-sheet="settings" aria-labelledby="title-settings" hidden>
         ${sheetHeader('settings', 'Налаштування')}
@@ -298,6 +289,8 @@ export function hudMarkup(r: RelativisticRenderer['settings'], p: PhysicsEngine[
         <button class="btn dock-button" data-open="camera" aria-controls="sheet-camera" aria-label="Камера" title="Камера">${ICONS.camera}</button>
         <button class="btn dock-button" data-open="create" aria-controls="sheet-create" aria-label="Створити" title="Створити">${ICONS.create}</button>
         <button class="btn dock-button" data-open="settings" aria-controls="settings-panel" aria-label="Налаштування" title="Налаштування">${ICONS.sliders}</button>
+        <button class="btn dock-button" data-open="telemetry" aria-controls="sheet-telemetry" aria-label="Телеметрія" title="Телеметрія">${ICONS.pulse}</button>
+        <button class="btn dock-button" type="button" id="btn-hide-hud" aria-label="Приховати інтерфейс" title="Приховати інтерфейс (H)">${ICONS.eyeOff}</button>
       </nav>
     `;
 }

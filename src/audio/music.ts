@@ -2,11 +2,16 @@ import { DEFAULT_MUFFLE, DEFAULT_VOLUME, TRACKS } from './tracks.ts';
 
 /** The built-in playlist: quiet, muffled, silent while the scene is paused. */
 export class MusicPlayer {
+  /** `order` is the turn of every track: the first plays first, then round again. */
+  private readonly order: number[];
+  constructor(order: number[]) {
+    this.order = [...order];
+  }
   private ctx: AudioContext | null = null;
   private active = false;
   private audioEl: HTMLAudioElement | null = null;
   private mediaNode: MediaElementAudioSourceNode | null = null;
-  /** Position in the playlist; -1 before the first load. */
+  /** The loaded song's place in the playlist; -1 before the first load. */
   track = -1;
   onTrackChange: (() => void) | null = null;
   private filter: BiquadFilterNode | null = null;
@@ -32,7 +37,7 @@ export class MusicPlayer {
       this.audioEl.crossOrigin = 'anonymous';
       for (const type of ['timeupdate', 'durationchange', 'emptied']) this.audioEl.addEventListener(type, () => this.onTimeChange?.());
       this.audioEl.addEventListener('ended', () => {
-        this.loadTrack(this.track + 1);
+        this.loadTrack(this.order[(this.order.indexOf(this.track) + 1) % this.order.length]);
         void this.audioEl?.play();
       });
       // A pause from outside the page: headphones, a call, the media notification.
@@ -52,7 +57,14 @@ export class MusicPlayer {
   }
 
   loadTrack(index: number): void {
-    this.track = (index + TRACKS.length) % TRACKS.length;
+    // A song chosen out of turn takes the turn after the current one: none is skipped or heard twice.
+    const from = this.order.indexOf(index);
+    const current = this.order.indexOf(this.track);
+    if (index !== this.track) {
+      this.order.splice(from, 1);
+      this.order.splice(from < current ? current : current + 1, 0, index);
+    }
+    this.track = index;
     const el = this.element();
     el.src = TRACKS[this.track].url;
     this.onTrackChange?.();
@@ -89,7 +101,7 @@ export class MusicPlayer {
   }
 
   async start(): Promise<void> {
-    if (!this.audioEl?.src) this.loadTrack(0);
+    if (!this.audioEl?.src) this.loadTrack(this.order[0]);
     const el = this.element();
     const ctx = this.ensureContext();
     if (!this.mediaNode) {

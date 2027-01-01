@@ -20,7 +20,8 @@ The interface is in Ukrainian. Use these labels to find each control.
 | --- | --- |
 | Toggle the controls | **H** or double-tap the scene in inspect mode |
 | Restart the scene | **Сцени** → **Перезапустити сцену** |
-| View telemetry or hide the panels | **…** at the top right |
+| View telemetry | pulse icon in the bottom bar |
+| Hide the interface, bring it back | crossed eye in the bottom bar, then the eye at the top right |
 | Inspect a body | Cancel any active tool (**Скасувати**), then tap the body |
 | Free flight | **Камера → Вільний політ**, WASD, Q/E, Shift to speed up |
 | Disturb the gas | **Створити → Імпульс для газу → Увімкнути**, then drag |

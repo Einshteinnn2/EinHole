@@ -8,7 +8,9 @@ import { GAS_READY } from './render/gas/gasLayer.ts';
 import { DEFAULT_RENDER_SETTINGS } from './render/types.ts';
 import { CameraController } from './controls/cameraController.ts';
 import { InteractionController } from './controls/interactionController.ts';
+import { shuffle } from 'es-toolkit';
 import { MusicPlayer } from './audio/music.ts';
+import { TRACKS } from './audio/tracks.ts';
 import { HudController } from './ui/hud.ts';
 
 const DEFAULT_TIME_SCALE = 0.35;
@@ -42,7 +44,7 @@ class EinHoleApp {
   private touchMultiGesture = false;
   private readonly touchEventAbort = new AbortController();
 
-  private readonly music = new MusicPlayer();
+  private readonly music = new MusicPlayer(shuffle([...TRACKS.keys()]));
   /** Once the music runs or the user touches the sound control, gestures no longer start it. */
   private soundChosen = false;
 
