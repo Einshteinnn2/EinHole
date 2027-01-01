@@ -238,14 +238,64 @@ try {
       assert.equal((await brand.textContent()).trim(), 'EinHole');
       const mark = await brand.boundingBox();
       assert(mark.x < 40 && mark.y < 40, `${name}: the name is not at the top left (${JSON.stringify(mark)})`);
-      // Hidden, the interface leaves one visible button that brings it back.
-      await press('#btn-hide-hud');
-      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#hud-root > *')]
-        .filter((el) => el.checkVisibility()).map((el) => el.id)), ['btn-reveal-hud']);
-      assert(await page.locator('#btn-reveal-hud').evaluate((el) => Number(getComputedStyle(el).opacity)) >= 0.7,
-        `${name}: the button that shows the interface is faint`);
-      await press('#btn-reveal-hud');
+      // One control, one place: the same point of the screen takes the way in and the way back.
+      const painted = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const point = async (selector) => {
+        const { x, y, width, height } = await page.locator(selector).boundingBox();
+        return [x + width / 2, y + height / 2];
+      };
+      const poke = async (at) => {
+        await painted();
+        await (phone ? page.touchscreen.tap(...at) : page.mouse.click(...at));
+      };
+      const twice = async (selector, state) => {
+        const at = await point(selector);
+        const before = await state();
+        await poke(at);
+        assert.notEqual(await state(), before, `${name}: ${selector} did not act`);
+        await poke(at);
+        assert.equal(await state(), before, `${name}: the same point does not undo ${selector}`);
+      };
+      const shows = (selector) => () => page.locator(selector).evaluate((el) => !el.hidden);
+
+      const eye = page.locator('#btn-hide-hud');
+      const place = await eye.boundingBox();
+      const spot = await point('#btn-hide-hud');
+      await poke(spot);
+      assert.deepEqual(await page.locator('#hud-root button:visible').evaluateAll((all) => all.map((b) => b.id)), ['btn-hide-hud']);
+      assert.deepEqual(await eye.boundingBox(), place, `${name}: the button moved`);
+      assert.equal(await eye.getAttribute('aria-label'), 'Показати інтерфейс');
+      assert(await eye.evaluate((el) => Number(getComputedStyle(el).opacity)) >= 0.7, `${name}: the button that shows the interface is faint`);
+      if (phone) assert(await eye.evaluate((el) => Number(getComputedStyle(el).opacity)) < 1, `${name}: the tap leaves the button lit`);
+      await poke(spot);
+      assert.equal(await eye.getAttribute('aria-label'), 'Приховати інтерфейс');
       await brand.waitFor();
+
+      for (const sheet of ['scenes', 'camera', 'create', 'settings', 'telemetry', 'tracks']) {
+        await twice(`#hud-root [data-open="${sheet}"]`, shows(`[data-sheet="${sheet}"]`));
+      }
+      await twice('#btn-pause', () => page.locator('#btn-pause').innerHTML());
+      await twice('#btn-music', () => page.evaluate(() => window.musicPlaying()));
+      // A tool starts from the create button, and the same button cancels it.
+      const create = await point('#hud-root [data-open="create"]');
+      for (const start of ['[data-create="star"]', '[data-tool="impulse"]']) {
+        await poke(create);
+        if (start.includes('impulse')) await page.locator('.tool-details summary').click();
+        await page.locator(start).click();
+        await page.locator('#placement-banner').waitFor();
+        assert.equal(await page.locator('[data-open="create"]').getAttribute('aria-label'), 'Скасувати');
+        await poke(create);
+        assert(await page.locator('#placement-banner').isHidden(), `${name}: ${start} is not cancelled where it started`);
+        assert(await page.locator('#sheet-create').isHidden(), `${name}: cancel opened the panel again`);
+      }
+      // The later checks read the create panel from its top, with the extra tools folded.
+      await page.evaluate(() => {
+        const toggle = document.querySelector('[data-open="create"]');
+        toggle.click(); // a hidden panel keeps its scroll position
+        document.querySelector('.tool-details').open = false;
+        document.querySelector('#sheet-create .sheet-body, #sheet-create .panel-body').scrollTop = 0;
+        toggle.click();
+      });
       // The audio block stands alone, and the light is its own.
       assert.deepEqual(await page.locator('.hud-audio button').evaluateAll((all) => all.map((b) => b.id || b.dataset.open)),
         ['btn-music', 'tracks']);
@@ -448,6 +498,14 @@ try {
       else await page.mouse.click(centre.width / 2, centre.height / 2);
       await page.locator('#body-inspector').waitFor();
       await still('#body-inspector');
+      // Hidden while a body card is open, the way back is still there.
+      await page.keyboard.press('h');
+      await page.locator('#btn-hide-hud').click({ trial: true });
+      await page.keyboard.press('h');
+      await page.locator('[data-open="create"]').waitFor({ state: 'attached' });
+      if (phone) await page.touchscreen.tap(centre.width / 2, centre.height / 2);
+      else await page.mouse.click(centre.width / 2, centre.height / 2);
+      await page.locator('#body-inspector').waitFor();
       const card = await page.locator('#body-inspector').evaluate((el) => el.getBoundingClientRect().toJSON());
       assert(card.right < centre.width / 2 - 36 || card.top > centre.height / 2 + 36, `${name}: the body card hides the black hole (${JSON.stringify(card)})`);
       await page.locator('#btn-insp-close').click();

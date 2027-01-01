@@ -55,7 +55,6 @@ function sheetHeader(id: Sheet, title: string): string {
 /** The HUD's whole DOM, filled with the values the scene starts with. */
 export function hudMarkup(r: RelativisticRenderer['settings'], p: PhysicsEngine['config'], cameraSpeed: number): string {
   return `
-      <button class="btn icon-only hud-reveal-pill" id="btn-reveal-hud" aria-label="Показати інтерфейс" title="Показати інтерфейс (H)">${ICONS.eye}</button>
       <header class="hud-topbar">
         <div class="brand-mark">${ICONS.brand}<span>EinHole</span></div>
         <div class="hud-actions">
