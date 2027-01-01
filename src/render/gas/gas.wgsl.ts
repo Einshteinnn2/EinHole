@@ -108,6 +108,7 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
 @group(0) @binding(0) var<storage, read> potential: array<f32>;
 @group(0) @binding(1) var<storage, read_write> parcels: array<Parcel>;
 @group(0) @binding(2) var<uniform> params: Params;
+@group(0) @binding(3) var<storage, read_write> due: atomic<i32>; // parcels the donor returns this step
 // PCG hash (Jarzynski & Olano 2020), in [0, 1).
 fn random(n: u32) -> f32 {
   let s = n * 747796405u + 2891336453u;
@@ -152,7 +153,16 @@ fn ringGas(id: u32) -> Parcel {
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.parcels) { return; }
   var p = parcels[id.x];
-  if (p.alive == 0.0) { return; }
+  if (p.alive == 0.0) {
+    // Gas that is already gone comes back at the donor's rate, around the heavier hole or in the ring.
+    if (params.feed > 0.0 && params.holeCount > 0u && atomicSub(&due, 1) > 0) {
+      var heavy = 0u;
+      for (var j = 1u; j < params.holeCount; j++) { if (params.holes[j].w > params.holes[heavy].w) { heavy = j; } }
+      if (params.feed > 1.5 && params.holeCount == 2u) { parcels[id.x] = ringGas(id.x); }
+      else { parcels[id.x] = supplied(id.x, heavy); }
+    }
+    return;
+  }
   var gas = vec3f(0.0);
   let local = p.pos - ORIGIN;
   let base = vec3i(floor(local));
@@ -242,7 +252,10 @@ struct View {
 @group(0) @binding(2) var<storage, read> field: array<vec4f>;
 struct Out { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1) color: vec3f }
 
-// The point-lens image of the particle pass: matter behind a hole arches over it.
+// Where a parcel appears: the null geodesic past each hole (Poutanen 2020, A&A 640 A24,
+// eq. for cos alpha). It raises the far side of a disk over the shadow. The formula fails near
+// alignment, so the weak-field point lens is a floor: the larger of the two is taken. Only
+// the excess over the straight line is applied, so a hole with no mass moves nothing.
 fn lensed(world: vec3f) -> vec3f {
   var result = world;
   for (var i = 0u; i < u32(view.camera.w); i++) {
@@ -251,12 +264,26 @@ fn lensed(world: vec3f) -> vec3f {
     let axis = toHole / max(dl, 1e-5);
     let rel = result - view.camera.xyz;
     let ds = dot(rel, axis);
-    let dls = ds - dl;
-    if (dls <= 0.0) { continue; }
+    if (ds <= 0.0) { continue; }
     let perp = rel - axis * ds;
     let beta = length(perp);
-    let einstein2 = 2.0 * view.holes[i].w * dls * ds / dl;
-    let image = 0.5 * (beta + sqrt(beta * beta + 4.0 * einstein2));
+    let rs = view.holes[i].w;
+    let fromHole = result - view.holes[i].xyz;
+    let r = max(length(fromHole), 1.5 * rs);
+    let u = rs / r;
+    // y = 1 - cos(psi), psi between the parcel and the viewer as seen from the hole.
+    let y = clamp(1.0 + dot(fromHole, axis) / max(length(fromHole), 1e-5), 0.0, 1.98);
+    let x = (1.0 - u) * y * (1.0 + u * u * y * y / 112.0
+      - 2.7182818 * u * y / 100.0 * (log(1.0 - 0.5 * y) + 0.5 * y));
+    let bent = r * sqrt(max(x * (2.0 - x), 0.0) / (1.0 - u));
+    // Only the excess over the straight line bends, seen from the distance of the hole: with
+    // no mass nothing moves, also past the clamp of y.
+    var image = beta + (bent - r * sqrt(y * (2.0 - y))) * ds / dl;
+    let dls = ds - dl;
+    if (dls > 0.0) {
+      let einstein2 = 2.0 * rs * dls * ds / dl;
+      image = max(image, 0.5 * (beta + sqrt(beta * beta + 4.0 * einstein2)));
+    }
     let outward = select(vec3f(0.0, 1.0, 0.0), perp / beta, beta > 1e-4);
     result = view.camera.xyz + axis * ds + outward * image;
   }

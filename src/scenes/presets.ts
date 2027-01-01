@@ -1,5 +1,5 @@
 import type { MassiveBody } from '../physics/types.ts';
-import { PhysicsEngine, createSeededRng } from '../physics/engine.ts';
+import { PhysicsEngine, createSeededRng, DISK_ROOM } from '../physics/engine.ts';
 import { PARTICLE_FLAG_ALIVE } from '../physics/particlePool.ts';
 import { circularOrbitalSpeed, DEFAULT_PARTICLE_COUNT } from '../physics/types.ts';
 import { mainSequenceTemperature } from '../physics/mainSequence.ts';
@@ -295,7 +295,7 @@ export function loadScenePreset(
       engine,
       0,
       // Retain room for both debris streams even at maximum disk resolution.
-      Math.min(clampedCount, Math.floor(0.96 * engine.particles.capacity)),
+      Math.min(clampedCount, Math.floor(DISK_ROOM * engine.particles.capacity)),
       { x: bh.posX, y: bh.posY, z: bh.posZ, vx: bh.velX, vy: bh.velY, vz: bh.velZ, mass: bh.mass, isBH: true },
       [bh.diskNormalX, bh.diskNormalY, bh.diskNormalZ],
       bh.radius * 3.15, // Just outside r_ISCO = 3 R_s

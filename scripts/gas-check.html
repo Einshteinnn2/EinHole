@@ -162,6 +162,9 @@
     out.unfed = await eaten(false);
     out.fed = await eaten(true);
     out.fedLater = stats(await advance(5, [hole], { newtonian: false, viscosity: 0, pressure: 0, feed: true }));
+    // Gas that was gone before the supply is on again returns at the donor's rate, not at once.
+    await eaten(false);
+    out.donor = stats(await advance(10, [hole], { newtonian: false, viscosity: 0, pressure: 0, feed: true }));
     // Gas is swallowed at the marginally bound orbit, 2 r_s = 2.56 (arXiv:0904.0913).
     for (const [key, r] of [['insideMb', 2.4], ['outsideMb', 2.7]]) {
       gas.load(ring(400, 16, 1.28, r));
