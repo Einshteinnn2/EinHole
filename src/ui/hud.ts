@@ -1002,14 +1002,14 @@ export class HudController {
     const slider = this.q('#ctl-timescale') as HTMLInputElement;
     slider.max = String(max);
     slider.parentElement!.style.setProperty('--max', String(max));
+    this.paintRanges();
   }
 
   /** A speed the user asked for ends where this device really gets; a new scene opens it again. */
   private endSpeedAt(end: number): void {
-    this.speedScale(end);
     (this.q('#ctl-timescale') as HTMLInputElement).value = String(end);
+    this.speedScale(end);
     this.engine.config.timeScale = end;
-    this.paintRanges();
   }
 
   updateTelemetry(fps: number): void {
