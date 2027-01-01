@@ -52,9 +52,19 @@ describe('what the gas layer hands the graphics card', () => {
     expect(gas.load.mock.calls[0][0].length).toBe(8_000 * GAS_STRIDE);
   });
 
-  it('a card that cannot carry the gas gets none', async () => {
-    const { gas, layer, engine, measured } = await start(25_000, { fixed: 40 });
+  it('a weak device keeps the fewest parcels, never none, for the whole scene', async () => {
+    const { gas, layer, engine, measured, wait } = await start(25_000, { fixed: 40, per: 200 });
     await measured();
+    for (let i = 0; i < 100; i++, wait(500)) expect(layer.frame(engine, {} as never, [])).toBe(true);
+    expect(gas.load.mock.calls.map(([data]) => data.length / GAS_STRIDE)).toEqual([25_000]);
+    expect(gas.destroy).not.toHaveBeenCalled();
+  });
+
+  it('a browser that cannot run the gas keeps the disk of the CPU', async () => {
+    const { gas, layer, engine, measured } = await start(25_000);
+    gas.read.mockRejectedValue(new Error('no such card'));
+    await measured();
+    // False: the renderer then draws the disk parcels of the CPU.
     expect(layer.frame(engine, {} as never, [])).toBe(false);
     expect(gas.destroy).toHaveBeenCalled();
   });

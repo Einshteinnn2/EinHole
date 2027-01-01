@@ -5,7 +5,9 @@ import { GAS_STRIDE, seedGas } from './seed.ts';
 
 /** Most GPU parcels; four to a CPU parcel, so the particle slider still counts. */
 const PARCELS = 4 * MAX_PARTICLES;
-/** Counts timed on the device, cheapest first; the last that fits stays. */
+/** What the weakest device gets: the gas is always there. Each parcel then carries more mass. */
+const FEWEST = 25_000;
+/** Counts timed on the device, cheapest first; the last that fits stays, else the fewest. */
 const CAPS = [50_000, 100_000, PARCELS];
 /** Longest a frame of gas may take: half of a frame at 30 a second; the scene has the rest. */
 const BUDGET_MS = 16;
@@ -23,7 +25,9 @@ function diskOf(b: MassiveBody): [number, number, number, number] {
 /**
  * The continuous gas of two or more holes, drawn on its own canvas over the
  * scene. The first gas it gets is timed once, unseen: that sets the number of
- * parcels for the whole visit, so a later lag changes nothing.
+ * parcels for the whole visit, so a later lag changes nothing. A slow device
+ * gets fewer parcels, never none; where the browser cannot run the gas, the
+ * CPU disk parcels stay.
  */
 export class GasLayer {
   private gas: GpuGas | null = null;
@@ -110,7 +114,7 @@ export class GasLayer {
   /** Once for a visit: how many parcels fit a frame on this device. */
   private async measure(gas: GpuGas, parcels: Float32Array<ArrayBuffer>, frame: () => void): Promise<void> {
     this.speed = 'measuring';
-    let cap = 0;
+    let cap = FEWEST;
     try {
       for (const count of CAPS) {
         gas.load(parcels.subarray(0, count * GAS_STRIDE));
@@ -128,7 +132,7 @@ export class GasLayer {
         cap = count;
       }
     } catch {
-      // A card that fails here gets no gas.
+      // A browser that cannot run the gas keeps the disk of the CPU.
       cap = 0;
     }
     if (this.gas !== gas) return;

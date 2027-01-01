@@ -42,6 +42,6 @@ describe('gas mass and the number of parcels', () => {
   it('every count a device can get carries the same gas mass', async () => {
     const parcelMass = await card();
     // The counts a device can be given, and what the slider's minimum asks for.
-    for (const count of [200_000, 100_000, 50_000, 8_000]) expect(parcelMass(count) * count).toBeCloseTo(100_000, 0);
+    for (const count of [200_000, 100_000, 50_000, 25_000, 8_000]) expect(parcelMass(count) * count).toBeCloseTo(100_000, 0);
   });
 });
