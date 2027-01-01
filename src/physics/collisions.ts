@@ -9,6 +9,12 @@ const MAX_TEMP = 22000;
 /** A linear flow needs more parcels than it has free terms. */
 const MIN_PARCELS = 6;
 const STRIDE = 22;
+/** Mean of a parcel's own cloud-in-cell weight squared over all places in a cell: (2/3)³. */
+const SELF = 8 / 27;
+/** γ − 1 of a monatomic gas. */
+const ADIABAT = 2 / 3;
+/** Seconds in which squeezed gas radiates the extra heat away. */
+const COOLING = 5;
 
 /**
  * Sticky particles (after Lin & Pringle 1976, a forerunner of SPH). Parcels
@@ -31,6 +37,82 @@ export class GasCollisions {
     this.keys = new Int32Array(3 * capacity);
     this.sum = new Float64Array(STRIDE * capacity);
     this.count = new Int32Array(capacity);
+  }
+
+  /** Mass at the cell centres around the gas: an open hash table, grown once to fit. */
+  private nodeSlot = new Int32Array(SLOTS).fill(-1);
+  private nodeKey = new Int32Array(3 * (SLOTS >> 1));
+  private nodeMass = new Float64Array(SLOTS >> 1);
+  private nodeHash = new Int32Array(SLOTS >> 1);
+  private readonly corner = new Int32Array(8);
+  private readonly weight = new Float64Array(8);
+
+  /**
+   * Compression work: a parcel's temperature factor follows (ρ/ρ_before)^(γ−1),
+   * so squeezed gas heats and the same gas let go cools back. Density is the
+   * cloud-in-cell estimate; the parcel's own share is replaced by its mean, so a
+   * lone parcel does not flicker as it crosses cells.
+   */
+  compress(p: ParticlePool, dt: number): void {
+    const { corner, weight } = this;
+    const { flags, posX, posY, posZ, mass, density, squeeze } = p;
+    let nodes = 0;
+    const spread = (i: number) => {
+      const x = posX[i] / CELL, y = posY[i] / CELL, z = posZ[i] / CELL;
+      const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+      const fx = x - ix, fy = y - iy, fz = z - iz;
+      for (let c = 0; c < 8; c++) {
+        const a = c & 1, b = (c >> 1) & 1, d = c >> 2;
+        weight[c] = (a ? fx : 1 - fx) * (b ? fy : 1 - fy) * (d ? fz : 1 - fz);
+        const u = ix + a, v = iy + b, w = iz + d, mask = this.nodeSlot.length - 1;
+        let h = (Math.imul(u, 73856093) ^ Math.imul(v, 19349663) ^ Math.imul(w, 83492791)) & mask;
+        let node = this.nodeSlot[h];
+        while (node >= 0 && (this.nodeKey[3 * node] !== u || this.nodeKey[3 * node + 1] !== v || this.nodeKey[3 * node + 2] !== w)) {
+          h = (h + 1) & mask;
+          node = this.nodeSlot[h];
+        }
+        if (node < 0) {
+          node = nodes++;
+          this.nodeSlot[h] = node;
+          this.nodeHash[node] = h;
+          this.nodeKey[3 * node] = u;
+          this.nodeKey[3 * node + 1] = v;
+          this.nodeKey[3 * node + 2] = w;
+          this.nodeMass[node] = 0;
+        }
+        corner[c] = node;
+      }
+    };
+    // A parcel touches 8 nodes: grow before the table can fill.
+    const need = 16 * p.count;
+    if (need > this.nodeSlot.length) {
+      const size = 2 ** Math.ceil(Math.log2(need));
+      this.nodeSlot = new Int32Array(size).fill(-1);
+      this.nodeKey = new Int32Array(3 * (size >> 1));
+      this.nodeMass = new Float64Array(size >> 1);
+      this.nodeHash = new Int32Array(size >> 1);
+    }
+    for (let i = 0; i < p.count; i++) {
+      if (!(flags[i] & PARTICLE_FLAG_ALIVE) || !(mass[i] > 0)) continue;
+      spread(i);
+      for (let c = 0; c < 8; c++) this.nodeMass[corner[c]] += weight[c] * mass[i];
+    }
+    const kept = Math.exp(-dt / COOLING);
+    for (let i = 0; i < p.count; i++) {
+      if (!(flags[i] & PARTICLE_FLAG_ALIVE) || !(mass[i] > 0)) continue;
+      spread(i);
+      let rho = 0, self = 0;
+      for (let c = 0; c < 8; c++) {
+        rho += weight[c] * this.nodeMass[corner[c]];
+        self += weight[c] * weight[c];
+      }
+      rho += mass[i] * (SELF - self);
+      let factor = squeeze[i];
+      if (density[i] > 0 && rho > 0) factor *= (rho / density[i]) ** ADIABAT;
+      density[i] = rho;
+      squeeze[i] = 1 + (Math.min(8, Math.max(0.25, factor)) - 1) * kept;
+    }
+    for (let n = 0; n < nodes; n++) this.nodeSlot[this.nodeHash[n]] = -1;
   }
 
   /** `strength` in (0, 1] is the share of relative motion removed now. */

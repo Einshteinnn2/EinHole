@@ -417,6 +417,7 @@ export class PhysicsEngine {
       if (p.count) this.gas.compute(p, this.config.G, this.config.softening);
       // Positions are synchronous here, so neighbours really are neighbours.
       this.collisions.apply(p, 1 - Math.exp(-dt * this.gasStride / COLLISION_TIME));
+      this.collisions.compress(p, dt * this.gasStride);
       this.kickGas(halfDt * this.gasStride);
     }
 
@@ -835,7 +836,7 @@ export class PhysicsEngine {
       // A captured slot can be reused for a new tip in this very step.
       if (isTidal && (flags[i] & PARTICLE_FLAG_ALIVE)) this.tidal[survivingTides++] = i;
       if (heat && p.age[i] > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) {
-        const target = 2800 + proximity * 18000 + (vx * vx + vy * vy + vz * vz) * 450;
+        const target = (2800 + proximity * 18000 + (vx * vx + vy * vy + vz * vz) * 450) * p.squeeze[i];
         p.temp[i] += (Math.min(22000, target) - p.temp[i]) * blend;
       }
     }

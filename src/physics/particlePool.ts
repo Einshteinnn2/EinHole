@@ -28,6 +28,10 @@ export class ParticlePool {
 
   /** Effective radiative temperature in Kelvin (2000 .. 25000) */
   readonly temp: Float32Array;
+  /** Gas density at the parcel at the last gas step; 0 until measured. */
+  readonly density: Float32Array;
+  /** Temperature factor from compression: above 1 squeezed, below 1 expanded. */
+  readonly squeeze: Float32Array;
   /** Small test-particle mass (used for momentum conservation on BH capture) */
   readonly mass: Float32Array;
   /** Particle lifetime in simulation seconds */
@@ -60,6 +64,8 @@ export class ParticlePool {
 
     this.temp = new Float32Array(capacity);
     this.mass = new Float32Array(capacity);
+    this.density = new Float32Array(capacity);
+    this.squeeze = new Float32Array(capacity);
     this.age = new Float32Array(capacity);
     this.flags = new Uint8Array(capacity);
     this.donor = new Int32Array(capacity);
@@ -101,6 +107,8 @@ export class ParticlePool {
     this.accZ[index] = 0;
 
     this.temp[index] = temp;
+    this.density[index] = 0;
+    this.squeeze[index] = 1;
     this.donor[index] = 0;
     this.mass[index] = mass;
     this.age[index] = 0;
