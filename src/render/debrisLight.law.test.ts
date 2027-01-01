@@ -27,6 +27,7 @@ describe('tidal debris light', () => {
         ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', parcel), ...one('vTemp', 10000),
         ...one('vShift', 1), ...one('uOpacity', 1), ...one('uDebrisLife', 20),
         vStreak: { type: '2f' as const, value: [1, 0] },
+        uResolution: { type: '2f' as const, value: [1, 1] },
       },
     }]);
     expect(Math.abs(a - (1 - Math.exp(-parcel)))).toBeLessThan(1e-4); // it absorbs what it covers
