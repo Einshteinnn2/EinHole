@@ -1,8 +1,11 @@
 <!doctype html>
 <meta charset="utf-8">
 <script type="module">
+  import * as THREE from 'three';
+  import { InteractionController } from '../src/controls/interactionController.ts';
   import { PhysicsEngine } from '../src/physics/engine.ts';
-  import { gasForces } from '../src/render/gas/gasLayer.ts';
+  import { loadScenePreset } from '../src/scenes/presets.ts';
+  import { GasLayer, gasForces } from '../src/render/gas/gasLayer.ts';
   import { GpuGas } from '../src/render/gas/gpuGas.ts';
   import { GAS_STRIDE } from '../src/render/gas/seed.ts';
 
@@ -211,6 +214,79 @@
       cpu: cpuRun(true), free: cpuRun(false),
       gpu: probes.map((_, i) => (out[i * GAS_STRIDE + 3] ? [...out.slice(i * GAS_STRIDE, i * GAS_STRIDE + 3)] : null)),
     };
+  };
+  // The user's action in the two-hole scene: the impulse tool, one click on the gas, scene paused
+  // (gasImpulse.law.test.ts). Real controller, real gas layer; only the renderer is a stand-in.
+  window.impulse = async (mode) => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'binary', 2000);
+    const canvas = document.body.appendChild(document.createElement('canvas'));
+    canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%';
+    const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 1000);
+    camera.position.set(0, 60, 40);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    const controller = new InteractionController(canvas, engine,
+      { camera, setImpulseIndicator() {}, setTrajectoryPreview() {}, tracedStarDistance: () => null },
+      { target: new THREE.Vector3(), pointerLockedByTool: false }, () => {}, () => {});
+    const view = { viewProjection: new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements,
+      camera: camera.position, size: 1, brightness: 1, temperature: 1, doppler: 0, occluders: [] };
+    const layer = new GasLayer(canvas);
+    const end = performance.now() + 90_000;
+    while (!layer.frame(engine, view, [])) {
+      if (performance.now() > end) return { error: 'the gas was never drawn' };
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    const gas = layer.gas;
+    const before = await gas.read();
+    controller.setTool('impulse');
+    controller.impulseConfig.mode = mode;
+    // The click: on the disk of the first hole.
+    const hole = engine.bodies.find((b) => b.kind === 'black_hole');
+    const at = new THREE.Vector3(hole.posX + 5, 0, hole.posZ);
+    const seen = at.clone().project(camera), rect = canvas.getBoundingClientRect();
+    const pointer = { bubbles: true, button: 0, pointerType: 'mouse',
+      clientX: rect.left + (seen.x + 1) / 2 * rect.width, clientY: rect.top + (1 - seen.y) / 2 * rect.height };
+    // The tool offers no directional push on screen, so that mode goes to the engine directly.
+    const direction = mode === 'directional' ? { dirX: 1, dirY: 0, dirZ: 0 } : {};
+    if (mode === 'directional') {
+      const { radius, strength } = controller.impulseConfig;
+      engine.applyImpulse({ x: at.x, y: 0, z: at.z, radius, strength: 0.6 * strength, mode, ...direction });
+    } else {
+      canvas.dispatchEvent(new PointerEvent('pointerdown', pointer));
+      window.dispatchEvent(new PointerEvent('pointerup', pointer));
+    }
+    layer.frame(engine, view, []);
+    const after = await gas.read();
+    // The reference: the engine's own law on the same parcels. A click gives 0.6 of the strength.
+    const probe = new PhysicsEngine();
+    const count = before.length / GAS_STRIDE, near = [];
+    const { radius, strength } = controller.impulseConfig;
+    for (let k = 0; k < count && near.length < probe.particles.capacity; k++) {
+      const o = k * GAS_STRIDE;
+      if (before[o + 3] && Math.hypot(before[o] - at.x, before[o + 1], before[o + 2] - at.z) < 0.98 * radius) near.push(o);
+    }
+    near.forEach((o, i) => probe.particles.setParticle(i, before[o], before[o + 1], before[o + 2], 0, 0, 0, 5000, 1e-9));
+    probe.particles.count = near.length;
+    probe.applyImpulse({ x: at.x, y: at.y, z: at.z, radius, strength: 0.6 * strength, mode, ...direction });
+    const p = probe.particles;
+    let worst = 0, mean = 0;
+    near.forEach((o, i) => {
+      const want = [p.velX[i], p.velY[i], p.velZ[i]];
+      mean += Math.hypot(...want) / near.length;
+      worst = Math.max(worst, Math.hypot(...want.map((v, a) => after[o + 4 + a] - before[o + 4 + a] - v)));
+    });
+    let far = 0;
+    for (let k = 0; k < count; k++) {
+      const o = k * GAS_STRIDE;
+      if (Math.hypot(before[o] - at.x, before[o + 1], before[o + 2] - at.z) > 1.02 * radius) {
+        far = Math.max(far, Math.hypot(after[o + 4] - before[o + 4], after[o + 5] - before[o + 5], after[o + 6] - before[o + 6]));
+      }
+    }
+    controller.dispose();
+    layer.dispose();
+    canvas.remove();
+    return { parcels: count, near: near.length, mean, worst, far };
   };
   window.run = async () => {
     const gas = await GpuGas.create();

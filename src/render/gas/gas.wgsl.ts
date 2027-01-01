@@ -247,6 +247,33 @@ fn ringGas(id: u32) -> Parcel {
   parcels[id.x] = p;
 }`;
 
+/** The user's impulse, by the law of engine.applyImpulse (gasImpulse.law.test.ts). */
+export const IMPULSE = /* wgsl */ `
+struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
+struct Impulse {
+  at: vec4f,                  // centre, radius
+  direction: vec4f,           // unit direction, strength
+  axis: vec4f,                // unit swirl axis, mode: 0 directional, 1 attract, 2 repel, 3 swirl
+}
+@group(0) @binding(0) var<storage, read_write> parcels: array<Parcel>;
+@group(0) @binding(1) var<uniform> impulse: Impulse;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= arrayLength(&parcels) || parcels[id.x].alive == 0.0) { return; }
+  let out = parcels[id.x].pos - impulse.at.xyz;
+  let d2 = dot(out, out);
+  if (d2 >= impulse.at.w * impulse.at.w || d2 < 1e-8) { return; }
+  let d = sqrt(d2);
+  let falloff = 1.0 - d / max(impulse.at.w, 1e-4);
+  var way = impulse.direction.xyz;
+  if (impulse.axis.w > 2.5) {
+    let turn = cross(impulse.axis.xyz, out);
+    way = turn / max(length(turn), 1e-9);
+  } else if (impulse.axis.w > 0.5) {
+    way = out / d * select(-1.0, 1.0, impulse.axis.w > 1.5);
+  }
+  parcels[id.x].vel += way * impulse.direction.w * falloff * falloff;
+}`;
+
 /** Doppler factor of gas with velocity beta (in c), seen along `sight`, faded in by strength. */
 export const SEEN_SHIFT = /* wgsl */ `
 fn seenShift(beta: vec3f, sight: vec3f, strength: f32) -> f32 {
