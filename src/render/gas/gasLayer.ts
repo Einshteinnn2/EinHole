@@ -1,7 +1,7 @@
 import type { PhysicsEngine } from '../../physics/engine.ts';
 import { MAX_PARTICLES, type MassiveBody } from '../../physics/types.ts';
 import { GpuGas, type GasHole, type GasView } from './gpuGas.ts';
-import { FEWEST, FULL, GAS_STRIDE, seedGas } from './seed.ts';
+import { FEWEST, FULL, seedGas } from './seed.ts';
 
 /** Most GPU parcels; four to a CPU parcel, so the particle slider still counts. */
 const PARCELS = 4 * MAX_PARTICLES;
@@ -103,7 +103,7 @@ export class GasLayer {
       // Hidden, not removed: the gas is drawn at the size it will have.
       this.canvas.style.visibility = 'hidden';
       // A copy of the scene's own gas, so that a scene change cannot empty the timed parcels.
-      void this.measure(gas, seedGas(engine, PARCELS, Math.random), () => advance(TIMED_DT));
+      void this.measure(gas, (count) => seedGas(engine, count, Math.random), () => advance(TIMED_DT));
       return false;
     }
     this.canvas.style.visibility = '';
@@ -113,13 +113,14 @@ export class GasLayer {
   }
 
   /** Once for a visit: how many parcels fit a frame on this device. */
-  private async measure(gas: GpuGas, parcels: Float32Array<ArrayBuffer>, frame: () => void): Promise<void> {
+  private async measure(gas: GpuGas, seed: (count: number) => Float32Array<ArrayBuffer>, frame: () => void): Promise<void> {
     this.speed = 'measuring';
     let cap = FEWEST;
     let timed = false;
     try {
       for (const count of CAPS) {
-        gas.load(parcels.subarray(0, count * GAS_STRIDE));
+        // Each trial is the gas a device would draw: its density sets the cost of the points.
+        gas.load(seed(count));
         // The first frame builds what the card builds once. Reading back waits for the card.
         frame();
         await gas.read();
