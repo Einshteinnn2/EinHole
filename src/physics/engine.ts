@@ -12,7 +12,7 @@ import {
   DONOR_RATE,
 } from './types.ts';
 import { GasGravity } from './gasGravity.ts';
-import { GasCollisions } from './collisions.ts';
+import { GasCollisions, DENSITY_CELL } from './collisions.ts';
 import type {
   ImpulseParams,
   MassiveBody,
@@ -156,6 +156,9 @@ export class PhysicsEngine {
 
   private readonly holes: MassiveBody[] = [];
   private readonly tidal: number[] = [];
+  /** Per torn body: the density its debris had when torn, as the gas grid read it. */
+  readonly donorDensity = new Map<number, number>();
+  private readonly unmeasured = new Set<number>();
   private bulkElapsed = 0;
   /** Valid only while one step or one flush runs: anything may change in between. */
   private system = { fresh: false, mass: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
@@ -197,6 +200,8 @@ export class PhysicsEngine {
     this.inflow.clear();
     this.diskRate.clear();
     this.tidal.length = 0;
+    this.donorDensity.clear();
+    this.unmeasured.clear();
     this.mergers = 0;
     this.lastMerger = null;
     this.simTime = 0;
@@ -457,6 +462,7 @@ export class PhysicsEngine {
       if (this.gasPhase === part) this.collisions.deposit(p);
       else if (this.gasPhase === 2 * part) this.collisions.heat(p, dt * this.gasStride, bodies, this.config.G);
     }
+    if (this.unmeasured.size) this.measureDonors();
 
     for (const fed of this.inflow.values()) {
       fed.rate += (fed.eaten - fed.rate * dt) / INFLOW_TIME;
@@ -997,6 +1003,7 @@ export class PhysicsEngine {
     if (!(factor > 0) || factor === 1) return;
     for (let i = 0; i < count; i++) mass[i] *= factor;
     this.diskParcelMass *= factor;
+    for (const [id, rho] of this.donorDensity) this.donorDensity.set(id, rho * factor);
     // New masses are not a compression: the next pass measures the density afresh.
     this.particles.density.fill(-1);
   }
@@ -1229,6 +1236,23 @@ export class PhysicsEngine {
     return field;
   }
 
+  /** The grid holds mass per cell. A reading waits for the gas pass that sees the new parcels. */
+  private measureDonors(): void {
+    const { count, density, mass, donor, flags } = this.particles;
+    for (const id of this.unmeasured) {
+      let sum = 0, weight = 0;
+      for (let i = 0; i < count; i++) {
+        if (!(flags[i] & PARTICLE_FLAG_TIDAL) || donor[i] !== id || !(density[i] > 0)) continue;
+        // The mean of rho^(2/3), the column: the drawn mass of the fresh debris is then its own.
+        sum += Math.cbrt(density[i]) ** 2 * mass[i];
+        weight += mass[i];
+      }
+      if (!weight) continue;
+      this.donorDensity.set(id, (sum / weight) ** 1.5 / DENSITY_CELL ** 3);
+      this.unmeasured.delete(id);
+    }
+  }
+
   private processTidalDisruption(dt: number): void {
     const p = this.particles;
     for (const star of this.bodies) {
@@ -1312,6 +1336,8 @@ export class PhysicsEngine {
           if (!lobe) p.donor[sign === 1 ? near : far] = star.id;
         }
       }
+      // A disruption replaces the reading of the few parcels shed before it.
+      if (!lobe && emitted > 0 && (disrupted || !this.donorDensity.has(star.id))) this.unmeasured.add(star.id);
       if (sides.length === 1 && emitted > 0) {
         // The star recoils: the gas it loses keeps the centre of mass and the momentum.
         const sx = tide.x * length, sy = tide.y * length, sz = tide.z * length;

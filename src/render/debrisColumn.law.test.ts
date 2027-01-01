@@ -1,18 +1,19 @@
 /**
  * @law Torn gas that spreads gets optically thin: tau = kappa * Sigma, and the column of a
  *      parcel's gas is Sigma = rho h with h ~ (m / rho)^(1/3), so Sigma ~ rho^(2/3). The gas
- *      leaves its star at the star's density; a ball of it that grows k times in size has
- *      1/k^2 of the column.
+ *      leaves its star in a ball at one density; a ball that grows k times in size has 1/k^2
+ *      of the column. The grid reads a fresh ball below its true density (it smooths over one
+ *      cell), so the start is the grid's own first reading of that tear.
  * Source: https://doi.org/10.1002/9783527618170 (Rybicki & Lightman 1979, sec. 1.4)
  * Source: https://arxiv.org/abs/0709.0832 (Price 2007, smoothing length h ~ (m / rho)^(1/nu))
  */
 import { describe, expect, it } from 'vitest';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, ParticlePool } from '../physics/particlePool.ts';
-import { GasCollisions } from '../physics/collisions.ts';
-import { meanDensity, TornColumn } from './debrisColumn.ts';
+import { PhysicsEngine } from '../physics/engine.ts';
+import { TornColumn } from './debrisColumn.ts';
 
-const star = { mass: 0.55, radius: 1.8 };
-const stars = new Map([[3, { density: meanDensity(star) }]]);
+const FRESH = 0.02;
+const donors = new Map([[3, FRESH]]);
 
 /** The density grid holds mass per cell of edge 0.9. */
 const PER_CELL = 0.9 ** 3;
@@ -25,38 +26,51 @@ function torn(rho: number) {
   p.age[0] = 30;
   return p;
 }
-const drawn = (p: ParticlePool, column = new TornColumn(p.capacity)) => column.mass(p, 0, stars) / p.mass[0]!;
+const drawn = (p: ParticlePool, column = new TornColumn(p.capacity)) => column.mass(p, 0, donors) / p.mass[0]!;
 
 describe('column of torn gas', () => {
-  it('takes the mean density of the star that the gas left', () => {
-    expect(meanDensity(star)).toBeCloseTo(0.55 / (4 / 3 * Math.PI * 1.8 ** 3), 9);
-  });
-
   it.each([2, 3, 6])('falls as 1/k^2 when the gas has grown %i times', (k) => {
-    expect(drawn(torn(meanDensity(star) / k ** 3))).toBeCloseTo(1 / k ** 2, 4);
+    expect(drawn(torn(FRESH / k ** 3))).toBeCloseTo(1 / k ** 2, 4);
   });
 
-  it('keeps a fresh ball of star gas whole as the engine itself measures its density', () => {
-    const n = 4000, p = new ParticlePool(n), column = new TornColumn(n);
-    let seed = 1;
-    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-    for (let i = 0; i < n; i++) {
-      const r = star.radius * Math.cbrt(random()), z = 2 * random() - 1, a = 2 * Math.PI * random();
-      const s = r * Math.sqrt(1 - z * z);
-      p.setParticle(i, s * Math.cos(a), s * Math.sin(a), r * z, 0, 0, 0, 3800, star.mass / n, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
-      p.donor[i] = 3;
+  /** The user's tap: a star inside its tidal radius, torn by the engine itself. */
+  function tear(radius: number) {
+    const engine = new PhysicsEngine();
+    const body = { velX: 0, velY: 0, velZ: 0, posY: 0, posZ: 0, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, spin: 0 };
+    engine.addBody({ ...body, name: 'hole', kind: 'black_hole', mass: 10, radius: 0, posX: 0, colorTemp: 6000, diskInnerMul: 3, diskOuterMul: 12 });
+    const star = engine.addBody({ ...body, name: 'star', kind: 'star', mass: 0.55, radius, posX: 2 * radius, velZ: 1.2, colorTemp: 3800, diskInnerMul: 0, diskOuterMul: 0 })!;
+    engine.update(1 / 60);
+    return { engine, star };
+  }
+
+  // The grid reads a ball of two cells and a ball of one cell very differently.
+  it.each([1.8, 0.9])('keeps a fresh tear of a star of radius %f as bright as its mass', (radius) => {
+    const { engine, star } = tear(radius);
+    const p = engine.particles, column = new TornColumn(p.capacity);
+    let mass = 0, drawnMass = 0;
+    for (let i = 0; i < p.count; i++) {
+      if (p.donor[i] !== star.id) continue;
+      mass += p.mass[i]!;
+      drawnMass += column.mass(p, i, engine.donorDensity);
     }
-    p.count = n;
-    new GasCollisions(n).compress(p, 0.01, [], 1);
-    const inner: number[] = [];
-    for (let i = 0; i < n; i++) {
-      if (Math.hypot(p.posX[i]!, p.posY[i]!, p.posZ[i]!) < star.radius / 3) inner.push(column.mass(p, i, stars) / p.mass[i]!);
-    }
-    expect(Math.min(...inner)).toBeGreaterThan(0.9);
+    expect(star.active).toBe(false);
+    expect(mass).toBeCloseTo(0.55, 2);
+    // A ball of one cell reads up to 11% differently as it crosses cell edges (measured).
+    expect(drawnMass / mass).toBeGreaterThan(0.85);
+    expect(drawnMass / mass).toBeLessThan(1.15);
+  });
+
+  it('keeps the reference with the gas mass slider and drops it with the scene', () => {
+    const { engine, star } = tear(1.8);
+    const fresh = engine.donorDensity.get(star.id)!;
+    engine.scaleGasMass(0.5);
+    expect(engine.donorDensity.get(star.id)).toBeCloseTo(fresh / 2, 9);
+    engine.reset();
+    expect(engine.donorDensity.size).toBe(0);
   });
 
   it('keeps the last column while the grid has no density, and starts a newborn parcel whole', () => {
-    const p = torn(meanDensity(star) / 27), column = new TornColumn(1);
+    const p = torn(FRESH / 27), column = new TornColumn(1);
     expect(drawn(p, column)).toBeCloseTo(1 / 9, 4);
     p.density[0] = -1; // merged, or a slider moved while paused
     expect(drawn(p, column)).toBeCloseTo(1 / 9, 4);
@@ -64,12 +78,13 @@ describe('column of torn gas', () => {
     expect(drawn(p, column)).toBe(1);
   });
 
-  it('keeps gas whole at the star density or above, and before the grid knows it', () => {
-    for (const rho of [-1, meanDensity(star), 3 * meanDensity(star)]) expect(drawn(torn(rho))).toBeCloseTo(1, 6);
+  it('thickens compressed gas by the same law, and keeps it whole before the grid knows it', () => {
+    expect(drawn(torn(8 * FRESH))).toBeCloseTo(4, 4);
+    expect(drawn(torn(-1))).toBe(1);
   });
 
   it.each(['disk gas', 'a Roche-lobe stream'])('does not change %s, which no body tore off', (gas) => {
-    const p = torn(meanDensity(star) / 1000);
+    const p = torn(FRESH / 1000);
     // The engine gives the stream from the inner Lagrange point no donor (engine.ts).
     if (gas === 'disk gas') p.flags[0] = PARTICLE_FLAG_ALIVE;
     else p.donor[0] = 0;
