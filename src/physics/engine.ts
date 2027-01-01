@@ -88,6 +88,10 @@ export function jetEfficiency(spin: number): number {
 
 /** Donor mark of gas that the ring supply made: no body gave it. */
 const SUPPLIED_GAS = -1;
+/** Donor's transfer per second, as a share of the gas parcels (ringSupply.law.test.ts). */
+const DONOR_RATE = 0.005;
+/** Share of the pool the gas disks may fill: the rest is room for torn star gas. */
+export const DISK_ROOM = 0.96;
 
 /** Seconds of scene time over which the inflow into a hole is averaged. Our choice: long against
  *  the arrival of single parcels, short against the draining of a disk. */
@@ -173,6 +177,7 @@ export class PhysicsEngine {
 
   /** Mass injected by the external accretion supply since scene reset. */
   suppliedMass = 0;
+  private donorDue = 0;
   /** Two holes inside a common ring: their separation when the scene made it, 0 without a ring.
    *  Swallowed and flung-out gas comes back at the ring's inner side. A scene sets this. */
   ringSupply = 0;
@@ -392,6 +397,7 @@ export class PhysicsEngine {
     // steps. Each boundary impulse uses the gas population at that instant.
     if (this.gasPhase === 0) this.kickGas(halfDt * this.gasStride);
     this.driftAndCapture(dt, startPair ? pairDt : 0, endPair);
+    this.supplyFromDonor(dt);
     for (const b of bodies) {
       if (!b.active || b.kind === 'black_hole') continue;
       for (const bh of bodies) {
@@ -921,6 +927,37 @@ export class PhysicsEngine {
     }
     this.tidal.length = survivingTides;
     if (endPair) this.bulkElapsed = 0;
+  }
+
+  /**
+   * The donor's transfer does not wait for a capture: drained gas comes back while the supply is on,
+   * up to the scene's parcel count.
+   */
+  private supplyFromDonor(dt: number): void {
+    const p = this.particles, holes = this.holes;
+    const full = Math.min(this.targetParticleCount, Math.floor(DISK_ROOM * p.capacity));
+    const missing = full - p.aliveCount;
+    if (!this.config.enableAccretionFeed || !holes.length || missing <= 0) {
+      this.donorDue = 0;
+      return;
+    }
+    this.donorDue = Math.min(missing, this.donorDue + DONOR_RATE * this.targetParticleCount * dt);
+    const ring = this.ringSupply && holes.length === 2;
+    const heaviest = holes.reduce((a, b) => (b.mass > a.mass ? b : a));
+    if (this.donorDue < 1) return;
+    // A returned parcel weighs what a disk parcel weighs now; torn star gas is not counted.
+    let sum = 0, disk = 0;
+    for (let i = 0; i < p.count; i++) {
+      if (p.flags[i] === PARTICLE_FLAG_ALIVE) { sum += p.mass[i]; disk++; }
+    }
+    const mass = disk ? sum / disk : p.mass[0];
+    for (; this.donorDue >= 1; this.donorDue--) {
+      const slot = p.acquireSlot(p.capacity);
+      if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
+      p.setParticle(slot, 0, 0, 0, 0, 0, 0, 0, mass);
+      if (ring) this.respawnInRing(slot, holes[0], holes[1]);
+      else this.respawnInAccretionStream(slot, heaviest);
+    }
   }
 
   /**

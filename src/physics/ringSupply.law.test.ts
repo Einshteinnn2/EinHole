@@ -12,7 +12,13 @@
  *      The stream supply of a single hole follows the same model. A real disk is far lighter
  *      than its hole: a heavier disk breaks up under its own gravity (Goodman 2003).
  * Source: https://doi.org/10.1093/mnras/stt1787
+ *      The donor sets the transfer rate through its overflow, not the disk or the hole that takes
+ *      the gas (Davis, Siess & Deschamps 2013, section 1; the stream: Lubow & Shu 1975). So gas
+ *      comes back while the supply is on, also when nothing is swallowed. The rate, 0.5 % of the
+ *      gas parcels per second, is our choice: the measured steady capture of the supplied scenes.
  * Source: https://doi.org/10.1046/j.1365-8711.2003.06241.x
+ * Source: https://doi.org/10.1051/0004-6361/201220391
+ * Source: https://doi.org/10.1086/153614
  */
 import { describe, expect, it } from 'vitest';
 import { loadScenePreset, SCENE_PRESETS, SUPPLIED_SCENES } from '../scenes/presets.ts';
@@ -128,6 +134,53 @@ describe('Gas supply of the common ring', () => {
     drop();
     expect(bh.absorbedCount).toBeGreaterThan(eaten);
     expect(bh.mass - mass).toBeLessThan(0.5 * p.mass[0]);
+  });
+
+  it.each(['gargantua', 'binary'] as const)('%s: the donor returns drained gas at its own rate, only while on', (scene) => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, scene, COUNT);
+    const p = engine.particles;
+    const run = (seconds: number) => { for (let i = 0; i < seconds * 30; i++) engine.update(1 / 30); };
+    // Torn star gas adds parcels of its own.
+    engine.config.enableTidalDisruption = false;
+    engine.config.enableAccretionFeed = false;
+    for (let i = p.count - 1; i >= 0; i -= 2) p.kill(i);
+    const drained = p.aliveCount;
+    run(2);
+    expect(p.aliveCount).toBeLessThanOrEqual(drained);
+    engine.config.enableAccretionFeed = true;
+    const before = p.aliveCount, eaten = engine.suppliedMass;
+    run(10);
+    // 10 s at 0.5 % per second is 5 % of the parcels; captures return their own gas at once.
+    expect((p.aliveCount - before) / COUNT).toBeGreaterThan(0.03);
+    expect((p.aliveCount - before) / COUNT).toBeLessThan(0.07);
+    expect(engine.suppliedMass).toBeGreaterThan(eaten);
+  });
+
+  // At the largest resolution a scene seeds less than the target, to leave slots for torn star gas.
+  it.each(['gargantua', 'binary', 'merger'] as const)('%s at full resolution: the donor adds nothing to a full scene', (scene) => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, scene, engine.particles.capacity);
+    engine.config.enableAccretionFeed = true;
+    engine.config.enableTidalDisruption = false;
+    const before = engine.particles.aliveCount;
+    for (let i = 0; i < 15; i++) engine.update(1 / 30);
+    expect(engine.particles.aliveCount).toBeLessThanOrEqual(before);
+  });
+
+  it('gives a returned parcel the mass of a disk parcel, not of what the slot held before', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', COUNT);
+    engine.config.enableAccretionFeed = true;
+    engine.config.enableTidalDisruption = false;
+    const p = engine.particles;
+    const mean = p.mass.slice(0, p.count).reduce((a, b) => a + b, 0) / p.count;
+    p.mass[0] = 100 * mean;
+    p.kill(0);
+    for (let i = 1; i < p.count; i += 2) p.kill(i);
+    for (let i = 0; i < 4; i++) engine.update(1 / 30);
+    expect(p.flags[0]).toBe(1);
+    expect(p.mass[0]).toBeLessThan(2 * mean);
   });
 
   it('stops with the external supply switch: swallowed gas does not come back', () => {
