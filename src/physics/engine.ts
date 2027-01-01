@@ -248,6 +248,8 @@ export class PhysicsEngine {
    */
   initializeState(): void {
     this.flushBulkDrift();
+    // Gas added, moved or reweighted by the user was not compressed: measure its density afresh.
+    this.particles.density.fill(-1);
     this.tidal.length = 0;
     for (let i = 0; i < this.particles.count; i++) {
       if (this.particles.flags[i] & PARTICLE_FLAG_TIDAL) this.tidal.push(i);
@@ -925,7 +927,6 @@ export class PhysicsEngine {
         this.copyAlongOrbit(gas[k % n], slot);
       }
     }
-    p.density.fill(-1);
     this.initializeState();
   }
 

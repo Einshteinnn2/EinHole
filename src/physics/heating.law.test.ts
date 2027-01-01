@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { GasCollisions } from './collisions.ts';
-import { PhysicsEngine } from './engine.ts';
+import { createSeededRng, PhysicsEngine } from './engine.ts';
+import { addDiskAround, loadScenePreset } from '../scenes/presets.ts';
 import { ParticlePool } from './particlePool.ts';
 
 /** A cube of gas on a fine lattice, many parcels to a cell. */
@@ -37,6 +38,17 @@ describe('compression heat', () => {
     expect(factor()).toBeCloseTo(1, 1);
   });
 
+  it('compressed gas radiates the heat away over the cooling time', () => {
+    const { p, place, factor } = cube(40), gas = new GasCollisions(p.capacity);
+    place(14.4);
+    gas.compress(p, 0);
+    place(7.2);
+    gas.compress(p, 0);
+    const hot = factor();
+    gas.compress(p, 5);
+    expect(factor()).toBeCloseTo(1 + (hot - 1) / Math.E, 1);
+  });
+
   it('gas that only moves keeps its temperature', () => {
     const { p, place, factor } = cube(40), gas = new GasCollisions(p.capacity);
     place(14.4);
@@ -50,10 +62,10 @@ describe('compression heat', () => {
 });
 
 /** A cloud of 8000 parcels and no bodies, every parcel moving towards the centre at `rate` × distance. */
-function cloud(rate: number) {
-  const side = 20, engine = new PhysicsEngine(), p = engine.particles;
+function cloud(rate: number, side = 20, size = 7.2) {
+  const engine = new PhysicsEngine(), p = engine.particles;
   for (let i = 0; i < side ** 3; i++) {
-    const [x, y, z] = [i % side, (i / side | 0) % side, i / side / side | 0].map((k) => 7.2 * ((k + 0.5) / side - 0.5));
+    const [x, y, z] = [i % side, (i / side | 0) % side, i / side / side | 0].map((k) => size * ((k + 0.5) / side - 0.5));
     p.setParticle(i, x, y, z, -rate * x, -rate * y, -rate * z, 2800, 1e-4);
   }
   engine.initializeState();
@@ -70,6 +82,31 @@ describe('compression heat in the running engine', () => {
     run(1.5);
     // The centre parcel barely moves, so its speed gives about 2800 K.
     expect(p.temp[centre]).toBeGreaterThan(3800);
+  });
+
+  it('a small cloud, measured in every step, heats too', () => {
+    const { p, centre, run } = cloud(0.2, 6, 1.8);
+    run(1.5);
+    expect(p.temp[centre]).toBeGreaterThan(3600);
+  });
+
+  it('a hole added with its disk does not heat the gas that was there', () => {
+    const engine = new PhysicsEngine(), p = engine.particles;
+    loadScenePreset(engine, 'gargantua', 6000);
+    const run = (steps: number) => {
+      for (let i = 0; i < steps; i++) engine.step(engine.config.fixedDt);
+    };
+    run(240);
+    const before = p.squeeze.slice(0, p.count);
+    const hole = engine.addBody({
+      name: 'second', kind: 'black_hole', mass: 10, radius: 1, posX: 12, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0,
+      colorTemp: 6000, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 3, diskOuterMul: 8, spin: 0,
+    });
+    if (!hole) throw new Error('no room for the hole');
+    expect(addDiskAround(engine, hole, createSeededRng(1))).toBeGreaterThan(0);
+    run(48);
+    const jumped = before.filter((was, i) => p.squeeze[i] > 1.2 * was).length;
+    expect(jumped).toBeLessThan(before.length / 100);
   });
 
   it('a new total mass is not a compression', () => {
