@@ -15,6 +15,7 @@ const DEFAULT_TIME_SCALE = 0.35;
 /** Time speed set when the user throws a body into the scene. */
 const SPAWN_TIME_SCALE = 3;
 const PAIR_TIME_SCALE = 3;
+const PAIR_SCENES: readonly ScenePresetId[] = ['binary', 'merger', 'tidal_collision'];
 const MIN_FRAME_MS = 12;
 /** Seconds of quiet in the lab scene before gravity gets the next star. */
 const NEXT_STAR_DELAY = 14;
@@ -244,7 +245,7 @@ class EinHoleApp {
     this.renderer.invalidateDiskGas();
     this.starSeenAt = 0;
     this.nextIsPlanet = true;
-    if (!ownSpeed && (id === 'binary' || id === 'tidal_collision')) this.speedUp(PAIR_TIME_SCALE);
+    if (!ownSpeed && PAIR_SCENES.includes(id)) this.speedUp(PAIR_TIME_SCALE);
     this.hud.syncPhysicsControls();
     this.selected = null;
     this.hud.setSelectedBody(null);
@@ -294,7 +295,7 @@ class EinHoleApp {
     this.engine.resizeGas(this.particleCount);
     this.engine.initializeState();
     this.renderer.invalidateDiskGas();
-    if (this.currentSceneId === 'binary' || this.currentSceneId === 'tidal_collision') this.speedUp(PAIR_TIME_SCALE);
+    if (PAIR_SCENES.includes(this.currentSceneId)) this.speedUp(PAIR_TIME_SCALE);
   }
 
   /**

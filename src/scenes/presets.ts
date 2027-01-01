@@ -4,7 +4,7 @@ import { PARTICLE_FLAG_ALIVE } from '../physics/particlePool.ts';
 import { circularOrbitalSpeed, DEFAULT_PARTICLE_COUNT } from '../physics/types.ts';
 import { mainSequenceTemperature } from '../physics/mainSequence.ts';
 
-export type ScenePresetId = 'gargantua' | 'binary' | 'tidal_collision' | 'cloud' | 'algol';
+export type ScenePresetId = 'gargantua' | 'binary' | 'tidal_collision' | 'cloud' | 'algol' | 'merger';
 
 export interface ScenePresetInfo {
   id: ScenePresetId;
@@ -48,6 +48,13 @@ export const SCENE_PRESETS: readonly ScenePresetInfo[] = [
     title: 'Algol',
     subtitle: 'Тесная двойная звезда: лёгкий компонент заполнил полость Роша и отдаёт газ тяжёлому',
     defaultCameraPos: [0, 11, 7],
+    defaultCameraTarget: [0, 0, 0],
+  },
+  {
+    id: 'merger',
+    title: 'Black Hole Merger',
+    subtitle: 'Тесная пара ЧД перед слиянием: гравитационные волны сводят их за секунды',
+    defaultCameraPos: [0, 18, 44],
     defaultCameraTarget: [0, 0, 0],
   },
 ];
@@ -300,14 +307,17 @@ export function loadScenePreset(
     return SCENE_PRESETS[0];
   }
 
-  if (presetId === 'binary') {
+  if (presetId === 'binary' || presetId === 'merger') {
+    // The same pair twice: wide with a disk at each hole, or close and soon to merge.
+    const close = presetId === 'merger';
     engine.reset(202);
     const rng = createSeededRng(202);
 
     const m1 = 18.0;
     const m2 = 12.0;
     const M = m1 + m2;
-    const d = 11.5;
+    // Wide enough that each hole keeps a disk of its own (binaryRoom.law.test.ts).
+    const d = close ? 11.5 : 19;
     const eps = engine.config.softening;
     const vRel = Math.sqrt((engine.config.G * M * d * d) / Math.pow(d * d + eps * eps, 1.5));
 
@@ -367,8 +377,8 @@ export function loadScenePreset(
       circCount,
       { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: M, isBH: false },
       [0, 1, 0],
-      18.5,
-      40.0,
+      close ? 18.5 : 36.0,
+      close ? 40.0 : 60.0,
       0.85,
       1,
       rng,
@@ -382,7 +392,7 @@ export function loadScenePreset(
       { x: bh1.posX, y: bh1.posY, z: bh1.posZ, vx: bh1.velX, vy: bh1.velY, vz: bh1.velZ, mass: bh1.mass, isBH: true },
       [bh1.diskNormalX, bh1.diskNormalY, bh1.diskNormalZ],
       bh1.radius * 3.2,
-      bh1.radius * 6.4,
+      bh1.radius * (close ? 6.4 : 4.2),
       0.32,
       1,
       rng,
@@ -396,7 +406,7 @@ export function loadScenePreset(
       { x: bh2.posX, y: bh2.posY, z: bh2.posZ, vx: bh2.velX, vy: bh2.velY, vz: bh2.velZ, mass: bh2.mass, isBH: true },
       [bh2.diskNormalX, bh2.diskNormalY, bh2.diskNormalZ],
       bh2.radius * 3.2,
-      bh2.radius * 6.4,
+      bh2.radius * (close ? 6.4 : 5.2),
       0.28,
       1,
       rng,
@@ -404,7 +414,7 @@ export function loadScenePreset(
     );
 
     engine.initializeState();
-    return SCENE_PRESETS[1];
+    return SCENE_PRESETS[close ? 5 : 1];
   }
 
   // 'tidal_collision'
