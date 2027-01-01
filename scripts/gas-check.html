@@ -1,6 +1,8 @@
 <!doctype html>
 <meta charset="utf-8">
 <script type="module">
+  import { PhysicsEngine } from '../src/physics/engine.ts';
+  import { gasForces } from '../src/render/gas/gasLayer.ts';
   import { GpuGas } from '../src/render/gas/gpuGas.ts';
   import { GAS_STRIDE } from '../src/render/gas/seed.ts';
 
@@ -112,6 +114,58 @@
     return { lit, light };
   };
 
+  // The same probes around one star or planet on both engines (gasBody.law.test.ts).
+  window.bodyPull = async ({ kind, mass, radius }) => {
+    const HOLE = 10, AT = 14, STEPS = 36, PER = 4, DT = 1 / 120;
+    const scene = (withBody) => {
+      const engine = new PhysicsEngine({ enableTidalDisruption: false });
+      engine.reset(1);
+      const flat = { velX: 0, velZ: 0, velY: 0, posY: 0, posZ: 0, colorTemp: 5000, diskNormalX: 0, diskNormalY: 1,
+        diskNormalZ: 0, diskInnerMul: 0, diskOuterMul: 0, spin: 0 };
+      engine.addBody({ ...flat, name: 'hole', kind: 'black_hole', mass: HOLE, radius: 0, posX: 0 });
+      // A speck far away comes first, so the body under test is not in the shader's first slot.
+      engine.addBody({ ...flat, name: 'speck', kind: 'planet', mass: 1e-6, radius: 0.1, posX: -30 });
+      // Slow orbit, so that hole and body barely move each other in this short time.
+      const speed = Math.sqrt(HOLE / AT);
+      if (withBody) engine.addBody({ ...flat, name: kind, kind, mass, radius, posX: AT, velZ: speed });
+      // Eight probes at two radii about the body's place, moving with it, and four aimed at it.
+      const probes = [];
+      for (let k = 0; k < 8; k++) {
+        const a = (k + 0.5) * Math.PI / 4, r = radius + 1.2;
+        probes.push([AT + r * Math.cos(a), 0, r * Math.sin(a), 0, 0, speed]);
+      }
+      for (let k = 0; k < 4; k++) {
+        const a = k * Math.PI / 2, r = radius + 0.5;
+        probes.push([AT + r * Math.cos(a), 0, r * Math.sin(a), -2 * Math.cos(a), 0, speed - 2 * Math.sin(a)]);
+      }
+      probes.forEach((s, i) => engine.particles.setParticle(i, ...s, 5000, 1e-9));
+      engine.initializeState();
+      return { engine, probes };
+    };
+    const cpuRun = (withBody) => {
+      const { engine, probes } = scene(withBody);
+      for (let s = 0; s < STEPS * PER; s++) engine.step(DT);
+      const p = engine.particles;
+      return probes.map((_, i) => (p.flags[i] ? [p.posX[i], p.posY[i], p.posZ[i]] : null));
+    };
+    const gas = await GpuGas.create();
+    const { engine, probes } = scene(true);
+    const data = new Float32Array(probes.length * GAS_STRIDE);
+    probes.forEach((s, i) => data.set([s[0], s[1], s[2], 1, s[3], s[4], s[5], 0], i * GAS_STRIDE));
+    gas.load(data);
+    for (let s = 0; s < STEPS; s++) {
+      for (let k = 0; k < PER; k++) engine.step(DT);
+      const { holes, solids, model } = gasForces(engine);
+      // The supply is on for the card alone: gas on a body must not come back at once.
+      gas.step(holes, PER * DT, { ...model, pressure: 0, feed: true }, solids);
+    }
+    const out = await gas.read();
+    gas.destroy();
+    return {
+      cpu: cpuRun(true), free: cpuRun(false),
+      gpu: probes.map((_, i) => (out[i * GAS_STRIDE + 3] ? [...out.slice(i * GAS_STRIDE, i * GAS_STRIDE + 3)] : null)),
+    };
+  };
   window.run = async () => {
     const gas = await GpuGas.create();
     if (!gas) return { error: 'no WebGPU' };

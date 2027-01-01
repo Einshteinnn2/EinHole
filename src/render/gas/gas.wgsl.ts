@@ -1,8 +1,8 @@
-import { DEFAULT_PHYSICS_CONFIG, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
+import { DEFAULT_PHYSICS_CONFIG, MAX_MASSIVE_BODIES, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
 import { FULL } from './seed.ts';
 /**
- * Gas as a pressure medium. Parcels carry their own velocity and feel the holes
- * directly (Paczyński-Wiita, the force law of the CPU engine). A grid measures
+ * Gas as a pressure medium. Parcels carry their own velocity and feel every body
+ * directly, by the force law of the CPU engine (Paczyński-Wiita for a hole). A grid measures
  * density and turns it into pressure: -∇(cs² ln ρ), plus a viscosity that acts
  * only where the flow is compressed, so streams shock and shear is left alone.
  */
@@ -10,6 +10,8 @@ const GRID = [80, 20, 80] as const;
 export const CELLS = GRID[0] * GRID[1] * GRID[2];
 /** Fixed-point scale of the atomic grid: 2^31 / SCALE parcel masses per node. */
 const SCALE = 8192;
+/** Size of the Params uniform: holes and settings, then MAX_MASSIVE_BODIES stars and planets. */
+export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 16;
 
 const COMMON = /* wgsl */ `
 const GRID = vec3i(${GRID[0]}, ${GRID[1]}, ${GRID[2]});
@@ -27,6 +29,10 @@ struct Params {
   feed: f32,                  // swallowed gas comes back: 1 at a disk's edge, 2 at the common ring
   step: u32,
   span: f32,                  // separation of the pair when the common ring was made
+  soft: f32,                  // softening length squared, as on the CPU
+  solids: array<vec4f, ${MAX_MASSIVE_BODIES}>,      // star or planet: position, mass
+  solidMotion: array<vec4f, ${MAX_MASSIVE_BODIES}>, // velocity, radius
+  solidCount: u32,
 }
 fn nodeIndex(c: vec3i) -> u32 { return u32((c.x * GRID.y + c.y) * GRID.z + c.z); }
 fn inside(c: vec3i) -> bool { return all(c >= vec3i(0)) && all(c < GRID - 1); }
@@ -102,7 +108,7 @@ fn at(c: vec3i, fallback: vec3f) -> vec3f {
   potential[id.x] = CS2 * log(n.w + REST) - VISCOSITY * min(div, 0.0);
 }`;
 
-/** Gas force from the grid, then the holes' gravity in short substeps. */
+/** Gas force from the grid, then the gravity of all bodies in short substeps. */
 export const MOVE = COMMON + /* wgsl */ `
 struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
 @group(0) @binding(0) var<storage, read> potential: array<f32>;
@@ -178,6 +184,7 @@ fn ringGas(id: u32) -> Parcel {
   gas *= params.pressure;
   let h = params.dt / f32(params.substeps);
   var eater = 0u;
+  var landed = false;
   for (var s = 0u; s < params.substeps; s++) {
     let back = f32(params.substeps - 1u - s) * h;
     var accel = gas;
@@ -189,8 +196,19 @@ fn ringGas(id: u32) -> Parcel {
       // Swallowed at the marginally bound orbit, as on the CPU.
       if (r < 2.0 * rs) { p.alive = 0.0; eater = j; }
       let gap = max(r - horizon, max(0.05 * horizon, 1e-3));
-      let pw = 1.0 / (max(r, 1e-3) * gap * gap);
+      let softened = inverseSqrt(r * r + params.soft);
+      let pw = select(1.0 / (max(r, 1e-3) * gap * gap), softened * softened * softened, params.newtonian > 0.5);
       accel += params.holes[j].w * pw * d;
+    }
+    // Stars and planets, as on the CPU: a ball of even density, and gas that reaches it stays.
+    for (var j = 0u; j < params.solidCount; j++) {
+      let d = params.solids[j].xyz - params.solidMotion[j].xyz * back - p.pos;
+      let radius2 = params.solidMotion[j].w * params.solidMotion[j].w;
+      let r2 = dot(d, d);
+      // A hole that already swallowed the parcel keeps it, as on the CPU.
+      if (r2 < radius2 && p.alive != 0.0) { p.alive = 0.0; landed = true; }
+      let inv = inverseSqrt(max(r2, radius2) + params.soft);
+      accel += params.solids[j].w * inv * inv * inv * d;
     }
     // α-viscosity, as on the CPU: torques of the owning hole's disk drain
     // angular momentum, only inside its Hill sphere.
@@ -222,7 +240,8 @@ fn ringGas(id: u32) -> Parcel {
   if (ring && length((p.pos - centre()).xz) > ${RING_ESCAPE_RADIUS}.0 * params.span) {
     p.alive = 0.0;
   }
-  if (p.alive == 0.0 && params.feed > 0.0) {
+  // Gas on a star or planet comes back at the donor's rate only, as on the CPU.
+  if (p.alive == 0.0 && !landed && params.feed > 0.0) {
     if (ring) { p = ringGas(id.x); } else { p = supplied(id.x, eater); }
   }
   parcels[id.x] = p;

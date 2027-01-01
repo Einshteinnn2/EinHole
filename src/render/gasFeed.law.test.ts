@@ -5,7 +5,7 @@
  */
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
-import { CELLS, MOVE } from './gas/gas.wgsl.ts';
+import { CELLS, MOVE, PARAMS_BYTES } from './gas/gas.wgsl.ts';
 
 const GM = 16, RS = 1.28, OUTER = 8, N = 64;
 
@@ -21,10 +21,10 @@ async function swallow(feed: number, rs = RS): Promise<number[]> {
     // WebGPU needs a secure page; this one is served from memory.
     await page.route('http://localhost/law', (route) => route.fulfill({ contentType: 'text/html', body: '' }));
     await page.goto('http://localhost/law');
-    return await page.evaluate(async ({ code, cells, feed, GM, RS, OUTER, N }) => {
+    return await page.evaluate(async ({ code, bytes, cells, feed, GM, RS, OUTER, N }) => {
       const device = await (await navigator.gpu.requestAdapter())!.requestDevice();
       const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
-      const params = new ArrayBuffer(240);
+      const params = new ArrayBuffer(bytes);
       const f = new Float32Array(params), u = new Uint32Array(params);
       f.set([0, 0, 0, GM], 0);
       f.set([0, 0, 0, RS], 20);
@@ -37,7 +37,7 @@ async function swallow(feed: number, rs = RS): Promise<number[]> {
       f[56] = feed;
       const parcels = new Float32Array(8 * N);
       for (let i = 0; i < N; i++) parcels.set([100 + RS, 0, 0, 1], 8 * i);
-      const uniform = buffer(240, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+      const uniform = buffer(bytes, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       const potential = buffer(cells * 4, GPUBufferUsage.STORAGE);
       const store = buffer(parcels.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
       // The donor's budget for gas that was already gone: none here, these parcels die in this step.
@@ -57,7 +57,7 @@ async function swallow(feed: number, rs = RS): Promise<number[]> {
       device.queue.submit([encoder.finish()]);
       await read.mapAsync(GPUMapMode.READ);
       return Array.from(new Float32Array(read.getMappedRange()));
-    }, { code: MOVE, cells: CELLS, feed, GM, RS: rs, OUTER, N });
+    }, { code: MOVE, bytes: PARAMS_BYTES, cells: CELLS, feed, GM, RS: rs, OUTER, N });
   } finally {
     await browser.close();
   }
