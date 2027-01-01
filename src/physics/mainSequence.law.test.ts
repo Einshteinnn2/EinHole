@@ -1,6 +1,7 @@
 /**
- * Source: Pecaut & Mamajek 2013, https://doi.org/10.1088/0067-0049/208/1/9
- * (table version 2022.04.16): mean mass and effective temperature of dwarfs.
+ * @law The surface temperature of a main-sequence star follows from its mass.
+ * Source: https://doi.org/10.1088/0067-0049/208/1/9
+ * Pecaut & Mamajek 2013, table version 2022.04.16: mean mass and effective temperature of dwarfs.
  */
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine, createSeededRng } from './engine.ts';
