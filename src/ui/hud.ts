@@ -316,8 +316,8 @@ export class HudController {
               <input type="range" id="ctl-doppler" min="0" max="1" step="0.02" value="${r.dopplerStrength}" />
             </div>
             <div class="control-row" title="Оптика камери: ореоли навколо яскравого">
-              <div class="control-row-head"><span>HDR-світіння</span><span class="control-val" id="val-bloom">${r.bloomIntensity.toFixed(2)}</span></div>
-              <input type="range" id="ctl-bloom" min="0" max="1.5" step="0.02" value="${r.bloomIntensity}" />
+              <div class="control-row-head"><span>HDR-світіння</span><span class="control-val" id="val-bloom">${r.glareShare.toFixed(2)}</span></div>
+              <input type="range" id="ctl-bloom" min="0" max="0.5" step="0.01" value="${r.glareShare}" />
             </div>
 
             <div class="control-row" title="Яскравість галактичного пилу й туманності">
@@ -567,7 +567,7 @@ export class HudController {
       this.renderer.settings.dopplerStrength = v;
     });
     bindRange('#ctl-bloom', '#val-bloom', (v) => v.toFixed(2), (v) => {
-      this.renderer.settings.bloomIntensity = v;
+      this.renderer.settings.glareShare = v;
     });
     bindRange('#ctl-g', '#val-g', (v) => v.toFixed(2), (v) => {
       this.engine.config.G = v;
@@ -984,7 +984,7 @@ export class HudController {
     set('density', r.diskDensity, `${r.diskDensity.toFixed(2)}×`);
     set('temp', r.diskTemperature, percent(r.diskTemperature));
     set('doppler', r.dopplerStrength, percent(r.dopplerStrength));
-    set('bloom', r.bloomIntensity, r.bloomIntensity.toFixed(2));
+    set('bloom', r.glareShare, r.glareShare.toFixed(2));
     set('nebula', r.nebulaBrightness, r.nebulaBrightness.toFixed(2));
     set('stars', r.starBrightness, r.starBrightness.toFixed(2));
     set('fov', r.fov, `${Math.round(r.fov)}°`);

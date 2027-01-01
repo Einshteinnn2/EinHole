@@ -1,5 +1,5 @@
 /**
- * Pass 3: Linear HDR Dual-Kawase Bloom (soft-knee threshold) + ACES Filmic Tone Mapping
+ * Pass 3: Linear HDR Dual-Kawase Bloom (veiling glare, no threshold) + ACES Filmic Tone Mapping
  */
 
 export const BLIT_COPY_FRAG = /* glsl */ `// GLSL ES 3.00 (#version 300 es via THREE.GLSL3)
@@ -19,20 +19,18 @@ precision highp float;
 
 in vec2 vUv;
 uniform sampler2D uSource;
-uniform float uThreshold;
-uniform float uKnee;
 out vec4 outColor;
 
 void main() {
-  vec3 c = texture(uSource, vUv).rgb;
-  // Clamp extreme fireflies before bloom
-  c = min(c, vec3(24.0));
-  float br = max(c.r, max(c.g, c.b));
-  float soft = br - uThreshold + uKnee;
-  soft = clamp(soft, 0.0, 2.0 * uKnee);
-  soft = (soft * soft) / max(4.0 * uKnee + 1e-5, 1e-5);
-  float contrib = max(soft, br - uThreshold) / max(br, 1e-5);
-  outColor = vec4(c * max(contrib, 0.0), 1.0);
+  // A lens scatters a part of all light, so no threshold. Only extreme fireflies are cut.
+  // Alpha above 1 is the light of a star surface in this pixel. That surface is shown through a
+  // dark filter (optical density 1): its glare comes from its full brightness, ten times what it
+  // shows. Only that much of the pixel is multiplied, not the gas or disk light in front of it
+  // (exact while both have the same hue: one alpha value holds no colour).
+  vec3 light = texture(uSource, vUv).rgb;
+  float peak = max(light.r, max(light.g, light.b));
+  float surface = clamp(texture(uSource, vUv).a - 1.0, 0.0, peak);
+  outColor = vec4(min(light * (1.0 + 9.0 * surface / max(peak, 1e-4)), vec3(24.0)), 1.0);
 }
 `;
 
@@ -60,6 +58,9 @@ precision highp float;
 in vec2 vUv;
 uniform sampler2D uSource;
 uniform vec2 uHalfPixel;
+uniform sampler2D uAdd; // the blur of this width, on the way down
+uniform float uBelow; // weight of the wider blurs that arrive from below
+uniform float uWeight; // weight of this width
 out vec4 outColor;
 
 void main() {
@@ -71,7 +72,7 @@ void main() {
   sum += texture(uSource, vUv + vec2(uHalfPixel.x, -uHalfPixel.y)).rgb * 2.0;
   sum += texture(uSource, vUv + vec2(0.0, -uHalfPixel.y * 2.0)).rgb;
   sum += texture(uSource, vUv + vec2(-uHalfPixel.x, -uHalfPixel.y)).rgb * 2.0;
-  outColor = vec4(sum / 12.0, 1.0);
+  outColor = vec4(uBelow * sum / 12.0 + uWeight * texture(uAdd, vUv).rgb, 1.0);
 }
 `;
 
@@ -117,7 +118,11 @@ void main() {
   float captured = texture(uHorizonDepth, vUv).g;
   float localLight = max(hdr.r, max(hdr.g, hdr.b));
   float glow = mix(1.0, smoothstep(0.0, 0.08, localLight), captured);
-  vec3 col = (hdr + bloom * (uBloomIntensity * glow)) * uExposure;
+  // The veil takes its light from the sharp image: nothing is added.
+  // A star surface stays behind its filter: its own glare does not wash it out.
+  float filtered = clamp((texture(uSceneHdr, uv).a - 1.0) / max(max(hdr.r, max(hdr.g, hdr.b)), 1e-4), 0.0, 1.0);
+  float veil = min((uBloomIntensity * glow), 1.0) * (1.0 - filtered);
+  vec3 col = mix(hdr, bloom, veil) * uExposure;
   col += vec3(0.55, 0.75, 1.0) * (wave * 0.07 + pow(uRipple.z, 24.0) * 0.25 * step(0.001, uRipple.z));
   col = acesFilm(col);
 
