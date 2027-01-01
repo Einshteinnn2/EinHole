@@ -83,6 +83,20 @@ function holePotential(G: number, rs: number, r: number): number {
   return r < 3 * rs ? -G / (2 * rs) + G * (r - 3 * rs) / (4 * rs * rs) : -G / (r - rs);
 }
 
+/** A drag shorter than this share of the distance is a tap: a finger that trembles. */
+const TAP_DRAG = 0.12;
+
+/** Unit vector along the orbit that turns with the hole's disk. Null above its pole. */
+function progradeTangent(hole: MassiveBody, rx: number, ry: number, rz: number): [number, number, number] | null {
+  const tx = hole.diskNormalY * rz - hole.diskNormalZ * ry;
+  const ty = hole.diskNormalZ * rx - hole.diskNormalX * rz;
+  const tz = hole.diskNormalX * ry - hole.diskNormalY * rx;
+  const length = Math.hypot(tx, ty, tz);
+  if (length < 1e-6) return null;
+  const k = (hole.spin >= 0 ? 1 : -1) / length;
+  return [tx * k, ty * k, tz * k];
+}
+
 export class PhysicsEngine {
   readonly config: PhysicsConfig;
   readonly bodies: MassiveBody[] = [];
@@ -1095,8 +1109,8 @@ export class PhysicsEngine {
 
   /**
    * Velocity of a thrown body. The drag sets speed in units of the circular
-   * orbit: a drag half as long as the distance gives an orbit. Far outside a
-   * pair of holes the orbit is around both.
+   * orbit: a drag half as long as the distance gives an orbit. A tap gives the
+   * prograde circular orbit. Far outside a pair of holes the orbit is around both.
    */
   launchVelocity(x: number, y: number, z: number, dx: number, dy: number, dz: number,
     holeMass = 0): [number, number, number] {
@@ -1123,6 +1137,12 @@ export class PhysicsEngine {
     // A star or planet moves by the hole's Paczynski-Wiita pull; a hole orbits a hole by Newton's.
     const circular = circularOrbitalSpeed(mass, r, this.config.G, this.config.c,
       holeMass <= 0 && this.config.usePaczynskiWiita, true);
+    if (drag <= TAP_DRAG * r) {
+      // A body left at rest has no angular momentum and falls straight in.
+      const main = local ? owner : holes.reduce((a, h) => (h.mass > a.mass ? h : a));
+      const t = progradeTangent(main, x - c[0], y - c[1], z - c[2]);
+      if (t) return [c[3] + t[0] * circular, c[4] + t[1] * circular, c[5] + t[2] * circular];
+    }
     const k = drag > 0 ? circular * Math.min(1.8, (2 * drag) / r) / drag : 0;
     return [c[3] + dx * k, c[4] + dy * k, c[5] + dz * k];
   }
@@ -1142,19 +1162,14 @@ export class PhysicsEngine {
     }
     const rx = x - cx / mass, ry = y - cy / mass, rz = z - cz / mass;
     const r = Math.hypot(rx, ry, rz);
-    if (r < 1e-3 || drag > 0.12 * r) return null;
+    if (r < 1e-3 || drag > TAP_DRAG * r) return null;
     const main = holes.reduce((a, h) => (h.mass > a.mass ? h : a));
-    let tx = main.diskNormalY * rz - main.diskNormalZ * ry;
-    let ty = main.diskNormalZ * rx - main.diskNormalX * rz;
-    let tz = main.diskNormalX * ry - main.diskNormalY * rx;
-    const length = Math.hypot(tx, ty, tz);
-    if (length < 1e-6) return null;
+    const t = progradeTangent(main, rx, ry, rz);
+    if (!t) return null;
     const near = Math.min(r, Math.max(11, 0.25 * r));
     const speed = Math.sqrt(2 * near / (r + near)) *
       circularOrbitalSpeed(mass + holeMass, r, this.config.G, this.config.c, false, true);
-    const k = (main.spin >= 0 ? speed : -speed) / length;
-    tx *= k; ty *= k; tz *= k;
-    return [vx / mass + tx, vy / mass + ty, vz / mass + tz];
+    return [vx / mass + speed * t[0], vy / mass + speed * t[1], vz / mass + speed * t[2]];
   }
 
   /** Move to the frame where the holes' common centre rests. Physics is unchanged. */
