@@ -1,14 +1,13 @@
 import type { PhysicsEngine } from '../../physics/engine.ts';
 import { MAX_PARTICLES, type MassiveBody } from '../../physics/types.ts';
 import { GpuGas, type GasHole, type GasView } from './gpuGas.ts';
-import { GAS_STRIDE, seedGas } from './seed.ts';
+import { FEWEST, FULL, GAS_STRIDE, seedGas } from './seed.ts';
 
 /** Most GPU parcels; four to a CPU parcel, so the particle slider still counts. */
 const PARCELS = 4 * MAX_PARTICLES;
-/** What the weakest device gets: the gas is always there. Each parcel then carries more mass. */
-const FEWEST = 25_000;
+
 /** Counts timed on the device, cheapest first; the last that fits stays, else the fewest. */
-const CAPS = [50_000, 100_000, PARCELS];
+const CAPS = [50_000, FULL, PARCELS];
 /** Longest a frame of gas may take: half of a frame at 30 a second; the scene has the rest. */
 const BUDGET_MS = 16;
 /** Frames in each of two timed windows. The faster window counts: a stall is not the card's speed. */

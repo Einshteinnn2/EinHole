@@ -1,6 +1,7 @@
 /**
  * Fewer particles, longer smoothing length: h = eta (m / rho)^(1/nu), so h grows
- * as N^(-1/nu). The drawn gas is a thin disk seen as a surface: nu = 2.
+ * as N^(-1/nu). The drawn gas is a thin disk seen as a surface: nu = 2 (our choice:
+ * SPLASH takes the number of dimensions of the particle set).
  * The same gas then covers the same screen area and gives the same light.
  * Source: https://arxiv.org/abs/0709.0832 (Price 2007, SPLASH)
  */
