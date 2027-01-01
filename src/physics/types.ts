@@ -127,8 +127,10 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
 /** Recycling boundary in world units, independent of the decorative sky. */
 export const SCENE_RADIUS = 1000;
 export const MAX_MASSIVE_BODIES = 16;
-/** Seconds a torn-off parcel stays visible before it has circularized into the hole. */
+/** Seconds after which torn gas counts as old and close parcels of it may merge (our choice). */
 export const DEBRIS_LIFE = 22;
+/** Number of old torn parcels above which they are merged (our choice, about 1 ms of physics). */
+export const DEBRIS_BUDGET = 2000;
 /** Aspect ratio H/r of a hot, thick accretion flow. */
 export const DISK_ASPECT = 0.3;
 /** Donor's transfer per second, as a share of the gas parcels; our choice (ringSupply.law.test.ts). */

@@ -30,7 +30,7 @@ describe('tidal debris light', () => {
       width: 1, output: 0,
       uniforms: {
         ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', parcel), ...one('vTemp', 10000),
-        ...one('vShift', 1), ...one('uOpacity', 1), ...one('uDebrisLife', 20), ...one('vDonorKelvin', 0),
+        ...one('vShift', 1), ...one('uOpacity', 1), ...one('vDonorKelvin', 0),
         vStreak: { type: '2f' as const, value: [1, 0] },
         uResolution: { type: '2f' as const, value: [1, 1] },
       },
@@ -67,7 +67,7 @@ void main() { outColor = vec4(starColour(uTempK, 1.0, 1.0, vec3(1.0)), 1.0); }`;
         width: 1, output: 0,
         uniforms: {
           ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', 12), ...one('vTemp', heated), ...one('vAge', age),
-          ...one('vShift', 1), ...one('uOpacity', 1), ...one('uDebrisLife', 22), ...one('vDonorKelvin', star),
+          ...one('vShift', 1), ...one('uOpacity', 1), ...one('vDonorKelvin', star),
           vStreak: { type: '2f' as const, value: [1, 0] },
           uResolution: { type: '2f' as const, value: [1, 1] },
         },
@@ -79,6 +79,8 @@ void main() { outColor = vec4(starColour(uTempK, 1.0, 1.0, vec3(1.0)), 1.0); }`;
       expect(Math.abs(brightest(await seen(heated, 9)) / brightest(surface) / share - 1)).toBeLessThan(0.1);
       // Fresh from the star it looks like the star: not brighter and not whiter in any channel.
       (await seen(heated, 0.1)).forEach((c, i) => expect(Math.abs(screen(c) - screen(surface[i]))).toBeLessThan(0.05));
+      // Old gas is still there: no clock hides it (the alpha check inside `seen`).
+      expect(Math.abs(brightest(await seen(heated, 60)) / brightest(surface) / share - 1)).toBeLessThan(0.1);
     }
   }, 120_000);
 
@@ -89,7 +91,7 @@ void main() { outColor = vec4(starColour(uTempK, 1.0, 1.0, vec3(1.0)), 1.0); }`;
       width: 1, output: 0,
       uniforms: {
         ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', 12), ...one('vTemp', heated), ...one('vAge', 0),
-        ...one('vShift', 1), ...one('uOpacity', 1), ...one('uDebrisLife', 22), ...one('vDonorKelvin', 0),
+        ...one('vShift', 1), ...one('uOpacity', 1), ...one('vDonorKelvin', 0),
         vStreak: { type: '2f' as const, value: [1, 0] },
         uResolution: { type: '2f' as const, value: [1, 1] },
       },
@@ -112,7 +114,7 @@ void main() {
   float u = dot(q, along);
   float v = dot(q, vec2(-along.y, along.x)) * stretch;
 ${cut(PARTICLES_FRAG, 'float e2 = u * u + v * v;', 'float fade =')}
-${cut(PARTICLES_FRAG, 'float tau = vDepth', 'float tau = vDepth').replace(/vDepth/, 'parcelDepth(uMass, uPx, uSize, uStretch)').replace('* uOpacity * (1.0 - smoothstep(0.7, 1.0, vAge / uDebrisLife))', '')}
+${cut(PARTICLES_FRAG, 'float tau = vDepth', 'float tau = vDepth').replace(/vDepth/, 'parcelDepth(uMass, uPx, uSize, uStretch)').replace('* uOpacity', '')}
   outColor = vec4(r2 > 0.25 ? 0.0 : tau);
 }`;
     const mass = 1.2e-4, px = 16, sprites = [[8, 1], [24, 1], [64, 1], [64, 2], [64, 5]];
