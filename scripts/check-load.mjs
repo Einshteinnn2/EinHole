@@ -72,6 +72,12 @@ try {
     await page.locator('canvas#viewport').dispatchEvent('wheel', { deltaY: 0, bubbles: true, cancelable: true });
     if (!(await per(2)).draws) failures.push(`${name}: a paused scene ignores a user action`);
     await page.keyboard.press('Space');
+    // Some programs and buffers are built on the first visit of a scene and then kept,
+    // so every scene is visited once before the base. A leak still grows on later visits.
+    for (const scene of scenes) {
+      await load(scene);
+      await step(2);
+    }
     await load(scenes[0]);
     await step(3);
     const first = await stats();
