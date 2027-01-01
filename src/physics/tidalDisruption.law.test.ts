@@ -62,18 +62,28 @@ describe('tidal disruption', () => {
     expect(Math.abs(spread - 1)).toBeLessThan(0.1);
   }, 60_000);
 
-  it('debris that fell back moves its mass to the hole and frees its slots', () => {
+  it('debris that falls back moves its mass to the hole and frees its slots', () => {
     const { engine, bh } = disrupt(1, 64);
     const p = engine.particles;
-    const debris = p.count;
+    // A wide horizon, so that no parcel can cross it in one step.
+    engine.config.c = 20;
     const before = bh.mass;
     let gas = 0;
-    for (let i = 0; i < p.count; i++) if (p.flags[i] & 1) gas += p.mass[i];
-    engine.retireDebris(0);
+    for (let i = 0; i < p.count; i++) {
+      if (!(p.flags[i] & 1)) continue;
+      gas += p.mass[i];
+      Object.assign(p.posX, { [i]: bh.posX });
+      Object.assign(p.posY, { [i]: bh.posY });
+      Object.assign(p.posZ, { [i]: bh.posZ });
+      Object.assign(p.velX, { [i]: bh.velX });
+      Object.assign(p.velY, { [i]: bh.velY });
+      Object.assign(p.velZ, { [i]: bh.velZ });
+    }
+    expect(gas).toBeGreaterThan(0);
+    engine.step(engine.config.fixedDt);
     expect(Math.abs(bh.mass - before - gas) / gas).toBeLessThan(1e-6);
     expect(p.aliveCount).toBe(0);
     // No dead slot stays in the range that physics and drawing walk.
     expect(p.count).toBe(0);
-    expect(debris).toBeGreaterThan(0);
   }, 60_000);
 });

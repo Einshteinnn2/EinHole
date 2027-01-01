@@ -1,6 +1,6 @@
 import './ui/styles.css';
 import { PhysicsEngine } from './physics/engine.ts';
-import { DEBRIS_LIFE, DEFAULT_PARTICLE_COUNT, DEFAULT_PHYSICS_CONFIG, type MassiveBody } from './physics/types.ts';
+import { DEBRIS_BUDGET, DEFAULT_PARTICLE_COUNT, DEFAULT_PHYSICS_CONFIG, type MassiveBody } from './physics/types.ts';
 import { addDiskAround, loadScenePreset, spawnInfallingStar, SCENE_PRESETS, SUPPLIED_SCENES, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
 import { FrameGate } from './controls/frameGate.ts';
@@ -8,7 +8,9 @@ import { GAS_READY } from './render/gas/gasLayer.ts';
 import { DEFAULT_RENDER_SETTINGS } from './render/types.ts';
 import { CameraController } from './controls/cameraController.ts';
 import { InteractionController } from './controls/interactionController.ts';
+import { shuffle } from 'es-toolkit';
 import { MusicPlayer } from './audio/music.ts';
+import { TRACKS } from './audio/tracks.ts';
 import { HudController } from './ui/hud.ts';
 
 const DEFAULT_TIME_SCALE = 0.35;
@@ -20,7 +22,7 @@ const MIN_FRAME_MS = 12;
 /** Seconds of quiet in the lab scene before gravity gets the next star. */
 const NEXT_STAR_DELAY = 14;
 /** Parcels of debris allowed above the chosen count before feeding pauses. */
-const DEBRIS_HEADROOM = 3000;
+const DEBRIS_HEADROOM = DEBRIS_BUDGET + 3000; // merged old debris stays near its budget
 
 class EinHoleApp {
   /** Parcels that thrown holes brought on top of the chosen count. */
@@ -42,7 +44,7 @@ class EinHoleApp {
   private touchMultiGesture = false;
   private readonly touchEventAbort = new AbortController();
 
-  private readonly music = new MusicPlayer();
+  private readonly music = new MusicPlayer(shuffle([...TRACKS.keys()]));
   /** Once the music runs or the user touches the sound control, gestures no longer start it. */
   private soundChosen = false;
 
@@ -311,7 +313,6 @@ class EinHoleApp {
   }
 
   private feedBlackHole(): void {
-    this.engine.retireDebris(DEBRIS_LIFE);
     if (this.currentSceneId !== 'gargantua') return;
     const { bodies, particles, simTime } = this.engine;
     if (bodies.some((b) => b.active && b.kind !== 'black_hole' && !this.engine.goneForGood(b))) this.starSeenAt = simTime;

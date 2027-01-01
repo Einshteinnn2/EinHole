@@ -112,7 +112,7 @@ const scene = () => page.evaluate(() => document.querySelector<HTMLElement>('[da
 
 test('an imported file applies, also when a panel is closed meanwhile', async () => {
   await click('[data-scene="gargantua"]');
-  await importPreset({ G: 2 }, '[data-open="menu"]');
+  await importPreset({ G: 2 }, '[data-open="telemetry"]');
   await expect.poll(scene, { timeout: 30_000 }).toBe('binary');
   expect((await speedNow()).G).toBe(2);
   // The camera speed is not in a preset, so moving it does not drop the file.

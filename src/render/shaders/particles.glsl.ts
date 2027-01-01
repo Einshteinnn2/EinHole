@@ -20,7 +20,6 @@ uniform vec4 uBhPosRs[4]; // xyz = pos, w = R_s
 uniform float uPointSize;
 uniform float uPixelRatio;
 uniform float uAspect;
-uniform float uDebrisLife;
 uniform float uTempScale;
 uniform int uLodStride; // far parcels are summed: one sprite stands for this many
 uniform float uLightSpeed;
@@ -199,7 +198,6 @@ uniform sampler2D uHorizonDepth;
 uniform vec2 uResolution;
 uniform float uOpacity;
 uniform highp int uBhCount;
-uniform float uDebrisLife;
 
 in float vWeight;
 in float vTemp;
@@ -284,7 +282,7 @@ void parcel() {
     float v = dot(q, vec2(-along.y, along.x)) * stretch;
     float e2 = u * u + v * v;
     float fade = 1.0 - smoothstep(0.12, 0.25, max(e2, r2));
-    float tau = vDepth * exp(-13.0 * e2) * fade * uOpacity * (1.0 - smoothstep(0.7, 1.0, vAge / uDebrisLife));
+    float tau = vDepth * exp(-13.0 * e2) * fade * uOpacity;
     // Torn gas leaves at its star's surface temperature and cools along the stream until
     // hydrogen recombines, near 5000 K (Kasen & Ramirez-Ruiz 2010, doi
     // 10.1088/0004-637X/714/1/155). It is opaque, so it shines by the law of the star surface,

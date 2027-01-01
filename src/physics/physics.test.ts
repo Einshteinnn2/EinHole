@@ -587,7 +587,7 @@ describe('recurring infall', () => {
     for (let i = 0; i < 60 * 12; i++) engine.update(1 / 60);
     expect(engine.bodies.some((b) => b.active && b.kind === 'star')).toBe(false);
 
-    // Old debris ends up in the hole without losing mass.
+    // Old debris stays gas until gravity takes it in: merging and capture lose no mass.
     const hole = engine.bodies.find((b) => b.active && b.kind === 'black_hole')!;
     const gas = () => {
       let sum = 0;
@@ -597,9 +597,7 @@ describe('recurring infall', () => {
       return sum;
     };
     const before = hole.mass + gas();
-    const alive = engine.particles.aliveCount;
-    engine.retireDebris(1);
-    expect(engine.particles.aliveCount).toBeLessThan(alive);
+    for (let i = 0; i < 60 * 20; i++) engine.update(1 / 60);
     expect(hole.mass + gas()).toBeCloseTo(before, 4);
   }, 60_000);
 });

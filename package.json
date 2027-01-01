@@ -22,6 +22,7 @@
     "verify": "npm run check:code && npm run check:render && npm run check:laws && npm run build && npm run check:scene && npm run check:desktop && npm run check:phone && npm run check:settings"
   },
   "dependencies": {
+    "es-toolkit": "^1.54.0",
     "three": "^0.188.0"
   },
   "devDependencies": {

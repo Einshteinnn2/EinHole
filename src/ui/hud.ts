@@ -383,7 +383,7 @@ export class HudController {
     });
   }
 
-  /** Background music: the default track, without touching the picture. */
+  /** Background music: the shuffled playlist, without touching the picture. */
   startMusic(): Promise<boolean> {
     return this.sound.start();
   }
@@ -431,8 +431,7 @@ export class HudController {
     const previous = this.sheetTrigger;
     if (!close) this.sound.setOpen(false);
     this.openSheet = close ? null : sheet;
-    // A sheet opened from another sheet gives focus back to the outer button.
-    this.sheetTrigger = close ? null : trigger?.closest('[data-sheet]') ? previous : trigger ?? null;
+    this.sheetTrigger = close ? null : trigger ?? null;
     this.root.classList.toggle('sheet-open', !close);
     this.root.querySelectorAll<HTMLElement>('[data-sheet]').forEach((panel) => {
       panel.hidden = panel.dataset.sheet !== this.openSheet;
