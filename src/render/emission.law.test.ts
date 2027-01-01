@@ -57,6 +57,7 @@ describe('no light without a source', () => {
     // in a part of one pixel at b_c = 2.598 rs: its light must survive that. Five rays per pixel
     // cannot get it exactly at every position of the grid, so all positions count: none may lose
     // the ring (one ray per pixel loses all of it at most positions), and together they hold it.
+    // Five rays measure 0.38 to 1.20 of the fine integral over the positions; the bounds say that.
     const total = async (height: number, step: number, from: number) => {
       const rays = Array.from({ length: Math.round(0.24 / step) }, (_, i) => from + (i + 0.5) * step);
       return (await disk(rays, height)).reduce((a, b) => a + b, 0) * step;
@@ -67,8 +68,8 @@ describe('no light without a source', () => {
     const mean = ratios.reduce((a, b) => a + b) / ratios.length;
     console.log('coarse grid over fine:', ratios.map((v) => v.toFixed(2)).join(' '), 'mean', mean.toFixed(3));
     expect(Math.abs(mean - 1)).toBeLessThan(0.1);
-    expect(Math.min(...ratios)).toBeGreaterThan(0.3);
-    expect(Math.max(...ratios)).toBeLessThan(1.6);
+    expect(Math.min(...ratios)).toBeGreaterThan(0.35);
+    expect(Math.max(...ratios)).toBeLessThan(1.3);
   }, 120_000);
 
   it('draws nothing around a hole with no gas and a dark sky', async () => {

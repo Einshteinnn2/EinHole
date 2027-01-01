@@ -89,8 +89,6 @@ export class RelativisticRenderer {
   private readonly particleFlagAttr: THREE.BufferAttribute;
   private readonly particleMaterial: THREE.RawShaderMaterial;
   private readonly particlePoints: THREE.Points;
-  /** Same parcels drawn wide and faint: streams and bridges read as gas. */
-
   private readonly bodyMeshes: THREE.Mesh[] = [];
   private readonly bodyMaterials: THREE.RawShaderMaterial[] = [];
 
@@ -286,7 +284,7 @@ export class RelativisticRenderer {
       // Bodies are the only depth in the frame: parcels behind one are hidden.
       depthTest: true,
       depthWrite: false,
-      // Premultiplied: glowing gas outputs alpha 0 and adds, dust absorbs.
+      // Premultiplied: glowing gas outputs alpha 0 and adds, torn gas also absorbs.
       blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor,
       blendDst: THREE.OneMinusSrcAlphaFactor,
@@ -311,8 +309,6 @@ export class RelativisticRenderer {
         uDiskSheet: { value: new THREE.Vector2(1, 0) },
       },
     });
-    // Uniform objects are shared, so one update feeds both passes.
-
     this.particlePoints = new THREE.Points(this.particleGeometry, this.particleMaterial);
     this.particlePoints.frustumCulled = false;
     this.overlayScene.add(this.particlePoints);
@@ -820,7 +816,7 @@ export class RelativisticRenderer {
             b.spin
           );
           // A companion tears off everything outside the tidal (Hill) radius.
-          // The painted glow shrinks with it; the rest is drawn from parcels.
+          // The traced disk shrinks with it; the rest is drawn from parcels.
           let outer = visualRs * b.diskOuterMul;
           if (holes > 1) {
             for (const o of engine.bodies) {

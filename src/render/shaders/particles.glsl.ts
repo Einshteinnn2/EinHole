@@ -178,7 +178,7 @@ void main() {
     float shear = min(1.0, 16.0 / max(near * near, 1.0));
     if (speed > 1e-4) vStreak = flow / speed * (1.0 + min(speed * 30.0, 2.0 + 3.0 * shear));
     spread = (uBhCount > 1 ? 1.6 : 1.15) * length(vStreak);
-    }
+  }
   // Heavy clumps look bigger than light ones.
   float heft = clamp(pow(aGas.y / uMeanMass, 0.25), 0.8, 1.8);
   if (vTidal < 0.5 && uBhCount > 0) spread *= heft;
@@ -274,7 +274,6 @@ void parcel() {
   vec2 d = gl_PointCoord - 0.5;
   float r2 = dot(d, d);
   if (r2 > 0.25) discard;
-
 
   if (vTidal > 0.5) {
     // gl_PointCoord has y down, clip space has y up.

@@ -9,14 +9,16 @@ import { describe, expect, it } from 'vitest';
 
 type Edit = [from: string, to: string];
 
-/** Every shader text that emits light, switched off. A glow that has no emitter here stays lit. */
+/** Every source switched off at its own quantity, not its whole function: light that some other
+ *  term adds stays. A merger wave runs over the frame: an event is not a source either. */
 const DARK_SKY: Edit = ['return (stars + glow) * gain;', 'return vec3(0.0);'];
 const NO_PARCELS: Edit = ['  vec2 d = gl_PointCoord - 0.5;', '  discard;\n  vec2 d = gl_PointCoord - 0.5;'];
 const ALL_DARK: Edit[] = [
   DARK_SKY,
   NO_PARCELS,
-  ['  float q = disk.x / r;', '  return;\n  float q = disk.x / r;'],
-  ['accumLight += jetLight(', 'accumLight += 0.0 * jetLight('],
+  ['vec3 color = blackbodyRGB(kelvin);', 'vec3 color = vec3(0.0);'],
+  ['* uJet[i] * seen', '* 0.0 * uJet[i] * seen'],
+  ['uniform vec4 uRipple;', 'const vec4 uRipple = vec4(0.5, 0.5, 0.5, 1.56);'],
   ['vec3 col = starColour(', 'vec3 col = 0.0 * starColour('],
   ['uLightPower[i] * lambert(', '0.0 * lambert('],
 ];
@@ -113,6 +115,21 @@ async function withApp(run: (url: string) => Promise<void>) {
 const WIDTH = 1000;
 const differs = (a: number[], b: number[], i: number) => Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 12;
 
+/** Connected areas of more than 20 pixels. */
+function parts(pixels: number[]) {
+  const left = new Set(pixels);
+  let count = 0;
+  for (const first of pixels) {
+    if (!left.delete(first)) continue;
+    const area = [first];
+    for (let n = 0; n < area.length; n++) {
+      for (const o of [-4, 4, -4 * WIDTH, 4 * WIDTH]) if (left.delete(area[n] + o)) area.push(area[n] + o);
+    }
+    if (area.length > 20) count++;
+  }
+  return count;
+}
+
 describe('two holes, an added planet and an added star', () => {
   it('make no light when every source is off', async () => {
     await withApp(async (url) => {
@@ -135,6 +152,8 @@ describe('two holes, an added planet and an added star', () => {
       const behind: Edit = ['gl_Position = projectionMatrix * mvPos;', 'gl_Position = projectionMatrix * mvPos; gl_Position.z = 0.99999 * gl_Position.w;'];
       const whiteSky: Edit = ['return (stars + glow) * gain;', 'return vec3(4.0);'];
       const full = await picture(url, [noGlare, behind, whiteSky]);
+      const exposed = await picture(url, [noGlare, behind, DARK_SKY], false);
+      const bare = await picture(url, [noGlare, NO_PARCELS, DARK_SKY], false);
       const white = await picture(url, [noGlare, NO_PARCELS, whiteSky]);
       const black = await picture(url, [noGlare, NO_PARCELS, DARK_SKY]);
       const empty = await picture(url, [noGlare, NO_PARCELS, whiteSky], false);
@@ -144,10 +163,14 @@ describe('two holes, an added planet and an added star', () => {
       for (let i = 0; i < white.pixels.length; i += 4) {
         if ([0, -8, 8, -8 * WIDTH, 8 * WIDTH].every((o) => mesh(i + o))) body.push(i);
       }
+      // The test means something only if each body is there and parcels lie behind the bodies.
+      const covered = body.filter((i) => differs(exposed.pixels, bare.pixels, i)).length;
       const sky = body.filter((i) => differs(white.pixels, black.pixels, i)).length;
       const parcels = body.filter((i) => differs(full.pixels, white.pixels, i)).length;
-      console.log('body pixels', body.length, 'showing the sky', sky, 'parcels', parcels, 'parcel draws', full.pointDraws);
-      expect(body.length).toBeGreaterThan(40);
+      console.log('body pixels', body.length, 'showing the sky', sky, 'parcels', parcels, 'parcel draws', full.pointDraws, 'bodies', parts(body), 'parcels behind', covered);
+      // The planet, the star and the star of the scene itself.
+      expect(parts(body)).toBeGreaterThanOrEqual(3);
+      expect(covered).toBeGreaterThan(0);
       expect(sky).toBe(0);
       expect(parcels).toBe(0);
       expect(full.pointDraws).toBe(1);
