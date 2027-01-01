@@ -276,4 +276,11 @@ describe('the second star', () => {
     expect(two.light).toBeCloseTo(one.light, 2);
     expect(two.light).toBeLessThan(0.95 * round.light);
   }, 120_000);
+
+  // A stellar surface outshines all around it: a camera exposed for the scene shows it near white,
+  // also when it recedes at a sixth of the speed of light (frequency ratio 0.85).
+  it('is not grey when it recedes', async () => {
+    const [star] = await shown([(await meshStar(64, -0.16))[63]]);
+    expect(Math.max(star.r, star.g, star.b)).toBeGreaterThan(0.9);
+  }, 120_000);
 });

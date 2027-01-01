@@ -17,8 +17,8 @@ void main() {
  *  - location 1: Horizon depth, capture flag integrated disk opacity and stellar visibility
  */
 /** How a photosphere shines, for the traced star and for a star drawn as a mesh. */
-export const STAR_LIGHT_GLSL = /* glsl */ `// The surface has an exposure of its own, as through a camera's dark filter. The centre of a
-// star at rest is this much linear light on the screen (pixel 0.93), short of clipping.
+export const STAR_LIGHT_GLSL = /* glsl */ `// The surface has an exposure of its own, as through a camera's dark filter. This much light
+// leaves the centre of a star at rest.
 const float STAR_CENTRE = 0.85;
 // The inverse of the tone curve and exposure of the last pass (postprocess.glsl.ts), so the
 // screen shows the surface linearly: limb law and black body colour arrive unchanged.
@@ -26,12 +26,14 @@ vec3 beforeDisplayCurve(vec3 y) {
   vec3 p = 0.59 * y - 0.03, q = 2.51 - 2.43 * y;
   return (p + sqrt(p * p + 0.56 * q * y)) / (2.0 * q * 1.08);
 }
-// Light beyond the centre of a star at rest (beaming, a hot side) bends into a shoulder that
-// keeps its hue and never clips. The shoulder is set by the light before the limb darkens it: an
-// over-lit disc would else press centre and limb to one value and lose its round shape.
+// A stellar surface is far brighter than all around it, so it sits high on the response of a
+// camera exposed for the scene: 1 - exp(-exposure). A star at rest is near white (0.91 on the
+// screen before the pixel gamma), a receding one is dimmer but not grey, an approaching one
+// brighter, and none clips. One curve for every star and scene. It takes the light before the
+// limb darkens it, so the disc keeps its round shape.
 vec3 starSurface(vec3 light, vec3 limb) {
   float peak = max(light.r, max(light.g, light.b));
-  if (peak > STAR_CENTRE) light *= (STAR_CENTRE + 0.1 * (1.0 - exp((STAR_CENTRE - peak) / 0.1))) / peak;
+  light *= 0.96 * (1.0 - exp(-3.0 * peak / STAR_CENTRE)) / max(peak, 1e-6);
   return beforeDisplayCurve(light * limb);
 }
 // A tide weakens gravity at the stretched tips and adds to it at the sides, and a surface is as
