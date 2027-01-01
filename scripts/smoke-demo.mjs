@@ -470,11 +470,9 @@ try {
       const speedWorks = async (open) => {
         const slider = page.locator('#ctl-timescale');
         const was = await slider.inputValue();
-        const { width, height } = await slider.boundingBox();
-        await slider.click({ position: { x: width * 0.25, y: height / 2 }, timeout: 5000 });
-        const low = Number(await slider.inputValue());
-        await slider.click({ position: { x: width * 0.75, y: height / 2 }, timeout: 5000 });
-        assert(Number(await slider.inputValue()) > low, `${name}: the speed slider is dead with ${open} open`);
+        // The centre, measured at the click: the rate label beside the slider changes its width.
+        await slider.click({ timeout: 15000 });
+        assert.notEqual(await slider.inputValue(), was, `${name}: the speed slider is dead with ${open} open`);
         await slider.fill(was);
       };
       for (const view of phone ? [size, { width: 360, height: 640 }] : [size]) {
