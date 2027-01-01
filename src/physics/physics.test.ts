@@ -671,7 +671,7 @@ describe('black holes act on each other and on the gas', () => {
     expect(planet.active).toBe(false);
   }, 60_000);
 
-  it('touching black holes whirl in with inertia before they merge', () => {
+  it('black holes whose horizons touch are one at once and keep the momentum', () => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'binary', 2000);
     engine.particles.clear();
@@ -680,21 +680,13 @@ describe('black holes act on each other and on the gas', () => {
     const set = (h: typeof a, x: number, vz: number) => { h.posX = x; h.posY = 0; h.posZ = 0; h.velX = 0; h.velY = 0; h.velZ = vz; };
     set(a, -0.4 * touch, -0.6); set(b, 0.55 * touch, 0.9);
     engine.initializeState();
-    const before = engine.computeMetrics();
-    let steps = 0, turned = 0, last = 0;
-    while (engine.mergers === 0 && steps < 1200) {
-      engine.step(engine.config.fixedDt);
-      steps++;
-      if (engine.mergers) break;
-      const angle = Math.atan2(b.posZ - a.posZ, b.posX - a.posX);
-      turned += Math.abs(angle - last);
-      last = angle;
-    }
-    expect(steps * engine.config.fixedDt).toBeGreaterThan(1);
-    expect(turned).toBeGreaterThan(1);
-    const after = engine.computeMetrics();
-    expect(Math.hypot(after.momentumX - before.momentumX, after.momentumZ - before.momentumZ)).toBeLessThan(2);
-  }, 60_000);
+    const together = (a.mass * a.velZ + b.mass * b.velZ) / (a.mass + b.mass);
+    engine.step(engine.config.fixedDt);
+    expect(engine.mergers).toBe(1);
+    const merged = engine.bodies.find((o) => o.active && o.kind === 'black_hole')!;
+    expect(merged.velZ).toBeCloseTo(together, 2);
+    expect(merged.velX).toBeCloseTo(0, 2);
+  });
 
   it('changes the parcel count without restarting the scene', () => {
     const engine = new PhysicsEngine();

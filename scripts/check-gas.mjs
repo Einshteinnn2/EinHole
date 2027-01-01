@@ -38,6 +38,11 @@ try {
   assert(out.hit.p < 0.02, 'hit: momentum appeared');
   assert(out.right.x - out.left.x > 0, 'hit: streams passed through each other');
   assert(out.left.vx < 0.3 && out.right.vx > -0.3, 'hit: the shock does not stop the streams');
+  // Against references computed outside the engine. The orbit tolerance is the error of the
+  // 1/60 s substep (under 0.06); Newtonian gravity would miss by 1.7 or more.
+  for (const miss of out.ellipse) assert(miss < 0.1, `ellipse: ${miss} from the reference orbit`);
+  assert(out.slope.worst < 0.01, `pressure: ${out.slope.worst} off the Euler force`);
+  assert(out.slope.across < 0.01, 'pressure: a force across the density gradient');
   // The disk feed switch acts on this gas too. Edge of a disk with outer 8: 7.4 to 15.4.
   assert.equal(out.unfed.n, 0, 'feed off: swallowed gas stayed');
   assert.equal(out.fed.n, 400, 'feed on: swallowed gas did not come back');
