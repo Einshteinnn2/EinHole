@@ -17,7 +17,9 @@ import { DEFAULT_RENDER_SETTINGS } from './types.ts';
 const D = 15, WIDTH = 1024, TAN = 6 / D;
 
 /** One row through the middle of a star of radius 1 seen from D, stretched along the row. */
-async function pixelsOf(shift: number, stretch: number, output = 0, frag = GEODESIC_RAYMARCH_FRAG, approach = 0, axis = [1, 0, 0]) {
+async function pixelsOf(shift: number, stretch: number, output = 0, frag = GEODESIC_RAYMARCH_FRAG, approach = 0, axis = [1, 0, 0],
+  // A hole too small to bend anything, far off the row.
+  hole = [0, 40, 0, 0.001]) {
   const [pixels] = await renderRows(frag.replace(/^#version.*\n/, ''), [{
     width: WIDTH, output,
     uniforms: {
@@ -27,8 +29,7 @@ async function pixelsOf(shift: number, stretch: number, output = 0, frag = GEODE
       uAspect: { type: '1f', value: [1] },
       uResolution: { type: '2f', value: [WIDTH, WIDTH] },
       uBhCount: { type: '1i', value: [1] },
-      // A hole too small to bend anything, far off the row: the star is traced only beside one.
-      'uBhPosRs[0]': { type: '4f', value: [0, 40, 0, 0.001] },
+      'uBhPosRs[0]': { type: '4f', value: hole },
       'uBhDiskNormalSpin[0]': { type: '4f', value: [0, 1, 0, 1] },
       // The shift is in pixels along the row.
       uStarPosRadius: { type: '4f', value: [shift * TAN * D * 2 / WIDTH, 0, 0, 1] },
@@ -213,7 +214,7 @@ describe('the star on the screen', () => {
 });
 
 /** A star that is drawn as a mesh, as every star is when there are two: its light at each mu. */
-async function meshStar(width: number, approach = 0, hole = [0, 0, 0, 0], tide = [1, 0, 0, 1]) {
+async function meshStar(width: number, approach = 0, tide = [1, 0, 0, 1]) {
   const probe = BODY_FRAG.replace(/^#version.*\n/, '')
     .replace('in vec2 vUv;\nin vec3 vNormalWorld;', 'in vec2 vUv;\n#define vNormalWorld vec3(sqrt(1.0 - vUv.x * vUv.x), 0.0, vUv.x)')
     .replace('in vec3 vWorldPos;', 'const vec3 vWorldPos = vec3(0.0);')
@@ -223,7 +224,7 @@ async function meshStar(width: number, approach = 0, hole = [0, 0, 0, 0], tide =
   const [pixels] = await renderRows(probe, [{ width, output: 0, uniforms: {
     uCamPos: { type: '3f', value: [0, 0, 20] }, uResolution: { type: '2f', value: [width, 1] },
     uIsStar: { type: '1f', value: [1] }, uTempK: { type: '1f', value: [5800] },
-    uBeta: { type: '3f', value: [0, 0, approach] }, uDopplerStrength: { type: '1f', value: [1] }, uHole: { type: '4f', value: hole }, uTide: { type: '4f', value: tide },
+    uBeta: { type: '3f', value: [0, 0, approach] }, uDopplerStrength: { type: '1f', value: [1] }, uTide: { type: '4f', value: tide },
   } }]);
   return Array.from({ length: width }, (_, i) => [pixels[4 * i], pixels[4 * i + 1], pixels[4 * i + 2]]);
 }
@@ -257,12 +258,14 @@ describe('the second star', () => {
 
   // Schwarzschild: light from radius r reaches the camera shifted by sqrt((1-rs/r)/(1-rs/rCam)).
   it('reddens near a hole as much as a receding star with the same shift', async () => {
-    const rs = 1.28;
-    const g = Math.sqrt((1 - rs / 3) / (1 - rs / Math.hypot(3, 20)));
-    const near = await meshStar(64, 0, [3, 0, 0, rs]);
+    // The hole lies straight behind the star, so the ray to the disc centre is not bent.
+    const rs = 2, behind = 6;
+    const g = Math.sqrt((1 - rs / (behind + 1)) / (1 - rs / (behind + D)));
+    const centre = async (approach: number, hole?: number[]) => Array.from((await pixelsOf(0, 1, 0,
+      GEODESIC_RAYMARCH_FRAG, approach, undefined, hole)).slice(4 * WIDTH / 2, 4 * WIDTH / 2 + 3));
     // The radial speed whose Doppler shift is g.
-    const receding = await meshStar(64, (g * g - 1) / (g * g + 1));
-    const [one, two, far] = await shown([near[63], receding[63], (await meshStar(64))[63]]);
+    const [one, two, far] = await shown([await centre(0, [0, 0, behind, rs]),
+      await centre((g * g - 1) / (g * g + 1)), await centre(0)]);
     expect(one.light).toBeCloseTo(two.light, 2);
     expect(one.light).toBeLessThan(0.95 * far.light);
   }, 120_000);
@@ -271,7 +274,7 @@ describe('the second star', () => {
   it('darkens a stretched tip as the traced star does', async () => {
     const traced = await pixelsOf(0, 1.5, 0, GEODESIC_RAYMARCH_FRAG, 0, [0, 0, 1]);
     const centre = [0, 1, 2].map((c) => traced[4 * (WIDTH / 2) + c]);
-    const tip = await meshStar(64, 0, [0, 0, 0, 0], [0, 0, 1, 1.5]);
+    const tip = await meshStar(64, 0, [0, 0, 1, 1.5]);
     const [one, two, round] = await shown([centre, tip[63], (await meshStar(64))[63]]);
     expect(two.light).toBeCloseTo(one.light, 2);
     expect(two.light).toBeLessThan(0.95 * round.light);

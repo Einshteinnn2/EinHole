@@ -42,13 +42,13 @@ async function picture(url: string, parcels: 'behind' | 'none', drawBody: boolea
       const source = WebGL2RenderingContext.prototype.shaderSource;
       WebGL2RenderingContext.prototype.shaderSource = function (shader, text) {
         const edits = [
-          // Every parcel at the far end of the depth range, or no parcel at all.
+          // Every parcel farther than the planet, or no parcel at all.
           mode === 'behind'
-            ? ['gl_Position = projectionMatrix * mvPos;', 'gl_Position = projectionMatrix * mvPos; gl_Position.z = 0.99999 * gl_Position.w;']
+            ? ['vCamDist = length(worldPos - uCamPos);', 'vCamDist = 1e5;']
             : ['  vec2 d = gl_PointCoord - 0.5;', '  discard;\n  vec2 d = gl_PointCoord - 0.5;'],
           // Bloom spreads light over the body inside the camera, not through the body.
           ['(uBloomIntensity * glow)', '0.0'],
-          ...(body ? [] : [['if (uIsStar > 0.5) {', 'discard;\n  if (uIsStar > 0.5) {']]),
+          ...(body ? [] : [['bool traceStar = uStarPosRadius[0].w > 0.0;', 'bool traceStar = false;']]),
         ];
         for (const [from, to] of edits) {
           if (!text.includes(from)) continue;
@@ -94,8 +94,10 @@ describe('a solid body', () => {
         await picture(url, 'behind', true), await picture(url, 'none', true), await picture(url, 'none', false),
       ];
       const differs = (a: number[], b: number[], i: number) => Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 12;
-      // The planet's pixels: those its mesh changes.
-      const isPlanet = (i: number) => differs(none, empty, i);
+      // The planet's pixels: those the planet changes, without its outline, which is covered only in
+      // part over one texel of the ray picture (up to 5 screen pixels).
+      const changed = (i: number) => i >= 0 && i < none.length && differs(none, empty, i);
+      const isPlanet = (i: number) => [0, -20, 20, -20000, 20000].every((o) => changed(i + o));
       const body = [];
       for (let i = 0; i < none.length; i += 4) {
         if (isPlanet(i)) body.push(i);

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PhysicsEngine, ringdown } from '../physics/engine.ts';
+import type { MassiveBody } from '../physics/types.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from '../physics/particlePool.ts';
 import { DEBRIS_LIFE, MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
 import {
@@ -10,6 +11,7 @@ import {
 } from './types.ts';
 import {
   FULLSCREEN_VERT,
+  BODY_MAX,
   GEODESIC_RAYMARCH_FRAG,
 } from './shaders/geodesicRaymarch.glsl.ts';
 import {
@@ -36,7 +38,7 @@ import { SKY_ANISOTROPY } from './shaders/sky.glsl.ts';
 
 const BLOOM_MIP_LEVELS = 5;
 const MAX_RENDER_BHS = 4;
-const MAX_STARS_PLANETS = 16;
+const MAX_STARS_PLANETS = BODY_MAX;
 const GAS_SIZE = 96;
 // Reference mass of the original disk (25,000 parcels at 1e-4 each).
 const FULL_DISK_MASS = 2.5;
@@ -125,7 +127,8 @@ export class RelativisticRenderer {
   private readonly lights = Array.from({ length: 4 }, () => new THREE.Vector4());
   private readonly lightPower = new THREE.Vector4();
   /** The hole of a one-hole scene, for the gravitational shift of mesh stars. */
-  private readonly meshHole = new THREE.Vector4();
+  /** The star or planet behind each body mesh of this frame. */
+  private readonly meshBodies: MassiveBody[] = [];
   private planetMaps: THREE.Texture[] = [];
   private lightCount = 0;
   private diskLight = -1;
@@ -216,9 +219,14 @@ export class RelativisticRenderer {
         uLightSpeed: { value: 0 },
         uBhGM: { value: this.bhGM },
         uDiskGas: { value: this.diskGas },
-        uStarPosRadius: { value: new THREE.Vector4(0, 0, 0, 0) },
-        uStarAxisStretch: { value: new THREE.Vector4(0, 0, 0, 1) },
-        uStarVelocityTemp: { value: new THREE.Vector4() },
+        uStarPosRadius: { value: Array.from({ length: BODY_MAX }, () => new THREE.Vector4()) },
+        uStarAxisStretch: { value: Array.from({ length: BODY_MAX }, () => new THREE.Vector4()) },
+        uStarVelocityTemp: { value: Array.from({ length: BODY_MAX }, () => new THREE.Vector4()) },
+        uStarMap: { value: new Float32Array(BODY_MAX) },
+        uPlanetMap0: { value: null },
+        uPlanetMap1: { value: null },
+        uLight: { value: this.lights },
+        uLightPower: { value: this.lightPower },
         uBhCount: { value: 0 },
         uBhPosRs: { value: this.bhPosRs },
         uRingdown: { value: this.ringdown },
@@ -342,7 +350,6 @@ export class RelativisticRenderer {
           uCamPos: { value: new THREE.Vector3() },
           uTempK: { value: 6500 },
           uBeta: { value: new THREE.Vector3() },
-          uHole: { value: this.meshHole },
           uDopplerStrength: { value: 1 },
           uIsStar: { value: 1.0 },
           uTide: { value: new THREE.Vector4(0, 0, 0, 1) },
@@ -625,14 +632,15 @@ export class RelativisticRenderer {
     }
   }
 
-  /** The star that `tracedStarDistance` answers for. */
+  private readonly tracedIds: number[] = [];
+  /** The body that the last `tracedStarDistance` call hit. */
   tracedStarId: number | null = null;
 
   // Only inspect clicks need readback. The renderer's pinned Three.js
   // version cannot select an MRT attachment in readRenderTargetPixels.
   // null = mesh mode, Infinity = no visible stellar surface at this pixel.
   tracedStarDistance(ndc: THREE.Vector2): number | null {
-    if (this.contextLost || this.pass1Material.uniforms.uStarPosRadius.value.w <= 0) return null;
+    if (this.contextLost || this.pass1Material.uniforms.uStarPosRadius.value[0].w <= 0) return null;
     const target = this.pass1Mrt;
     const x = Math.floor((ndc.x + 1) * 0.5 * target.width);
     const y = Math.floor((ndc.y + 1) * 0.5 * target.height);
@@ -648,7 +656,8 @@ export class RelativisticRenderer {
       gl.readBuffer(gl.COLOR_ATTACHMENT0);
       this.renderer.setRenderTarget(previous);
     }
-    return pixel[3] > 0.5 ? pixel[0] : Infinity;
+    this.tracedStarId = this.tracedIds[Math.round(pixel[2]) - 1] ?? null;
+    return this.tracedStarId === null ? Infinity : pixel[0];
   }
 
   setTrajectoryPreview(points: Float32Array | null): void {
@@ -790,10 +799,6 @@ export class RelativisticRenderer {
     // Pack up to 4 active black holes for Pass 1 & Pass 2 lensing
     let bhCount = 0;
     let bodyMeshIdx = 0;
-    // The star that light is traced to, beside one hole: the oldest one, so that adding a
-    // star never changes how the first one looks. Any other star is drawn as a mesh.
-    let traced: (typeof engine.bodies)[number] | null = null;
-    let tracedMesh = -1;
     this.lightCount = 0;
     this.diskLight = -1;
     for (const light of this.lights) light.w = 0;
@@ -877,8 +882,8 @@ export class RelativisticRenderer {
         mat.blendDstAlpha = star ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor;
         if (star) {
           this.addLight(b, b.colorTemp, 0.6);
-          if (!traced || b.id < traced.id) { traced = b; tracedMesh = bodyMeshIdx; }
         }
+        this.meshBodies[bodyMeshIdx] = b;
         bodyMeshIdx++;
       }
     }
@@ -886,21 +891,23 @@ export class RelativisticRenderer {
     for (let i = bodyMeshIdx; i < MAX_STARS_PLANETS; i++) {
       this.bodyMeshes[i].visible = false;
     }
-    if (bhCount === 1) this.meshHole.copy(this.bhPosRs[0]);
-    else this.meshHole.w = 0;
 
     // === PASS 1: Multi-BH RK4 Geodesic Ray-Marcher -> MRT (Color RGBA16F + Depth) ===
-    // Trace that star along bent rays instead of drawing an extra mesh.
-    this.tracedStarId = bhCount === 1 && traced ? traced.id : null;
-    if (bhCount === 1 && traced) {
-      const mesh = this.bodyMeshes[tracedMesh];
+    // Beside a hole every star and planet is traced along the bent rays, not drawn as a mesh.
+    this.tracedIds.length = 0;
+    const lensed = bhCount ? bodyMeshIdx : 0;
+    for (let i = 0; i < BODY_MAX; i++) {
+      if (i >= lensed) { p1u.uStarPosRadius.value[i].w = 0; continue; }
+      const mesh = this.bodyMeshes[i], body = this.meshBodies[i], mat = this.bodyMaterials[i];
       mesh.visible = false;
-      p1u.uStarPosRadius.value.set(mesh.position.x, mesh.position.y, mesh.position.z, traced.radius);
-      p1u.uStarAxisStretch.value.copy(this.bodyMaterials[tracedMesh].uniforms.uTide.value);
-      p1u.uStarVelocityTemp.value.set(traced.velX, traced.velY, traced.velZ, traced.colorTemp);
-    } else {
-      p1u.uStarPosRadius.value.w = 0;
+      p1u.uStarPosRadius.value[i].set(mesh.position.x, mesh.position.y, mesh.position.z, mesh.scale.x);
+      p1u.uStarAxisStretch.value[i].copy(mat.uniforms.uTide.value);
+      p1u.uStarVelocityTemp.value[i].set(body.velX, body.velY, body.velZ, body.colorTemp);
+      p1u.uStarMap.value[i] = body.kind === 'star' ? 0 : body.colorTemp < 3050 ? 1 : 2;
+      this.tracedIds.push(body.id);
     }
+    p1u.uPlanetMap0.value = this.planetMaps[0];
+    p1u.uPlanetMap1.value = this.planetMaps[1];
     p1u.uResolution.value.set(this.pass1Mrt.width, this.pass1Mrt.height);
     p1u.uCamPos.value.copy(this.camera.position);
     p1u.uTanHalfFov.value = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
