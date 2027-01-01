@@ -17,11 +17,14 @@ const SELF = 8 / 27;
 const ADIABAT = 2 / 3;
 /** Seconds in which squeezed gas radiates the extra heat away, far from any body. */
 const COOLING = 5;
-/** Near a body the cooling time is BETA / Ω (Gammie 2001): shear renews the estimate's noise there. */
-const BETA = 0.05;
+/**
+ * Near a body the cooling time is BETA / Ω: the 1/Ω form is Gammie's (2001). The small value is
+ * our numerical choice, far below the studied β: shear renews the estimate's noise in that time.
+ */
+const BETA = 0.035;
 
 /** The part of a body that sets the orbital frequency around it. */
-export interface Attractor { posX: number; posY: number; posZ: number; mass: number; active: boolean }
+export interface Attractor { posX: number; posY: number; posZ: number; mass: number; radius: number; active: boolean }
 
 /** Numbers the grid points it is asked about from 0: an open hash on three integers. */
 class KeyTable {
@@ -172,16 +175,20 @@ export class GasCollisions {
         self += w * w;
       }
       rho += mass[i] * (SELF - self);
-      let factor = compression[i];
-      if (density[i] > 0 && rho > 0) factor *= (rho / density[i]) ** ADIABAT;
+      const change = density[i] > 0 && rho > 0 ? (rho / density[i]) ** ADIABAT : 1;
       density[i] = rho;
       let pull = 0;
       for (const b of bodies) {
-        const d2 = (posX[i] - b.posX) ** 2 + (posY[i] - b.posY) ** 2 + (posZ[i] - b.posZ) ** 2;
+        // Inside a body the pull does not grow without end.
+        const d2 = Math.max(b.radius ** 2, (posX[i] - b.posX) ** 2 + (posY[i] - b.posY) ** 2 + (posZ[i] - b.posZ) ** 2);
         if (b.active) pull = Math.max(pull, b.mass / (d2 * Math.sqrt(d2)));
       }
-      const kept = Math.exp(-dt * Math.max(1 / COOLING, Math.sqrt(G * pull) / BETA));
-      compression[i] = 1 + (Math.min(8, Math.max(0.25, factor)) - 1) * kept;
+      const rate = dt * Math.max(1 / COOLING, Math.sqrt(G * pull) / BETA);
+      const kept = Math.exp(-rate);
+      // The squeeze acts over the whole step, so the new heat radiates only for part of it:
+      // the result then does not depend on how many steps apart the passes are.
+      const added = compression[i] * (change - 1) * (rate > 0 ? (1 - kept) / rate : 1);
+      compression[i] = Math.min(8, Math.max(0.25, 1 + (compression[i] - 1) * kept + added));
       for (let c = 0; c < 8; c++) nodeHeat[cubeNode[8 * cube + c]] += weight[8 * i + c] * mass[i] * compression[i];
     }
     // One parcel's own estimate is noisy, so the shown factor is the mass mean around it.
