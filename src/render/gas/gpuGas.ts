@@ -41,10 +41,10 @@ const SUBSTEP = 0.02;
 /** Mode numbers of the IMPULSE shader. */
 const MODES = { directional: 0, attract: 1, repel: 2, swirl: 3 } as const;
 
-/** The gas medium on the graphics card. Physics in gas.wgsl.ts. */
 /** CSS pixels from which the gas buffer may be smaller than the canvas on the screen. */
 const SHRINK_FROM = 1_000_000;
 
+/** The gas medium on the graphics card. Physics in gas.wgsl.ts. */
 export class GpuGas {
   /** First GPU error or device loss. The caller then drops the GPU gas. */
   error: string | null = null;
@@ -224,7 +224,7 @@ export class GpuGas {
     this.device.queue.submit([encoder.finish()]);
   }
 
-  /** Draw on the canvas at `scale` of its CSS size; the browser stretches it back. */
+  /** Draw on the canvas at its CSS size, or on a large screen at `scale` of it, stretched back. */
   render(view: GasView, holes: readonly GasHole[]): void {
     const canvas = this.canvas;
     if (!canvas || !this.context || !this.drawGroup) return;

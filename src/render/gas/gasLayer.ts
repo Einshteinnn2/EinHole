@@ -14,7 +14,7 @@ const BUDGET_MS = 16;
 const MEASURED = 4;
 /** What a timed frame advances: a two-hole scene runs at speed 3, so this is its frame at 30 a second. */
 const TIMED_DT = 3 / 30;
-/** Drawing pixels per CSS pixel of the gas: it is smooth, so the stretched half looks the same. */
+/** Drawing pixels per CSS pixel of the gas on a large screen: the gas is smooth. */
 const GAS_SCALE = 0.5;
 /** Sent on the window when the gas may be drawn, so that a paused scene draws it. */
 export const GAS_READY = 'einhole-gas-ready';
