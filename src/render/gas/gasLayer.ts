@@ -99,8 +99,10 @@ export class GasLayer {
     if (now - this.since < WARMUP) return true;
     this.frames++;
     if (now - this.since < WARMUP + WINDOW) return true;
-    const count = nextGasCount(this.cap, (1000 * this.frames) / (now - this.since - WARMUP));
-    if (count !== this.cap) {
+    // Step down from what runs, not from a cap above it; below 100 000 the cap steps as before.
+    const from = Math.min(this.cap, Math.max(4 * this.target, 100_000));
+    const count = nextGasCount(from, (1000 * this.frames) / (now - this.since - WARMUP));
+    if (count !== from) {
       this.cap = count;
       // Fewer parcels: seed again on the next frame. None: give up the layer.
       this.seeded.clear();
@@ -112,7 +114,7 @@ export class GasLayer {
     }
     this.since = now;
     this.frames = 0;
-    return count > 0;
+    return this.cap > 0;
   }
 
   dispose(): void {
