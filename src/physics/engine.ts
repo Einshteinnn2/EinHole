@@ -15,6 +15,7 @@ import {
   DEBRIS_LIFE,
 } from './types.ts';
 import { GasGravity } from './gasGravity.ts';
+import { mainSequenceTemperature } from './mainSequence.ts';
 import { GasCollisions, DENSITY_CELL, mergeDebris } from './collisions.ts';
 import type {
   ImpulseParams,
@@ -55,6 +56,8 @@ export function createSeededRng(seed: number): () => number {
 const CONTACT_STRETCH = (10.686 / 6.902) ** (2 / 3);
 /** Mirrored parcel pairs a fully disrupted star breaks into. */
 const DISRUPTION_PAIRS = 1200;
+/** Gas parcels each star sheds in a merger. Our choice: enough to show the tails. */
+const COLLISION_PARCELS = 300;
 
 /** Simulated seconds in which colliding parcels lose most relative motion. */
 const COLLISION_TIME = 0.8;
@@ -502,6 +505,10 @@ export class PhysicsEngine {
     for (let i = 0; i < bodies.length; i++) {
       for (let j = i + 1; j < bodies.length; j++) {
         const a = bodies[i], b = bodies[j];
+        if (a.active && b.active && a.kind === 'star' && b.kind === 'star') {
+          this.collideStars(a, b);
+          continue;
+        }
         if (!a.active || !b.active || a.kind !== 'black_hole' || b.kind !== 'black_hole') continue;
         const x = a.posX - b.posX, y = a.posY - b.posY, z = a.posZ - b.posZ;
         const r = Math.hypot(x, y, z);
@@ -561,6 +568,79 @@ export class PhysicsEngine {
     // The ring belonged to the pair that is gone.
     this.ringSupply = 0;
     this.lastMerger = { time: this.simTime, x: keep.posX, y: keep.posY, z: keep.posZ, hole: keep.id };
+  }
+
+  /**
+   * Two stars that touch slowly merge (Lai, Rasio & Shapiro 1993, doi 10.1086/172946) and shed the
+   * mass share of Lombardi et al. 2002 (eq. 1, doi 10.1086/339060), with the radii of an n = 3
+   * polytrope. The shed gas is the far cap of each star. Ejected means unbound, so it leaves at
+   * the escape speed of the pair (paid by the orbit energy), and the remnant takes the momentum
+   * that is left. A faster pass goes through (our limit:
+   * speed at infinity above a quarter of the escape speed at contact).
+   */
+  private collideStars(a: MassiveBody, b: MassiveBody): void {
+    const x = b.posX - a.posX, y = b.posY - a.posY, z = b.posZ - a.posZ;
+    const r = Math.hypot(x, y, z), touch = a.radius + b.radius;
+    if (r > touch || r === 0) return;
+    const vx = b.velX - a.velX, vy = b.velY - a.velY, vz = b.velZ - a.velZ;
+    const mu = this.config.G * (a.mass + b.mass);
+    const energy = (vx * vx + vy * vy + vz * vz) / 2 - mu / r;
+    if (2 * energy > 0.25 ** 2 * 2 * mu / touch) return;
+    const h2 = (y * vz - z * vy) ** 2 + (z * vx - x * vz) ** 2 + (x * vy - y * vx) ** 2;
+    const periastron = h2 / (mu * (1 + Math.sqrt(Math.max(0, 1 + (2 * energy * h2) / mu ** 2))));
+    const total = a.mass + b.mass;
+    const share = 0.157 * (a.mass * b.mass / total ** 2) * (0.4652 * touch) / (0.2833 * touch + 1.8 * periastron);
+
+    const p = this.particles;
+    const at = (axis: 'posX' | 'posY' | 'posZ') => (a[axis] * a.mass + b[axis] * b.mass) / total;
+    const com = [at('posX'), at('posY'), at('posZ')];
+    let px = a.velX * a.mass + b.velX * b.mass, py = a.velY * a.mass + b.velY * b.mass,
+      pz = a.velZ * a.mass + b.velZ * b.mass;
+    const cvx = px / total, cvy = py / total, cvz = pz / total;
+    for (const star of [a, b]) {
+      const out = star === a ? -1 / r : 1 / r;
+      const count = Math.min(COLLISION_PARCELS, p.capacity - p.aliveCount);
+      const mass = (share * star.mass) / count;
+      for (let k = 0; k < count; k++) {
+        const slot = p.acquireSlot(p.capacity);
+        if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
+        // A uniform cap of half angle 60 degrees around the far tip (our choice of shape).
+        const cos = 1 - 0.5 * ((k + 0.5) / count), sin = Math.sqrt(1 - cos * cos), turn = k * 2.399963;
+        const ax = x * out, ay = y * out, az = z * out;
+        const flat = Math.hypot(ax, az);
+        const ux = flat > 0 ? az / flat : 1, uz = flat > 0 ? -ax / flat : 0;
+        const u = sin * Math.cos(turn), v = sin * Math.sin(turn);
+        const dx = cos * ax + u * ux + v * ay * uz;
+        const dy = cos * ay + v * (az * ux - ax * uz);
+        const dz = cos * az + u * uz - v * ay * ux;
+        const gx = star.posX + star.radius * dx, gy = star.posY + star.radius * dy, gz = star.posZ + star.radius * dz;
+        const rx = gx - com[0], ry = gy - com[1], rz = gz - com[2];
+        const d = Math.hypot(rx, ry, rz);
+        const speed = Math.sqrt((2 * mu) / d) / d;
+        const wx = cvx + rx * speed, wy = cvy + ry * speed, wz = cvz + rz * speed;
+        px -= mass * wx; py -= mass * wy; pz -= mass * wz;
+        p.setParticle(slot, gx, gy, gz, wx, wy, wz, star.colorTemp, mass, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
+        p.donor[slot] = 0;
+        this.tidal.push(slot);
+      }
+      star.mass -= mass * count;
+    }
+
+    const [keep, gone] = a.mass >= b.mass ? [a, b] : [b, a];
+    const M = keep.mass + gone.mass;
+    const mix = (m: number, n: number) => (m * keep.mass + n * gone.mass) / M;
+    keep.posX = mix(keep.posX, gone.posX);
+    keep.posY = mix(keep.posY, gone.posY);
+    keep.posZ = mix(keep.posZ, gone.posZ);
+    keep.velX = px / M;
+    keep.velY = py / M;
+    keep.velZ = pz / M;
+    keep.radius = Math.cbrt(keep.radius ** 3 + gone.radius ** 3);
+    keep.mass = M;
+    keep.colorTemp = mainSequenceTemperature(M);
+    gone.active = false;
+    gone.mass = 0;
+    this.energyInitialized = false;
   }
 
   private computeMassiveAccelerations(): void {
