@@ -157,7 +157,7 @@ export class HudController {
     this.onKeyDownBound = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         if (this.elSound.classList.contains('open')) {
-          if (this.elSound.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+          if (this.elSound.contains(document.activeElement)) this.q('#btn-music').focus();
           this.setSoundOpen(false);
         }
         else if (this.openSheet) this.toggleSheet(this.openSheet, true);
@@ -496,7 +496,10 @@ export class HudController {
 
     // Time controls
     this.elPauseBtn.addEventListener('click', () => this.setPaused(this.cb.onTogglePause()));
-    this.q('#btn-reset').addEventListener('click', () => this.cb.onResetScene());
+    this.q('#btn-reset').addEventListener('click', () => {
+      this.cb.onResetScene();
+      this.toggleSheet('scenes', true);
+    });
     this.q('#btn-focus-hole').addEventListener('click', () => {
       this.setTool('inspect');
       this.setSelectedBody(null);
@@ -681,6 +684,8 @@ export class HudController {
     } catch {
       status.textContent = 'Не вдалося ввімкнути звук';
       status.hidden = false;
+      // The message lives in the track panel: open it, or nobody sees it.
+      if (this.openSheet !== 'tracks') this.toggleSheet('tracks', false);
     }
     this.syncSound();
   }
@@ -746,7 +751,8 @@ export class HudController {
       if ((e.target as Element).matches(':focus-visible')) this.setSoundOpen(true);
     }, { signal });
     this.elSound.addEventListener('focusout', (e) => {
-      if (!this.elSound.contains(e.relatedTarget as Node | null)) this.closeSoundSoon(500);
+      // No new target means a blur after a drag or a click, not a keyboard leaving.
+      if (e.relatedTarget && !this.elSound.contains(e.relatedTarget as Node)) this.closeSoundSoon(500);
     }, { signal });
     window.addEventListener('pointerdown', (e) => {
       if (!this.elSound.contains(e.target as Node)) this.setSoundOpen(false);

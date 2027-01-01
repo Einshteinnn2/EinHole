@@ -181,11 +181,25 @@ try {
       };
       // Measured while hidden: after a tap the volume stays only a few seconds, and software rendering is slow.
       const sweep = await line('#ctl-volume', 0.25, 0.85);
+      // The tap must open the volume. It is then held open for the drag: on a slow runner the few seconds
+      // of a touch pass before the first touch event arrives.
+      await page.evaluate(() => {
+        const sound = document.querySelector('.sound');
+        window.volumeHeld = new MutationObserver(() => {
+          if (sound.classList.contains('open')) window.volumeOpened = true;
+          else if (window.volumeOpened) sound.classList.add('open');
+        });
+        window.volumeHeld.observe(sound, { attributeFilter: ['class'] });
+      });
       if (phone) await press('#btn-music');
       else { await page.locator('#btn-music').hover(); await box.waitFor({ state: 'visible' }); await press('#btn-music'); }
+      await page.waitForFunction(() => window.volumeOpened);
       await drag(sweep);
+      await page.evaluate(() => window.volumeHeld.disconnect());
       await music(true);
       assert.equal(await page.locator('.sound input').count(), 1, 'The speaker holds more than the volume');
+      // A mouse that stays on the slider after the drag keeps it open.
+      if (!phone) { await page.waitForTimeout(1500); assert(await page.locator('.sound.open').count(), 'The volume closed under the pointer'); }
       const dragged = await volume();
       assert(dragged > 0.7, `${name}: drag left the volume at ${dragged}`);
       // Wheel notches and small trackpad steps change the volume, not the camera.
