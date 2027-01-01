@@ -101,6 +101,9 @@ export class GpuGas {
     }
   }
 
+  /** Parcels loaded since the last step: the grid does not know them yet. */
+  private fresh = false;
+
   /** Replace all parcels. Layout: see seed.ts. */
   load(data: Float32Array<ArrayBuffer>): void {
     const count = data.length / GAS_STRIDE;
@@ -127,11 +130,13 @@ export class GpuGas {
       this.drawGroup = bind(this.draw, this.parcels, this.view, this.field);
     }
     this.device.queue.writeBuffer(this.parcels!, 0, data);
+    this.fresh = true;
   }
 
   /** Advance by dt. Hole states are those at the end of the interval. */
   step(holes: readonly GasHole[], dt: number, model: GasModel = { newtonian: false, viscosity: 0 }): void {
-    if (!this.parcels || dt <= 0) return;
+    // A paused scene does not move, but new parcels still need their density to be drawn.
+    if (!this.parcels || (dt <= 0 && !this.fresh)) return;
     const data = new ArrayBuffer(240);
     const f = new Float32Array(data);
     const u = new Uint32Array(data);
@@ -143,7 +148,7 @@ export class GpuGas {
     u[33] = Math.min(8, Math.max(1, Math.ceil(dt / SUBSTEP)));
     u[34] = Math.min(4, holes.length);
     u[35] = this.count;
-    f.set([model.viscosity, model.newtonian ? 1 : 0, 100_000 / this.count, model.pressure ?? 1], 36);
+    f.set([model.viscosity, model.newtonian ? 1 : 0, FULL / this.count, model.pressure ?? 1], 36);
     holes.slice(0, 4).forEach((h, i) => f.set(h.disk ?? [0, 1, 0, 8], 40 + i * 4));
     f[56] = model.feed ? 1 : 0;
     u[57] = this.steps++;
@@ -151,7 +156,9 @@ export class GpuGas {
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
     const items = [CELLS * 4, this.count, CELLS, CELLS, this.count];
-    this.compute.forEach((pipeline, i) => {
+    const passes = dt > 0 ? this.compute : this.compute.slice(0, 3);
+    this.fresh = false;
+    passes.forEach((pipeline, i) => {
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, this.groups[i]);
       pass.dispatchWorkgroups(Math.ceil(items[i] / 64));
