@@ -330,12 +330,8 @@ export class RelativisticRenderer {
         fragmentShader: BODY_FRAG,
         depthTest: true,
         depthWrite: true,
-        // The edge coverage blends colour and leaves the target's alpha alone.
+        // Blend factors follow the kind of the body, see below.
         blending: THREE.CustomBlending,
-        blendSrc: THREE.SrcAlphaFactor,
-        blendDst: THREE.OneMinusSrcAlphaFactor,
-        blendSrcAlpha: THREE.ZeroFactor,
-        blendDstAlpha: THREE.OneFactor,
         uniforms: {
           uMap: { value: this.planetMaps[0] },
           uLight: { value: this.lights },
@@ -391,8 +387,6 @@ export class RelativisticRenderer {
       depthWrite: false,
       uniforms: {
         uSource: { value: null },
-        uThreshold: { value: this.settings.bloomThreshold },
-        uKnee: { value: 0.45 },
       },
     });
 
@@ -416,6 +410,9 @@ export class RelativisticRenderer {
       depthWrite: false,
       uniforms: {
         uSource: { value: null },
+        uAdd: { value: null },
+        uBelow: { value: 1 },
+        uWeight: { value: 0 },
         uHalfPixel: { value: new THREE.Vector2(0.001, 0.001) },
       },
     });
@@ -430,7 +427,7 @@ export class RelativisticRenderer {
         uSceneHdr: { value: null },
         uBloomHdr: { value: null },
         uHorizonDepth: { value: null },
-        uBloomIntensity: { value: this.settings.bloomIntensity },
+        uBloomIntensity: { value: this.settings.glareShare },
         uExposure: { value: this.settings.exposure },
         uRipple: { value: new THREE.Vector4() },
       },
@@ -902,6 +899,13 @@ export class RelativisticRenderer {
         // Cool planets are rocky, warmer ones are gas.
         mat.uniforms.uMap.value = this.planetMaps[b.colorTemp < 3050 ? 0 : 1];
         mat.uniforms.uIsStar.value = b.kind === 'star' ? 1.0 : 0.0;
+        // A planet blends its edge by coverage and takes the star mark off what it covers. A
+        // star replaces the colour and adds its surface light to the target's alpha.
+        const star = b.kind === 'star';
+        mat.blendSrc = star ? THREE.OneFactor : THREE.SrcAlphaFactor;
+        mat.blendDst = star ? THREE.ZeroFactor : THREE.OneMinusSrcAlphaFactor;
+        mat.blendSrcAlpha = THREE.OneFactor;
+        mat.blendDstAlpha = star ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor;
         if (b.kind === 'star') {
           starCount++;
           this.addLight(b, b.colorTemp, 0.6);
@@ -1045,9 +1049,8 @@ export class RelativisticRenderer {
     this.renderer.render(this.overlayScene, this.camera);
 
     // === PASS 3: Dual-Kawase Linear HDR Bloom + ACES Filmic Tone Mapping ===
-    // 3a. Soft-knee bright pass
+    // 3a. Copy of the scene, without fireflies
     this.brightPassMaterial.uniforms.uSource.value = this.hdrSceneTarget.texture;
-    this.brightPassMaterial.uniforms.uThreshold.value = this.settings.bloomThreshold;
     this.quadMesh.material = this.brightPassMaterial;
     this.renderer.setRenderTarget(this.bloomBrightTarget);
     this.renderer.render(this.quadScene, this.quadCamera);
@@ -1069,12 +1072,18 @@ export class RelativisticRenderer {
       prevH = dst.height;
     }
 
-    // 3c. Upsample mip chain
+    // 3c. Upsample mip chain. Every width of blur gets the same weight: each octave of angle
+    // holds the same share of the scattered light (Stiles-Holladay, veil ~ 1 / angle^2).
     this.quadMesh.material = this.kawaseUpMaterial;
+    const up = this.kawaseUpMaterial.uniforms;
     for (let i = BLOOM_MIP_LEVELS - 1; i >= 0; i--) {
       const dst = i === 0 ? this.bloomBrightTarget : this.bloomUpTargets[i - 1];
-      this.kawaseUpMaterial.uniforms.uSource.value = prevTex;
-      this.kawaseUpMaterial.uniforms.uHalfPixel.value.set(0.5 / prevW, 0.5 / prevH);
+      up.uSource.value = prevTex;
+      up.uHalfPixel.value.set(0.5 / prevW, 0.5 / prevH);
+      // The widest blur arrives alone, the last step only enlarges the sum.
+      up.uBelow.value = i === BLOOM_MIP_LEVELS - 1 ? 1 / BLOOM_MIP_LEVELS : 1;
+      up.uWeight.value = i === 0 ? 0 : 1 / BLOOM_MIP_LEVELS;
+      up.uAdd.value = i === 0 ? prevTex : this.bloomDownTargets[i - 1].texture;
       this.renderer.setRenderTarget(dst);
       this.renderer.render(this.quadScene, this.quadCamera);
       prevTex = dst.texture;
@@ -1087,7 +1096,7 @@ export class RelativisticRenderer {
     this.acesMaterial.uniforms.uBloomHdr.value = prevTex;
     this.acesMaterial.uniforms.uHorizonDepth.value = this.pass1Mrt.textures[1];
     this.acesMaterial.uniforms.uBloomIntensity.value =
-      this.settings.bloomIntensity + audio.bloomBoost;
+      this.settings.glareShare + audio.bloomBoost;
     this.acesMaterial.uniforms.uExposure.value = this.settings.exposure;
 
     this.quadMesh.material = this.acesMaterial;

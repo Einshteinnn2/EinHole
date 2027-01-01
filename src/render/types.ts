@@ -13,10 +13,8 @@ export interface RenderSettings {
   nebulaBrightness: number;
   /** Background pinpoint starfield brightness (0.0 .. 2.5) */
   starBrightness: number;
-  /** Dual-Kawase HDR Bloom intensity (0.0 .. 1.5) */
-  bloomIntensity: number;
-  /** HDR Bloom soft-knee luminance threshold (0.5 .. 2.5) */
-  bloomThreshold: number;
+  /** Share of all light that the eye scatters into its veil (0 .. 0.5) */
+  glareShare: number;
   /** Final ACES exposure (0.4 .. 2.2) */
   exposure: number;
   /** Vertical field of view in degrees (30 .. 90) */
@@ -50,8 +48,9 @@ export const DEFAULT_RENDER_SETTINGS: RenderSettings = {
   dopplerStrength: 1.0,
   nebulaBrightness: 0.55,
   starBrightness: 1.15,
-  bloomIntensity: 0.55,
-  bloomThreshold: 1.1,
+  // About 10 / angle^2 (Stiles-Holladay) summed from 1 to 90 degrees. An approximation: the five
+  // blur levels pack that light into a few degrees.
+  glareShare: 0.09,
   exposure: 1.08,
   fov: 50,
   drsEnabled: true,

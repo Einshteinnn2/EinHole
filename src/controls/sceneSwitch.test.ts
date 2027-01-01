@@ -33,17 +33,12 @@ beforeAll(async () => {
     const update = PhysicsEngine.prototype.update;
     PhysicsEngine.prototype.update = function (dt) { window.engine = this; return update.call(this, dt); };
   })`);
-  // A fast card: few parcels on the software adapter, and no time passes while the layer times it.
+  // Few parcels: the software adapter spends the start of the gas on drawing them.
   await page.evaluate(`import('/src/render/gas/gpuGas.ts').then(({ GpuGas }) => {
     const load = GpuGas.prototype.load;
-    GpuGas.prototype.load = function (data) { return load.call(this, data.subarray(0, 8 * 8000)); };
-    const now = performance.now.bind(performance);
-    let still;
-    performance.now = () => document.querySelector('canvas#gas')?.style.visibility === 'hidden' ? (still ??= now()) : ((still = undefined), now());
+    GpuGas.prototype.load = function (data) { return load.call(this, data.subarray(0, 8 * 500)); };
   })`);
   await page.waitForFunction(() => 'engine' in window);
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
 }, 120_000);
 
 afterAll(async () => {
@@ -60,6 +55,9 @@ test('the gas of two holes does not stay over the paused cloud', async () => {
   await click('#btn-pause');
   await click('[data-scene="binary"]');
   await expect.poll(shown, { timeout: 60_000 }).toBe(true);
+  // Long frames from here on: the switch is under test, not the time the gas takes to start.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await click('[data-scene="cloud"]');
   await expect.poll(shown, { timeout: 15_000 }).toBe(false);
 }, 120_000);
