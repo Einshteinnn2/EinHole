@@ -22,6 +22,9 @@ struct Params {
   newtonian: f32,             // 1: no pseudo-relativistic correction
   norm: f32,                  // density as for 100 000 parcels
   pressure: f32,              // 1: full gas force; checks use 0 for gravity alone
+  disks: array<vec4f, 4>,     // spin axis of each hole's disk, its outer edge in Rs
+  feed: f32,                  // 1: swallowed gas comes back at the edge of a disk
+  step: u32,
 }
 fn nodeIndex(c: vec3i) -> u32 { return u32((c.x * GRID.y + c.y) * GRID.z + c.z); }
 fn inside(c: vec3i) -> bool { return all(c >= vec3i(0)) && all(c < GRID - 1); }
@@ -103,6 +106,27 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
 @group(0) @binding(0) var<storage, read> potential: array<f32>;
 @group(0) @binding(1) var<storage, read_write> parcels: array<Parcel>;
 @group(0) @binding(2) var<uniform> params: Params;
+// PCG hash (Jarzynski & Olano 2020), in [0, 1).
+fn random(n: u32) -> f32 {
+  let s = n * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return f32((w >> 22u) ^ w) / 4294967296.0;
+}
+// A circular orbit at the edge of the hole's disk, as the CPU feed does it.
+fn supplied(id: u32, j: u32) -> Parcel {
+  let rs = max(params.motion[j].w, 0.5);
+  let outer = params.disks[j].w;
+  let inner = rs * max(outer * 0.72, 6.0);
+  let seed = (id + params.step * params.parcels) * 3u;
+  let r = inner + random(seed) * (rs * max(outer * 1.15, 12.0) - inner);
+  let angle = 6.2831853 * random(seed + 1u);
+  let n = params.disks[j].xyz;
+  let side = normalize(cross(select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.y) < 0.9), n));
+  let radial = cos(angle) * side + sin(angle) * cross(n, side);
+  let speed = sqrt(params.holes[j].w * r) / (r - rs * (1.0 - params.newtonian));
+  let pos = params.holes[j].xyz + r * radial + (random(seed + 2u) - 0.5) * rs * 0.55 * n;
+  return Parcel(pos, 1.0, params.motion[j].xyz + speed * cross(n, radial), 0.0);
+}
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.parcels) { return; }
   var p = parcels[id.x];
@@ -121,6 +145,7 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
   }
   gas *= params.pressure;
   let h = params.dt / f32(params.substeps);
+  var eater = 0u;
   for (var s = 0u; s < params.substeps; s++) {
     let back = f32(params.substeps - 1u - s) * h;
     var accel = gas;
@@ -128,7 +153,7 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
       let d = params.holes[j].xyz - params.motion[j].xyz * back - p.pos;
       let rs = params.motion[j].w;
       let r = length(d);
-      if (r < 1.05 * rs) { p.alive = 0.0; }
+      if (r < 1.05 * rs) { p.alive = 0.0; eater = j; }
       // Constant inside 3 Rs, as on the CPU: no divergent plunge.
       let horizon = rs * (1.0 - params.newtonian);
       let pw = select(1.0 / (max(r, 1e-3) * (r - horizon) * (r - horizon)),
@@ -161,6 +186,7 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
     p.vel += h * accel;
     p.pos += h * p.vel;
   }
+  if (p.alive == 0.0 && params.feed > 0.0) { p = supplied(id.x, eater); }
   parcels[id.x] = p;
 }`;
 

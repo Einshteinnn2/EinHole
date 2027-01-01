@@ -1,13 +1,19 @@
 import type { PhysicsEngine } from '../../physics/engine.ts';
-import type { MassiveBody } from '../../physics/types.ts';
+import { MAX_PARTICLES, type MassiveBody } from '../../physics/types.ts';
 import { GpuGas, type GasHole, type GasView } from './gpuGas.ts';
 import { nextGasCount, seedGas } from './seed.ts';
 
 /** Most GPU parcels; four to a CPU parcel, so the particle slider still counts. */
-const PARCELS = 100_000;
+const PARCELS = 4 * MAX_PARTICLES;
 /** Milliseconds ignored after a change, then measured. */
 const WARMUP = 2000;
 const WINDOW = 3000;
+
+/** Disk axis turned so that gas orbits the way the hole spins. */
+function diskOf(b: MassiveBody): [number, number, number, number] {
+  const way = b.spin >= 0 ? 1 : -1;
+  return [way * b.diskNormalX, way * b.diskNormalY, way * b.diskNormalZ, b.diskOuterMul];
+}
 
 /**
  * The continuous gas of two or more holes, drawn on its own canvas over the
@@ -72,8 +78,10 @@ export class GasLayer {
     gas.step(holes.map((b) => ({
       x: b.posX + lag * b.velX, y: b.posY + lag * b.velY, z: b.posZ + lag * b.velZ,
       vx: b.velX, vy: b.velY, vz: b.velZ, mass: b.mass * engine.config.G, rs: b.radius,
+      disk: diskOf(b),
     })), Math.min(0.2, time - this.simTime), {
       newtonian: !engine.config.usePaczynskiWiita, viscosity: engine.config.viscosityAlpha,
+      feed: engine.config.enableAccretionFeed,
     });
     this.simTime = Math.max(this.simTime, time);
     gas.render(view, drawnHoles);
