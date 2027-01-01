@@ -14,7 +14,7 @@ function orbit(x: number, z: number, drag = 0, spinSign = 1, mass = 1e-3, radius
   engine.reset(5);
   const bh = hole(engine, 25, 0, 0);
   bh.spin = spinSign * Math.abs(bh.spin);
-  const [velX, velY, velZ] = engine.launchVelocity(x, 0, z, drag, 0, 0);
+  const [velX, velY, velZ] = engine.launchVelocity(x, 0, z, drag, 0, 0, 0, mass);
   const star = engine.addBody({ ...bh, name: 'star', kind: 'star', mass, radius,
     posX: x, posY: 0, posZ: z, velX, velY, velZ })!;
   engine.initializeState();
@@ -48,12 +48,11 @@ describe('a placed body', () => {
     expect(Math.abs(orbit(14, 8, 0, -1).turns - 1)).toBeLessThan(0.02);
   });
 
-  // A tap does not know the new mass, so the speed is short by sqrt(1 + m/M):
-  // the button's star (1.5 against 25) gets a slightly eccentric bound orbit.
-  it('keeps the star that the button adds in orbit', () => {
-    const { r0, min, turns } = orbit(14, 8, 0, 1, 1.5, Math.cbrt(1.5) * 1.6);
-    expect(min / r0).toBeGreaterThan(0.8);
-    expect(turns).toBeGreaterThan(0.9);
+  // Both bodies move: the relative orbit needs G (M + m), not G M.
+  it('keeps the star that the button adds on a circle', () => {
+    const { min, max, r0 } = orbit(14, 8, 0, 1, 1.5, Math.cbrt(1.5) * 1.6);
+    expect(min / r0).toBeGreaterThan(0.98);
+    expect(max / r0).toBeLessThan(1.02);
   });
 
   it('circles after a finger that trembles', () => {

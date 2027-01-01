@@ -1,0 +1,45 @@
+/**
+ * @law A thin accretion disk carries a steady inflow dM/dt = 3 pi nu Sigma, with the
+ *      Shakura-Sunyaev viscosity nu = alpha c_s H. It feeds the jet from the first second;
+ *      with no disk gas there is no inflow.
+ * Source: https://doi.org/10.1146/annurev.aa.19.090181.001033 (Pringle 1981, Accretion discs)
+ */
+import { describe, expect, it } from 'vitest';
+import { loadScenePreset } from '../scenes/presets.ts';
+import { jetEfficiency, PhysicsEngine } from './engine.ts';
+import { PARTICLE_FLAG_ALIVE } from './particlePool.ts';
+
+describe('the inflow of a disk', () => {
+  it('is 3 pi nu Sigma for an even disk outside the innermost stable orbit', () => {
+    const engine = new PhysicsEngine({ viscosityAlpha: 0.25 });
+    engine.reset(3);
+    const bh = engine.addBody({ name: 'hole', kind: 'black_hole', mass: 25, radius: 2,
+      posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0, colorTemp: 6000,
+      diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 2.6, diskOuterMul: 9, spin: 0.88 })!;
+    // Total mass 0.6 spread evenly over the area from r = 3 rs to 6 rs.
+    const a = 6, b = 12, n = 6000;
+    for (let i = 0; i < n; i++) {
+      const r = Math.sqrt(a * a + (b * b - a * a) * (i + 0.5) / n), t = i * 2.399963;
+      engine.particles.setParticle(i, r * Math.cos(t), 0, r * Math.sin(t), 0, 0, 0, 5000, 0.6 / n);
+    }
+    engine.initializeState();
+    // 3 pi nu Sigma averaged from 3 rs to 6 rs, computed apart from the engine (scipy, 2027-01-01).
+    const rate = 0.007264354;
+    expect(engine.jetPower(bh.id) / (jetEfficiency(0.88) * rate * engine.config.c ** 2)).toBeCloseTo(1, 2);
+    engine.particles.clear();
+    for (let i = 0; i < 30; i++) engine.step(engine.config.fixedDt);
+    expect(engine.jetPower(bh.id)).toBe(0);
+  });
+
+  it('lights the jet of the default scene from the first second, and not without its gas', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', 25000);
+    engine.config.viscosityAlpha = 0.25;
+    const bh = engine.bodies.find((body) => body.kind === 'black_hole')!;
+    engine.step(engine.config.fixedDt);
+    expect(engine.jetPower(bh.id)).toBeGreaterThan(0.1);
+    for (let i = 0; i < engine.particles.count; i++) engine.particles.flags[i] &= ~PARTICLE_FLAG_ALIVE;
+    for (let i = 0; i < 30; i++) engine.step(engine.config.fixedDt);
+    expect(engine.jetPower(bh.id)).toBeLessThan(0.001);
+  });
+});
