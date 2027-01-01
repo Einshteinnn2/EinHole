@@ -9,12 +9,13 @@ import { PhysicsEngine } from './engine.ts';
 import { hole } from './law.fixture.ts';
 
 /** Places a light body as a tap does, then follows it for one reference period. */
-function orbit(x: number, z: number, drag = 0) {
+function orbit(x: number, z: number, drag = 0, spinSign = 1, mass = 1e-3, radius = 0.05) {
   const engine = new PhysicsEngine();
   engine.reset(5);
   const bh = hole(engine, 25, 0, 0);
+  bh.spin = spinSign * Math.abs(bh.spin);
   const [velX, velY, velZ] = engine.launchVelocity(x, 0, z, drag, 0, 0);
-  const star = engine.addBody({ ...bh, name: 'star', kind: 'star', mass: 1e-3, radius: 0.05,
+  const star = engine.addBody({ ...bh, name: 'star', kind: 'star', mass, radius,
     posX: x, posY: 0, posZ: z, velX, velY, velZ })!;
   engine.initializeState();
   const distance = () => Math.hypot(star.posX - bh.posX, star.posY - bh.posY, star.posZ - bh.posZ);
@@ -30,7 +31,9 @@ function orbit(x: number, z: number, drag = 0) {
     min = Math.min(min, distance());
     max = Math.max(max, distance());
   }
-  return { r0, min, max, turns: Math.abs(angle) / (2 * Math.PI) };
+  // Positive turns: the same sense as the disk gas, spin x disk normal.
+  const sense = -Math.sign(bh.spin) * Math.sign(bh.diskNormalY);
+  return { r0, min, max, turns: (sense * angle) / (2 * Math.PI) };
 }
 
 describe('a placed body', () => {
@@ -39,6 +42,18 @@ describe('a placed body', () => {
     expect(min / r0).toBeGreaterThan(0.98);
     expect(max / r0).toBeLessThan(1.02);
     expect(Math.abs(turns - 1)).toBeLessThan(0.02);
+  });
+
+  it('turns with the disk of a retrograde hole', () => {
+    expect(Math.abs(orbit(14, 8, 0, -1).turns - 1)).toBeLessThan(0.02);
+  });
+
+  // A tap does not know the new mass, so the speed is short by sqrt(1 + m/M):
+  // the button's star (1.5 against 25) gets a slightly eccentric bound orbit.
+  it('keeps the star that the button adds in orbit', () => {
+    const { r0, min, turns } = orbit(14, 8, 0, 1, 1.5, Math.cbrt(1.5) * 1.6);
+    expect(min / r0).toBeGreaterThan(0.8);
+    expect(turns).toBeGreaterThan(0.9);
   });
 
   it('circles after a finger that trembles', () => {
