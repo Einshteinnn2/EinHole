@@ -121,6 +121,7 @@ export class RelativisticRenderer {
   private readonly lightPower = new THREE.Vector4();
   private planetMaps: THREE.Texture[] = [];
   private lightCount = 0;
+  private diskLight = -1;
   private readonly bhGM = new Float32Array(MAX_RENDER_BHS);
   private readonly jetPower = [0, 0, 0, 0];
   private readonly ringdown = new THREE.Vector4();
@@ -829,6 +830,7 @@ export class RelativisticRenderer {
     let starMeshIdx = -1;
     let starCount = 0;
     this.lightCount = 0;
+    this.diskLight = -1;
     for (const light of this.lights) light.w = 0;
     const p1u = this.pass1Material.uniforms;
     let holes = 0;
@@ -867,8 +869,9 @@ export class RelativisticRenderer {
             b.flareEnergy
           );
           // The mid disk is about half as hot as its inner-edge setting.
+          this.diskLight = this.lightCount;
           this.addLight(b, b.colorTemp * this.settings.diskTemperature * 0.5,
-            holes > 1 ? Math.min(1, this.settings.diskDensity) : Math.min(1, this.settings.diskDensity * this.diskMassFactor));
+            Math.min(1, this.settings.diskDensity));
           // A freshly merged hole swings until it settles.
           const merger = engine.lastMerger;
           this.ringdown.setComponent(bhCount, merger && merger.hole === b.id
@@ -936,6 +939,10 @@ export class RelativisticRenderer {
     // Pressure holds a disk up: H / r = c_s / v_K, and c_s grows as sqrt(T).
     p1u.uDiskThickness.value = this.settings.diskThickness * Math.sqrt(this.settings.diskTemperature);
     if (bhCount === 1) this.jetPower[0] *= this.diskMassFactor;
+    // A lone hole lights a planet only as much as it has gas, known only now.
+    if (bhCount === 1 && this.diskLight >= 0) {
+      this.lightPower.setComponent(this.diskLight, Math.min(1, this.settings.diskDensity * this.diskMassFactor));
+    }
     for (let i = bhCount; i < MAX_RENDER_BHS; i++) this.jetPower[i] = 0;
     p1u.uDiskTempScale.value = this.settings.diskTemperature;
     p1u.uDiskDensity.value = this.settings.diskDensity * (bhCount === 1 ? this.diskMassFactor : 1);
@@ -1030,8 +1037,9 @@ export class RelativisticRenderer {
         doppler: this.settings.dopplerStrength,
         occluders: [
           ...drawn.map((h) => ({ x: h.x, y: h.y, z: h.z, r: 2.6 * h.rs })),
-          ...engine.bodies.filter((b) => b.active && b.kind !== 'black_hole')
-            .map((b) => ({ x: b.posX, y: b.posY, z: b.posZ, r: b.radius })),
+          // Stars and planets at the size they are drawn.
+          ...this.bodyMeshes.slice(0, bodyMeshIdx)
+            .map((m) => ({ x: m.position.x, y: m.position.y, z: m.position.z, r: m.scale.x })),
         ],
       }, drawn) ? 1 : 0;
     p2u.uMeanMass.value = massSum / Math.max(1, p.aliveCount);
@@ -1112,6 +1120,7 @@ export class RelativisticRenderer {
     this.skyTarget.dispose();
     this.skyMaps.forEach((map) => map.dispose());
     this.noiseTexture.dispose();
+    this.planetMaps.forEach((map) => map.dispose());
     this.blitMaterial.dispose();
     this.particleGeometry.dispose();
     this.particleMaterial.dispose();
