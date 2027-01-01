@@ -156,6 +156,8 @@ export class PhysicsEngine {
   private bulkElapsed = 0;
   /** Per hole id: gas swallowed in this step, and the averaged inflow rate. */
   private readonly inflow = new Map<number, { eaten: number; rate: number }>();
+  /** Per hole id: the last disk inflow and the step that measured it. */
+  private readonly diskRate = new Map<number, { step: number; rate: number }>();
   private readonly gas: GasGravity;
   private readonly collisions: GasCollisions;
   // The reaction shares the exact same kick interval as the gas.
@@ -182,6 +184,7 @@ export class PhysicsEngine {
     this.particles.clear();
     this.bulkElapsed = 0;
     this.inflow.clear();
+    this.diskRate.clear();
     this.tidal.length = 0;
     this.mergers = 0;
     this.lastMerger = null;
@@ -708,8 +711,38 @@ export class PhysicsEngine {
   /** Jet power of a hole: its spin energy tapped by the gas that falls in now. No inflow, no jet. */
   jetPower(holeId: number): number {
     const bh = this.bodies.find((b) => b.id === holeId && b.active && b.kind === 'black_hole');
-    const rate = this.inflow.get(holeId)?.rate ?? 0;
-    return bh ? jetEfficiency(bh.spin) * rate * this.config.c ** 2 : 0;
+    if (!bh) return 0;
+    // The disk's own flow reaches the hole later than the first parcels cross the horizon.
+    const rate = Math.max(this.inflow.get(holeId)?.rate ?? 0, this.diskInflow(bh));
+    return jetEfficiency(bh.spin) * rate * this.config.c ** 2;
+  }
+
+  /**
+   * Steady inflow of a lone hole's disk, dM/dt = 3 pi nu Sigma (Pringle 1981): the mass between
+   * 3 rs and 6 rs times the viscous drift v_r = 1.5 alpha (H/r)^2 v_K that viscousDrag applies,
+   * over the width of that ring. With two or more holes the gas solver owns the disks.
+   */
+  private diskInflow(bh: MassiveBody): number {
+    // A pass over all parcels costs about 1 ms at 25,000: measured again after 30 steps.
+    const last = this.diskRate.get(bh.id);
+    if (last && this.stepCount - last.step < 30) return last.rate;
+    const rate = this.measureDiskInflow(bh);
+    this.diskRate.set(bh.id, { step: this.stepCount, rate });
+    return rate;
+  }
+
+  private measureDiskInflow(bh: MassiveBody): number {
+    const { viscosityAlpha, G, c, usePaczynskiWiita } = this.config;
+    if (viscosityAlpha <= 0 || this.bodies.some((b) => b !== bh && b.active && b.kind === 'black_hole')) return 0;
+    const p = this.particles, inner = 3 * bh.radius, outer = 2 * inner;
+    let flux = 0;
+    for (let i = 0; i < p.count; i++) {
+      if (!(p.flags[i] & PARTICLE_FLAG_ALIVE)) continue;
+      const r = Math.hypot(p.posX[i] - bh.posX, p.posY[i] - bh.posY, p.posZ[i] - bh.posZ);
+      if (r < inner || r >= outer) continue;
+      flux += p.mass[i] * circularOrbitalSpeed(bh.mass, r, G, c, usePaczynskiWiita, true);
+    }
+    return 1.5 * viscosityAlpha * DISK_ASPECT ** 2 * flux / inner;
   }
 
   /**
@@ -1175,7 +1208,8 @@ export class PhysicsEngine {
             star.velX + wy * sz - wz * sy + cx,
             star.velY + wz * sx - wx * sz + cy,
             star.velZ + wx * sy - wy * sx + cz,
-            Math.min(18000, star.colorTemp * 1.35),
+            // Nothing has heated the gas yet: it leaves at the surface temperature.
+            star.colorTemp,
             mass,
             PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL
           );
@@ -1268,7 +1302,7 @@ export class PhysicsEngine {
    * prograde circular orbit. Far outside a pair of holes the orbit is around both.
    */
   launchVelocity(x: number, y: number, z: number, dx: number, dy: number, dz: number,
-    holeMass = 0): [number, number, number] {
+    holeMass = 0, bodyMass = 0): [number, number, number] {
     const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
     const gap = (h: MassiveBody) => Math.hypot(h.posX - x, h.posY - y, h.posZ - z);
     const stars = holeMass > 0 ? [] : this.bodies.filter((b) => b.active && b.kind === 'star' && b.mass > 0);
@@ -1297,8 +1331,11 @@ export class PhysicsEngine {
     const r = Math.max(Math.hypot(c[0] - x, c[1] - y, c[2] - z), host?.radius ?? 1e-3);
     const drag = Math.hypot(dx, dy, dz);
     // A star or planet moves by the hole's Paczynski-Wiita pull; a hole orbits a hole by Newton's.
+    // The body pulls its centre too: the relative orbit needs G (M + m), with the centre's own
+    // horizon. A new hole's mass is handled by the encounter orbit.
     const circular = circularOrbitalSpeed(mass, r, this.config.G, this.config.c,
-      holeMass <= 0 && this.config.usePaczynskiWiita && !host && holes.length > 0, !host && holes.length > 0);
+      holeMass <= 0 && this.config.usePaczynskiWiita && !host && holes.length > 0, !host && holes.length > 0) *
+      Math.sqrt(1 + (holeMass > 0 ? 0 : bodyMass) / mass);
     if (drag <= TAP_DRAG * r) {
       // A body left at rest has no angular momentum and falls straight in.
       const main = local ? owner : centres.reduce((a, h) => (h.mass > a.mass ? h : a));

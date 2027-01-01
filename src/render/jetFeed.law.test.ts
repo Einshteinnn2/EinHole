@@ -55,28 +55,36 @@ async function jetOnScreen(url: string) {
     await page.goto(url, { waitUntil: 'networkidle' });
     const step = (n: number) => page.evaluate((frames) => (window as unknown as { step(f: number): void }).step(frames), n);
     const jet = () => page.evaluate(() => (window as unknown as { jet?: number }).jet);
-    await step(1);
-    const atStart = await jet();
-    // The first gas of the default scene reaches the hole after tens of seconds.
-    let fed = atStart;
-    for (let i = 0; i < 40 && !(fed! > 0); i++) {
-      await step(100);
-      fed = await jet();
-    }
-    return { atStart, fed };
+    await step(2);
+    const full = await jet();
+    // The disk mass slider at its lowest: a fifth of the gas, so a fifth of the inflow.
+    await page.evaluate(() => {
+      const slider = document.querySelector<HTMLInputElement>('#ctl-density')!;
+      slider.value = '0.2';
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    // The engine measures the inflow of a disk again after 30 steps.
+    await step(40);
+    const thin = await jet();
+    // The gas collapse scene has no black hole: nothing takes gas in.
+    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-scene="cloud"]')!.click());
+    await step(2);
+    const none = await jet();
+    return { full, thin, none };
   } finally {
     await browser.close();
   }
 }
 
 describe('the jets on the screen', () => {
-  it('are dark until gas falls into the hole, and light up when it does', async () => {
+  it('follow the inflow: a thinner disk gives dimmer jets, no hole gives none', async () => {
     const server = await createServer({ logLevel: 'error', server: { port: 0 } });
     await server.listen();
     try {
-      const { atStart, fed } = await jetOnScreen(server.resolvedUrls!.local[0]);
-      expect(atStart).toBe(0);
-      expect(fed).toBeGreaterThan(0);
+      const { full, thin, none } = await jetOnScreen(server.resolvedUrls!.local[0]);
+      expect(full).toBeGreaterThan(0.1);
+      expect(thin).toBeLessThan(0.4 * full!);
+      expect(none).toBe(0);
     } finally {
       await server.close();
     }
