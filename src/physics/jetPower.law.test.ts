@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { jetEfficiency, PhysicsEngine } from './engine.ts';
+import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
 
 function hole(spin: number) {
   const engine = new PhysicsEngine({ c: 40 });
@@ -52,5 +53,34 @@ describe('jet power', () => {
     engine.particles.clear();
     for (let i = 0; i < 40 / fixedDt; i++) engine.step(fixedDt);
     expect(engine.jetPower(bh.id)).toBeLessThan(0.001 * jetEfficiency(0.88) * rate * c * c);
+  });
+
+  it('counts tidal debris that the engine drops into the hole', () => {
+    const { engine, bh } = hole(0.88);
+    const p = engine.particles, { fixedDt } = engine.config;
+    p.setParticle(0, 30, 0, 0, 0, 0, 0, 5000, 1e-3, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
+    engine.initializeState();
+    engine.retireDebris(-1);
+    engine.step(fixedDt);
+    expect(engine.jetPower(bh.id)).toBeGreaterThan(0);
+  });
+
+  it('survives a merger: the remnant keeps the inflow of both holes', () => {
+    const { engine, bh } = hole(0.88);
+    const { fixedDt } = engine.config;
+    const other = engine.addBody({ ...bh, posX: 30, mass: bh.mass / 2 })!;
+    engine.initializeState();
+    const p = engine.particles;
+    for (let i = 0; i < 20 / fixedDt; i++) {
+      p.setParticle(0, other.posX + 0.01, other.posY, other.posZ, 0, 0, 0, 5000, 1e-5);
+      engine.step(fixedDt);
+    }
+    const before = engine.jetPower(other.id);
+    expect(before).toBeGreaterThan(0);
+    Object.assign(other, { posX: bh.posX, posY: bh.posY, posZ: bh.posZ });
+    engine.step(fixedDt);
+    expect(engine.mergers).toBe(1);
+    const left = [bh, other].find((b) => b.active)!;
+    expect(engine.jetPower(left.id)).toBeGreaterThan(0.8 * before);
   });
 });
