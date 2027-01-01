@@ -25,6 +25,14 @@ describe('law gate', () => {
     const files = ['src/render/pipeline.ts', 'src/physics/a.ts'];
     expect(await lawGate(files, [], never)).toEqual(files);
   });
+  it('refuses the pixel path when the change edits its own judge or the dependencies', async () => {
+    for (const file of ['scripts/check-pixels.mjs', 'vite.config.ts', 'package.json', 'package-lock.json']) {
+      expect(await lawGate(['src/render/pipeline.ts', file], [], never)).toEqual(['src/render/pipeline.ts']);
+    }
+  });
+  it('blocks shader fixtures, which the law tests run on and no picture shows', async () => {
+    expect(await lawGate(['src/render/shader.fixture.ts'], [], same)).toEqual(['src/render/shader.fixture.ts']);
+  });
   it('ignores tests and files outside the governed folders', async () => {
     expect(await lawGate(['src/main.ts', 'src/render/x.test.ts'], [], never)).toEqual([]);
   });
