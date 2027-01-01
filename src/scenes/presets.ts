@@ -3,7 +3,7 @@ import { PhysicsEngine, createSeededRng } from '../physics/engine.ts';
 import { PARTICLE_FLAG_ALIVE } from '../physics/particlePool.ts';
 import { circularOrbitalSpeed, DEFAULT_PARTICLE_COUNT } from '../physics/types.ts';
 
-export type ScenePresetId = 'gargantua' | 'binary' | 'tidal_collision' | 'cloud';
+export type ScenePresetId = 'gargantua' | 'binary' | 'tidal_collision' | 'cloud' | 'algol';
 
 export interface ScenePresetInfo {
   id: ScenePresetId;
@@ -40,6 +40,13 @@ export const SCENE_PRESETS: readonly ScenePresetInfo[] = [
     title: 'Gas Collapse',
     subtitle: 'Rotating cold cloud with self-gravity and no central body',
     defaultCameraPos: [0, 8, 20],
+    defaultCameraTarget: [0, 0, 0],
+  },
+  {
+    id: 'algol',
+    title: 'Algol',
+    subtitle: 'Тесная двойная звезда: лёгкий компонент заполнил полость Роша и отдаёт газ тяжёлому',
+    defaultCameraPos: [0, 11, 7],
     defaultCameraTarget: [0, 0, 0],
   },
 ];
@@ -194,6 +201,23 @@ export function loadScenePreset(
     }
     engine.initializeState();
     return SCENE_PRESETS[3];
+  }
+
+  if (presetId === 'algol') {
+    engine.reset(505);
+    // Algol A and B (Baron et al. 2012): masses 3.17 and 0.70, radius of A 2.73 of a 13.3 orbit,
+    // B fills its Roche lobe. The separation of 4 is the scene's scale.
+    const mA = 3.17, mB = 0.7, a = 4, total = mA + mB, k = Math.cbrt(mB / mA);
+    const lobe = a * 0.49 * k * k / (0.6 * k * k + Math.log(1 + k));
+    const speed = Math.sqrt((engine.config.G * total) / a);
+    const star = (name: string, mass: number, radius: number, side: number, colorTemp: number) => engine.addBody({
+      name, kind: 'star', mass, radius, posX: side * a, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: side * speed,
+      colorTemp, diskNormalX: 0, diskNormalY: -1, diskNormalZ: 0, diskInnerMul: 0, diskOuterMul: 0, spin: 0,
+    });
+    star('Algol A', mA, a * 2.73 / 13.3, -mB / total, 12500);
+    star('Algol B', mB, lobe * 1.01, mA / total, 4900);
+    engine.initializeState();
+    return SCENE_PRESETS[4];
   }
 
   if (presetId === 'gargantua') {

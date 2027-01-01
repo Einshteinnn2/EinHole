@@ -68,6 +68,7 @@ const SCENE_NOTES: Record<ScenePresetId, string> = {
   binary: 'Дві чорні діри зі спільним диском',
   tidal_collision: 'Зближення скупчень і припливні хвости',
   cloud: 'Стиснення холодної газової хмари під дією власної гравітації',
+  algol: 'Тісна пара зірок: легка віддає газ важкій',
 };
 const CAMERAS: Record<CameraMode, string> = {
   orbit: 'Орбіта',
