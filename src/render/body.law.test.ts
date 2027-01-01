@@ -52,7 +52,7 @@ async function picture(url: string, parcels: 'behind' | 'none', drawBody: boolea
         ];
         for (const [from, to] of edits) {
           if (!text.includes(from)) continue;
-          text = text.replace(from, to);
+          text = text.replaceAll(from, to); // a second copy must not stay switched on
           document.documentElement.dataset.edits = String(Number(document.documentElement.dataset.edits ?? 0) + 1);
         }
         source.call(this, shader, text);
