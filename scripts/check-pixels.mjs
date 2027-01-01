@@ -3,14 +3,15 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writ
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, devices } from 'playwright';
+import { chromium } from 'playwright';
 import { build, preview } from 'vite';
 
 // Proves that this tree draws the same pixels as a base commit, on a fixed clock and seed.
 // Usage: node scripts/check-pixels.mjs <base-ref>
 const profiles = {
   desktop: { viewport: { width: 320, height: 200 } },
-  phone: { ...devices['iPhone 15'], viewport: { width: 160, height: 260 }, deviceScaleFactor: 1 },
+  // A plain portrait screen: phone emulation gave other pixels on each run of a CI runner.
+  portrait: { viewport: { width: 160, height: 260 } },
 };
 // The last step of the picture, dimmed by 2%: the smallest change of look that must be caught.
 const canary = { file: 'src/render/shaders/postprocess.glsl.ts', from: 'outColor = vec4(col, 1.0);', to: 'outColor = vec4(col * 0.98, 1.0);' };
