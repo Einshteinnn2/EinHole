@@ -3,31 +3,122 @@
     {
       "name": "physics-imports-only-physics",
       "severity": "error",
-      "from": { "path": "^src/physics/", "pathNot": "\\.test\\.ts$" },
-      "to": { "pathNot": "^src/physics/" }
+      "from": {
+        "path": "^src/physics/",
+        "pathNot": "\\.test\\.ts$"
+      },
+      "to": {
+        "pathNot": "^src/physics/"
+      }
     },
     {
       "name": "audio-imports-only-audio",
       "severity": "error",
-      "from": { "path": "^src/audio/", "pathNot": "\\.test\\.ts$" },
-      "to": { "pathNot": "^src/audio/" }
+      "from": {
+        "path": "^src/audio/",
+        "pathNot": "\\.test\\.ts$"
+      },
+      "to": {
+        "pathNot": "^src/audio/"
+      }
+    },
+    {
+      "name": "scenes-imports-only-physics",
+      "severity": "error",
+      "from": {
+        "path": "^src/scenes/",
+        "pathNot": "\\.test\\.ts$"
+      },
+      "to": {
+        "path": "^src/",
+        "pathNot": "^src/(scenes|physics)/"
+      }
+    },
+    {
+      "name": "render-imports-only-physics",
+      "severity": "error",
+      "from": {
+        "path": "^src/render/",
+        "pathNot": "\\.test\\.ts$"
+      },
+      "to": {
+        "path": "^src/",
+        "pathNot": "^src/(render|physics)/"
+      }
+    },
+    {
+      "name": "controls-imports-only-physics-render",
+      "severity": "error",
+      "from": {
+        "path": "^src/controls/",
+        "pathNot": "\\.test\\.ts$"
+      },
+      "to": {
+        "path": "^src/",
+        "pathNot": "^src/(controls|physics|render)/"
+      }
+    },
+    {
+      "name": "engine-and-renderer-are-injected",
+      "severity": "error",
+      "from": {
+        "path": "^src/(controls|ui)/",
+        "pathNot": "\\.test\\.ts$"
+      },
+      "to": {
+        "path": "^src/(physics/(engine|gasGravity|collisions|particlePool)\\.ts$|render/)",
+        "pathNot": "^src/render/types\\.ts$",
+        "dependencyTypesNot": [
+          "type-only"
+        ]
+      }
+    },
+    {
+      "name": "nothing-imports-main",
+      "severity": "error",
+      "from": {
+        "path": "^src/",
+        "pathNot": "\\.test\\.ts$"
+      },
+      "to": {
+        "path": "^src/main\\.ts$"
+      }
+    },
+    {
+      "name": "new-folder-needs-a-rule",
+      "severity": "error",
+      "from": {
+        "path": "^src/[^/]+/",
+        "pathNot": "^src/(physics|scenes|render|audio|controls|ui)/"
+      },
+      "to": {}
     },
     {
       "name": "no-test-imports",
       "severity": "error",
-      "from": { "pathNot": "\\.test\\.ts$" },
-      "to": { "path": "\\.test\\.ts$" }
+      "from": {
+        "pathNot": "\\.test\\.ts$"
+      },
+      "to": {
+        "path": "\\.test\\.ts$"
+      }
     },
     {
       "name": "no-cycles",
       "severity": "error",
       "from": {},
-      "to": { "circular": true }
+      "to": {
+        "circular": true
+      }
     }
   ],
   "options": {
     "tsPreCompilationDeps": true,
-    "tsConfig": { "fileName": "tsconfig.json" },
-    "doNotFollow": { "path": "node_modules" }
+    "tsConfig": {
+      "fileName": "tsconfig.json"
+    },
+    "doNotFollow": {
+      "path": "node_modules"
+    }
   }
 }
