@@ -54,7 +54,37 @@ describe('the edge of the scene', () => {
     while (engine.bodies.length < MAX_MASSIVE_BODIES) expect(next()).not.toBeNull();
     expect(next()).not.toBeNull();
     expect(engine.bodies.includes(star)).toBe(false);
+    // The camera and the panel must let go of the replaced body.
+    expect(star.active).toBe(false);
     expect(next()).toBeNull();
+  });
+
+  it('keeps the view on a hole that a light star flies away from', () => {
+    const { engine, star } = atTheEdge(2 * ESCAPE);
+    const hole = engine.bodies[0];
+    expect(engine.getBarycenter()).toEqual([hole.posX, hole.posY, hole.posZ]);
+    // The gone star no longer holds back the next one of the default scene.
+    expect(engine.goneForGood(star)).toBe(true);
+    expect(engine.goneForGood(hole)).toBe(false);
+  });
+
+  it('keeps disk gas that only the Paczynski-Wiita pull of a thrown hole holds', () => {
+    const engine = new PhysicsEngine(), p = engine.particles;
+    const common = {
+      radius: 1, posY: 0, posZ: 0, velY: 0, velZ: 0, colorTemp: 6000,
+      diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 3, diskOuterMul: 8, spin: 0,
+    };
+    engine.addBody({ ...common, name: 'hole', kind: 'black_hole', mass: MASS, posX: 0, velX: 0 });
+    const thrown = engine.addBody({ ...common, name: 'thrown', kind: 'black_hole', mass: MASS, posX: 900, velX: 0 })!;
+    thrown.posX = SCENE_RADIUS + 20;
+    thrown.velX = 2 * ESCAPE;
+    // A circular orbit at 3.2 rs: faster than Newton's escape speed, slower than Paczynski-Wiita's.
+    const rs = thrown.radius, r = 3.2 * rs, v = Math.sqrt(MASS * r) / (r - rs);
+    expect(v * v).toBeGreaterThan((2 * MASS) / r);
+    p.setParticle(0, thrown.posX, 0, r, thrown.velX + v, 0, 0, 3500, 1e-6);
+    engine.initializeState();
+    for (let i = 0; i < 10; i++) engine.step(engine.config.fixedDt);
+    expect(p.aliveCount).toBe(1);
   });
 
   it('judges escape relative to the centre of mass, so a system drifting out stays whole', () => {

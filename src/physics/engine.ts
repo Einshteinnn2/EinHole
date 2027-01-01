@@ -248,7 +248,10 @@ export class PhysicsEngine {
       active: true,
     };
     if (free < 0) this.bodies.push(body);
-    else this.bodies[free] = body;
+    else {
+      this.bodies[free].active = false;
+      this.bodies[free] = body;
+    }
     this.energyInitialized = false;
     return body;
   }
@@ -656,6 +659,12 @@ export class PhysicsEngine {
     }
   }
 
+  /** A body that will never return to the scene. */
+  goneForGood(b: MassiveBody) {
+    this.system.fresh = false;
+    return this.leftForGood(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b);
+  }
+
   /** Outside the scene and unbound: it never comes back. Nothing is ever turned back. */
   private leftForGood(x: number, y: number, z: number, vx: number, vy: number, vz: number, own?: MassiveBody) {
     return x * x + y * y + z * z >= SCENE_RADIUS ** 2 && this.unbound(x, y, z, vx, vy, vz, own);
@@ -680,7 +689,11 @@ export class PhysicsEngine {
       if (!o.active || o === own) return false;
       const wx = vx - o.velX, wy = vy - o.velY, wz = vz - o.velZ;
       const d = Math.hypot(x - o.posX, y - o.posY, z - o.posZ);
-      return (wx * wx + wy * wy + wz * wz) * d <= 2 * this.config.G * (o.mass + m);
+      // The same law as the motion: Paczynski-Wiita between a hole and anything else.
+      const hole = o.kind === 'black_hole', G = this.config.G;
+      const depth = this.config.usePaczynskiWiita && hole !== (own?.kind === 'black_hole')
+        ? -holePotential(G, o.radius, d) : G / d;
+      return wx * wx + wy * wy + wz * wz <= 2 * (o.mass + m) * depth;
     });
   }
 
@@ -1607,7 +1620,9 @@ export class PhysicsEngine {
     for (let i = 0; i < this.bodies.length; i++) {
       const b = this.bodies[i];
       // A body flying off for ever must not drag the view off the scene.
-      if (!b.active || this.unbound(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b)) continue;
+      // Only the lighter side leaves: the hole it flies from keeps the view.
+      if (!b.active || (2 * b.mass < this.systemNow().mass &&
+          this.unbound(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b))) continue;
       totalM += b.mass;
       x += b.posX * b.mass;
       y += b.posY * b.mass;
