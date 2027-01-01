@@ -106,6 +106,7 @@ describe('no light without a source', () => {
     });
     const [centre, limb] = await renderRows(probe, [night([0, 0, 1]), night([1, 0, 0])]);
     expect(centre[3]).toBe(1);
+    expect(centre[0]).toBeGreaterThan(0);
     expect(limb.slice(0, 3)).toEqual(centre.slice(0, 3));
   }, 120_000);
 });
