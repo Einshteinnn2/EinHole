@@ -603,7 +603,9 @@ describe('recurring infall', () => {
 describe('black holes act on each other and on the gas', () => {
   const holes = (engine: PhysicsEngine) => engine.bodies.filter((b) => b.active && b.kind === 'black_hole');
 
-  it.each([['binary', 180], ['tidal_collision', 1800]] as const)('%s: the pair spirals in and merges', (id, seconds) => {
+  // Gravitational-wave merger time grows as a^4 (Peters 1964): the binary at d = 19
+  // merges near 600 s of scene time, the merger scene at d = 11.5 about ten times sooner.
+  it.each([['merger', 180], ['binary', 720], ['tidal_collision', 1800]] as const)('%s: the pair spirals in and merges', (id, seconds) => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, id, 4000);
     const [a, b] = holes(engine);

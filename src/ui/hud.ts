@@ -70,6 +70,7 @@ const SCENE_NOTES: Record<ScenePresetId, string> = {
   tidal_collision: 'Зближення скупчень і припливні хвости',
   cloud: 'Стиснення холодної газової хмари під дією власної гравітації',
   algol: 'Тісна пара зірок: легка віддає газ важкій',
+  merger: 'Дві чорні діри перед злиттям',
 };
 const CAMERAS: Record<CameraMode, string> = {
   orbit: 'Орбіта',
