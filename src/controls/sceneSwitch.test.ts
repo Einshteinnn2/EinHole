@@ -88,6 +88,43 @@ test('default settings take back the density moved in the cloud', async () => {
   expect(await gasMass()).toBeCloseTo(fresh, 3);
 }, 120_000);
 
+const speedNow = () => page.evaluate(() => (window as unknown as { engine: { config: { timeScale: number; G: number } } }).engine.config);
+const move = (id: string, value: string) => page.evaluate(([i, v]) => {
+  const slider = document.querySelector<HTMLInputElement>(i)!;
+  slider.value = v;
+  slider.dispatchEvent(new Event('input', { bubbles: true }));
+}, [id, value] as const);
+
+test('a scene chosen after an import wins over the file that is still being read', async () => {
+  await click('[data-scene="gargantua"]');
+  await page.evaluate(() => {
+    const config = (window as unknown as { engine: { config: object } }).engine.config;
+    const file = JSON.stringify({ sceneId: 'binary', particleCount: 2000, physics: { ...config, G: 2 }, render: {} });
+    const files = new DataTransfer();
+    files.items.add(new File([file], 'preset.json'));
+    const input = document.querySelector<HTMLInputElement>('#ctl-preset-import')!;
+    input.files = files.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    // A slow page handles the queued click before the file has been read.
+    document.querySelector<HTMLElement>('[data-scene="cloud"]')!.click();
+  });
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => document.querySelector<HTMLElement>('[data-scene][aria-pressed="true"]')!.dataset.scene)).toBe('cloud');
+  expect((await speedNow()).G).toBe(1);
+}, 120_000);
+
+test('a speed the slow device could not reach is still the chosen one in the next scene', async () => {
+  await click('[data-scene="gargantua"]');
+  if (await page.evaluate(() => document.querySelector('#btn-pause')!.getAttribute('aria-label') === 'Продовжити')) await click('#btn-pause');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 20 });
+  await move('#ctl-timescale', '10');
+  await expect.poll(async () => (await speedNow()).timeScale, { timeout: 90_000, interval: 500 }).toBeLessThan(10);
+  await click('[data-scene="cloud"]');
+  expect((await speedNow()).timeScale).toBe(10);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+}, 180_000);
+
 // Last, because it slows the page far down.
 test('a slow device changes no setting', async () => {
   await page.evaluate(`import('/src/render/pipeline.ts').then(({ RelativisticRenderer }) => {

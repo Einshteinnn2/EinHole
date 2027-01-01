@@ -224,6 +224,7 @@ class EinHoleApp {
     this.currentSceneId = id;
     this.focusedBody = null;
     this.newcomer = null;
+    this.hud.liftSpeedCap();
     const { config } = this.engine;
     const sameScene = this.regimeScene === id;
     const gravitationalWaves = config.enableGravitationalWaves;
@@ -280,6 +281,7 @@ class EinHoleApp {
 
   /** Every setting back to its default, on the running scene. */
   private resetSettings(): void {
+    this.hud.liftSpeedCap();
     const { config } = this.engine;
     this.engine.scaleGasMass(this.densityUnit / this.renderer.settings.diskDensity);
     this.densityUnit = 1;

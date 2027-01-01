@@ -85,6 +85,10 @@ export class HudController {
   private paused = false;
   private readonly timeRate = new TimeRate();
   private elPresetSelect!: HTMLSelectElement;
+  /** The speed the user chose, while a slow device holds the scene below it. */
+  private cappedFrom: number | null = null;
+  /** Counts the user's clicks and edits: a file read that one of them overtakes is dropped. */
+  private actions = 0;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
 
@@ -201,6 +205,7 @@ export class HudController {
     });
 
     this.root.addEventListener('input', () => this.paintRanges());
+    for (const type of ['click', 'input']) this.root.addEventListener(type, () => { this.actions++; }, { capture: true });
 
     // Time controls
     this.elPauseBtn.addEventListener('click', () => this.setPaused(this.cb.onTogglePause()));
@@ -239,6 +244,7 @@ export class HudController {
 
     bindRange('#ctl-timescale', '#val-timescale', (v) => `${v}×`, (v) => {
       this.engine.config.timeScale = v;
+      this.cappedFrom = null;
       this.timeRate.pick(v);
     });
     bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(4), (v) => {
@@ -717,9 +723,16 @@ export class HudController {
 
   /** A speed the user asked for ends where this device really gets; a new scene opens it again. */
   private endSpeedAt(end: number): void {
+    this.cappedFrom = this.engine.config.timeScale;
     (this.q('#ctl-timescale') as HTMLInputElement).value = String(end);
     this.speedScale(end);
     this.engine.config.timeScale = end;
+  }
+
+  /** The cap belongs to the scene that lagged: the next one starts from the chosen speed. */
+  liftSpeedCap(): void {
+    if (this.cappedFrom !== null) this.engine.config.timeScale = this.cappedFrom;
+    this.cappedFrom = null;
   }
 
   updateTelemetry(fps: number): void {
@@ -795,7 +808,7 @@ export class HudController {
         enableTidalDisruption: this.engine.config.enableTidalDisruption,
         enableGravitationalWaves: this.engine.config.enableGravitationalWaves,
         viscosityAlpha: this.engine.config.viscosityAlpha,
-        timeScale: this.engine.config.timeScale,
+        timeScale: this.cappedFrom ?? this.engine.config.timeScale,
       },
       render: { ...this.renderer.settings },
     };
@@ -850,8 +863,10 @@ export class HudController {
   }
 
   private async importJson(file: File): Promise<void> {
+    const chosenBefore = this.actions;
     try {
       const text = await file.text();
+      if (this.actions !== chosenBefore) return;
       const parsed = JSON.parse(text) as UserPresetPayload;
       if (parsed && parsed.sceneId && parsed.render && parsed.physics) {
         this.applyPresetPayload(parsed);
