@@ -5,8 +5,8 @@
  *      of the relative motion becomes heat, as in a collision of sticky particles.
  * Source: https://doi.org/10.1016/j.cma.2012.12.014 (Vacondio et al. 2013: pairwise coalescing
  *      of fluid particles conserves mass and momentum)
- * Source: https://doi.org/10.1093/mnras/177.1.65 (sticky-particle collisions turn relative
- *      motion into heat)
+ * Source: https://doi.org/10.1146/annurev.aa.19.090181.001033 (Pringle 1981: a process that damps
+ *      relative gas motion turns its energy into heat)
  */
 import { describe, expect, it } from 'vitest';
 import { mergeDebris } from './collisions.ts';
