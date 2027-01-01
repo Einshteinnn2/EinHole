@@ -123,7 +123,8 @@ fn supplied(id: u32, j: u32) -> Parcel {
   let n = params.disks[j].xyz;
   let side = normalize(cross(select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.y) < 0.9), n));
   let radial = cos(angle) * side + sin(angle) * cross(n, side);
-  let speed = sqrt(params.holes[j].w * r) / (r - rs * (1.0 - params.newtonian));
+  // The true radius here, as in the pull below: rs above only sizes the annulus.
+  let speed = sqrt(params.holes[j].w * r) / (r - params.motion[j].w * (1.0 - params.newtonian));
   let pos = params.holes[j].xyz + r * radial + (random(seed + 2u) - 0.5) * rs * 0.55 * n;
   return Parcel(pos, 1.0, params.motion[j].xyz + speed * cross(n, radial), 0.0);
 }

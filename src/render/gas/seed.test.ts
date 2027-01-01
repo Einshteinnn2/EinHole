@@ -34,6 +34,7 @@ describe('gas seeding for the GPU', () => {
     expect(nextGasCount(100_000, 45)).toBe(100_000);
     // A display capped at 30 Hz measures a little under 30.
     expect(nextGasCount(100_000, 29.4)).toBe(100_000);
+    expect(nextGasCount(200_000, 24)).toBe(100_000);
     expect(nextGasCount(100_000, 24)).toBe(50_000);
     expect(nextGasCount(50_000, 24)).toBe(0);
   });

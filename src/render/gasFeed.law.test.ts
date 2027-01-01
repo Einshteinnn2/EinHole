@@ -9,8 +9,8 @@ import { CELLS, MOVE } from './gas/gas.wgsl.ts';
 
 const GM = 16, RS = 1.28, OUTER = 8, N = 64;
 
-/** One gas step of the real shader, every parcel inside the swallow radius. */
-async function swallow(feed: number): Promise<number[]> {
+/** One gas step of the real shader, every parcel swallowed by a second hole at x = 100. */
+async function swallow(feed: number, rs = RS): Promise<number[]> {
   const browser = await chromium.launch({
     executablePath: import.meta.env.CHROMIUM_PATH,
     args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader',
@@ -27,13 +27,16 @@ async function swallow(feed: number): Promise<number[]> {
       const params = new ArrayBuffer(240);
       const f = new Float32Array(params), u = new Uint32Array(params);
       f.set([0, 0, 0, GM], 0);
+      f.set([0, 0, 0, RS], 20);
+      f.set([100, 0, 0, GM], 4);
       f.set([0, 0, 0, RS], 16);
       f[32] = 0.01;
-      u.set([1, 1, N], 33);
+      u.set([1, 2, N], 33);
       f.set([0, 1, 0, OUTER], 40);
+      f.set([0, 1, 0, OUTER], 44);
       f[56] = feed;
       const parcels = new Float32Array(8 * N);
-      for (let i = 0; i < N; i++) parcels.set([RS, 0, 0, 1], 8 * i);
+      for (let i = 0; i < N; i++) parcels.set([100 + RS, 0, 0, 1], 8 * i);
       const uniform = buffer(240, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       const potential = buffer(cells * 4, GPUBufferUsage.STORAGE);
       const store = buffer(parcels.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
@@ -52,7 +55,7 @@ async function swallow(feed: number): Promise<number[]> {
       device.queue.submit([encoder.finish()]);
       await read.mapAsync(GPUMapMode.READ);
       return Array.from(new Float32Array(read.getMappedRange()));
-    }, { code: MOVE, cells: CELLS, feed, GM, RS, OUTER, N });
+    }, { code: MOVE, cells: CELLS, feed, GM, RS: rs, OUTER, N });
   } finally {
     await browser.close();
   }
@@ -64,18 +67,24 @@ describe('GPU gas disk feed', () => {
     for (let i = 0; i < N; i++) expect(out[8 * i + 3]).toBe(0);
   }, 120_000);
 
-  it('is on: parcels come back on circular orbits at the disk edge, spread around it', async () => {
-    const out = await swallow(1);
+  // 0.19 is a light hole at low G: the annulus is sized as for 0.5, the orbit is not.
+  it.each([RS, 0.19])('is on, rs %f: parcels return on circular orbits round the hole that took them', async (rs) => {
+    const out = await swallow(1, rs);
+    const size = Math.max(rs, 0.5);
     const angles: number[] = [];
     for (let i = 0; i < N; i++) {
-      const [x, y, z, alive, vx, vy, vz] = out.slice(8 * i, 8 * i + 7);
+      const [px, y, z, alive, vx, vy, vz] = out.slice(8 * i, 8 * i + 7);
+      const x = px - 100;
       const r = Math.hypot(x, z);
       expect(alive).toBe(1);
-      expect(r).toBeGreaterThan(RS * Math.max(OUTER * 0.72, 6) - 0.01);
-      expect(r).toBeLessThan(RS * Math.max(OUTER * 1.15, 12) + 0.01);
-      expect(Math.abs(y)).toBeLessThan(RS * 0.3);
-      expect(Math.hypot(vx, vy, vz)).toBeCloseTo(Math.sqrt(GM * r) / (r - RS), 3);
+      expect(r).toBeGreaterThan(size * Math.max(OUTER * 0.72, 6) - 0.01);
+      expect(r).toBeLessThan(size * Math.max(OUTER * 1.15, 12) + 0.01);
+      expect(Math.abs(y)).toBeLessThan(size * 0.3);
+      // WGSL sin and cos are good to 2^-11, so the measured radius is too.
+      expect(Math.hypot(vx, vy, vz)).toBeCloseTo(Math.sqrt(GM * r) / (r - rs), 2);
       expect((x * vx + z * vz) / r).toBeCloseTo(0, 3);
+      // Prograde about the disk axis (+y).
+      expect(z * vx - x * vz).toBeGreaterThan(0);
       angles.push(Math.atan2(z, x));
     }
     expect(new Set(angles.map((a) => Math.floor((a + Math.PI) / (Math.PI / 2)))).size).toBe(4);

@@ -10,7 +10,7 @@ const SPREAD = 0.24;
 export function nextGasCount(count: number, fps: number): number {
   // A 30 Hz display measures a little under 30.
   if (fps >= 28) return count;
-  return count > 50_000 ? 50_000 : 0;
+  return count > 100_000 ? 100_000 : count > 50_000 ? 50_000 : 0;
 }
 
 /**
