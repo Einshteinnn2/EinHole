@@ -545,20 +545,13 @@ describe('Gas, recoil and world boundary', () => {
     expect(engine.computeMetrics().momentumX).toBeCloseTo(initial.momentumX, 9);
   });
 
-  it('keeps externally supplied gas and new tidal tips inside the wall', () => {
+  it('feeds and strips beyond the edge of the scene as inside it', () => {
     const engine = new PhysicsEngine({ enableAccretionFeed: true }, 20);
     const p = engine.particles;
-    const verifyWall = () => {
-      for (let i = 0; i < p.count; i++) {
-        if (p.flags[i] & PARTICLE_FLAG_ALIVE) {
-          expect(Math.hypot(p.posX[i], p.posY[i], p.posZ[i])).toBeLessThanOrEqual(SCENE_RADIUS);
-        }
-      }
-    };
     loadScenePreset(engine, 'gargantua', 20);
     const [bh, star] = engine.bodies;
     star.active = false;
-    bh.posX = SCENE_RADIUS - 1;
+    bh.posX = SCENE_RADIUS + 50;
     bh.posY = bh.posZ = bh.velX = bh.velY = bh.velZ = 0;
     p.clear();
     for (let i = 0; i < 10; i++) p.setParticle(i, bh.posX, 0, 0, 0, 0, 0, 3500, 0.01);
@@ -567,17 +560,15 @@ describe('Gas, recoil and world boundary', () => {
     expect(engine.absorbedTotal).toBe(10);
     expect(p.aliveCount).toBeGreaterThan(0);
     expect(engine.suppliedMass).toBeCloseTo(p.aliveCount * 0.01, 6);
-    verifyWall();
 
     p.clear();
     star.active = true;
-    star.posX = SCENE_RADIUS - 0.1;
+    star.posX = SCENE_RADIUS + 50;
     star.posY = star.posZ = star.velX = star.velY = star.velZ = 0;
     bh.posX = star.posX - 12;
     engine.initializeState();
     engine.step(engine.config.fixedDt);
     expect(p.aliveCount).toBe(2);
-    verifyWall();
   });
 
 });

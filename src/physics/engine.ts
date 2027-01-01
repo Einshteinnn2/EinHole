@@ -153,6 +153,7 @@ export class PhysicsEngine {
   private readonly holes: MassiveBody[] = [];
   private readonly tidal: number[] = [];
   private bulkElapsed = 0;
+  private system = { step: -1, mass: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
   /** Per hole id: gas swallowed in this step, and the averaged inflow rate. */
   private readonly inflow = new Map<number, { eaten: number; rate: number }>();
   /** Per hole id: the last disk inflow and the step that measured it. */
@@ -182,6 +183,7 @@ export class PhysicsEngine {
     this.bodies.length = 0;
     this.particles.clear();
     this.bulkElapsed = 0;
+    this.system.step = -1;
     this.inflow.clear();
     this.diskRate.clear();
     this.tidal.length = 0;
@@ -366,7 +368,7 @@ export class PhysicsEngine {
       b.posY += b.velY * dt;
       b.posZ += b.velZ * dt;
 
-      if (this.leftForGood(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b)) {
+      if (this.leftForGood(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b.mass)) {
         b.active = false;
         b.mass = 0;
         continue;
@@ -653,16 +655,47 @@ export class PhysicsEngine {
   }
 
   /**
-   * Outside the scene and with escape energy: it never comes back, so it is
-   * dropped. Nothing is ever turned back: only forces change a velocity.
+   * Outside the scene, moving away with escape energy about the centre of mass of
+   * everything in it: it never comes back, so it is dropped. Nothing is ever
+   * turned back: only forces change a velocity.
    */
-  private leftForGood(x: number, y: number, z: number, vx: number, vy: number, vz: number, self?: MassiveBody) {
+  private leftForGood(x: number, y: number, z: number, vx: number, vy: number, vz: number, own = 0) {
     if (x * x + y * y + z * z < SCENE_RADIUS ** 2) return false;
-    let pull = 0;
+    const s = this.systemNow();
+    const rest = s.mass - own;
+    // A body that is the whole system has nothing to escape from.
+    if (rest <= s.mass * 1e-9) return false;
+    const dx = x - s.x, dy = y - s.y, dz = z - s.z;
+    const ux = vx - s.vx, uy = vy - s.vy, uz = vz - s.vz;
+    // Two bodies about their common centre: v²/2 > G (M − m)³ / (M² r).
+    const pull = this.config.G * rest ** 3 / (s.mass ** 2 * Math.hypot(dx, dy, dz));
+    return dx * ux + dy * uy + dz * uz > 0 && ux * ux + uy * uy + uz * uz > 2 * pull;
+  }
+
+  /** Mass, centre and mean velocity of bodies and gas; summed at most once a step. */
+  private systemNow() {
+    const s = this.system;
+    if (s.step === this.stepCount) return s;
+    s.step = this.stepCount;
+    s.mass = s.x = s.y = s.z = s.vx = s.vy = s.vz = 0;
+    const add = (m: number, x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
+      s.mass += m;
+      s.x += m * x; s.y += m * y; s.z += m * z;
+      s.vx += m * vx; s.vy += m * vy; s.vz += m * vz;
+    };
     for (const b of this.bodies) {
-      if (b.active && b !== self) pull += b.mass / Math.hypot(x - b.posX, y - b.posY, z - b.posZ);
+      if (b.active) add(b.mass, b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ);
     }
-    return vx * vx + vy * vy + vz * vz > 2 * this.config.G * pull;
+    const p = this.particles;
+    for (let i = 0; i < p.count; i++) {
+      if (p.flags[i] & PARTICLE_FLAG_ALIVE) {
+        add(p.mass[i], p.posX[i], p.posY[i], p.posZ[i], p.velX[i], p.velY[i], p.velZ[i]);
+      }
+    }
+    const inverse = s.mass > 0 ? 1 / s.mass : 0;
+    s.x *= inverse; s.y *= inverse; s.z *= inverse;
+    s.vx *= inverse; s.vy *= inverse; s.vz *= inverse;
+    return s;
   }
 
   /** Mass and momentum of a parcel pass to the body that it falls on. */
@@ -1029,24 +1062,14 @@ export class PhysicsEngine {
     const ty = (-sa * t1y + ca * t2y) * dir;
     const tz = (-sa * t1z + ca * t2z) * dir;
 
-    // At the world wall, try the opposite orbital phase. If the disk is
-    // tangent to the wall, decline the external supply for this capture.
     const p = this.particles;
-    const fits = (sign: number) => Math.hypot(
-      bh.posX + sign * rx, bh.posY + sign * ry, bh.posZ + sign * rz
-    ) < SCENE_RADIUS - 1e-4;
-    const side = fits(1) ? 1 : -1;
-    if (side < 0 && !fits(side)) {
-      p.kill(index);
-      return;
-    }
     this.suppliedMass += p.mass[index];
-    p.posX[index] = bh.posX + side * rx;
-    p.posY[index] = bh.posY + side * ry;
-    p.posZ[index] = bh.posZ + side * rz;
-    p.velX[index] = bh.velX + side * tx * speed * (0.97 + this.rng() * 0.06);
-    p.velY[index] = bh.velY + side * ty * speed * (0.97 + this.rng() * 0.06);
-    p.velZ[index] = bh.velZ + side * tz * speed * (0.97 + this.rng() * 0.06);
+    p.posX[index] = bh.posX + rx;
+    p.posY[index] = bh.posY + ry;
+    p.posZ[index] = bh.posZ + rz;
+    p.velX[index] = bh.velX + tx * speed * (0.97 + this.rng() * 0.06);
+    p.velY[index] = bh.velY + ty * speed * (0.97 + this.rng() * 0.06);
+    p.velZ[index] = bh.velZ + tz * speed * (0.97 + this.rng() * 0.06);
     p.accX[index] = 0;
     p.accY[index] = 0;
     p.accZ[index] = 0;
@@ -1125,17 +1148,13 @@ export class PhysicsEngine {
       // A lobe never empties the star in one step: its recoil needs mass left behind.
       const mass = Math.fround(star.mass * Math.min(fraction, sides.length === 1 ? 0.5 : 1) / (sides.length * pairs));
       if (mass <= 0) continue;
-      // Keep the mirrored tips inside the wall. Reserve a Float32 rounding
-      // margin when the star itself grazes the boundary.
-      const room = SCENE_RADIUS - 1e-4 - Math.hypot(star.posX, star.posY, star.posZ);
-      if (room <= 0) continue;
       // A torn star sheds from its surface. An offset of R × stretch gave debris up to
       // five times the hole's potential difference across the star. A lobe overflows at
       // the inner Lagrange point (Lubow & Shu 1975), with the speed of sound.
       const lobe = sides.length === 1;
       const reach = lobe ? Math.max(1.001 * star.radius,
         tide.distance * innerPoint(star.mass, tide.source.mass)) : star.radius;
-      const length = Math.min(reach, room);
+      const length = reach;
       const leg = Math.hypot(tide.x, tide.z);
       const ux = leg > 0 ? tide.z / leg : 1;
       const uz = leg > 0 ? -tide.x / leg : 0;

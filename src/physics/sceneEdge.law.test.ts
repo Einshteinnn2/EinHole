@@ -44,4 +44,42 @@ describe('the edge of the scene', () => {
     expect(p.aliveCount).toBe(0);
     expect(engine.absorbedTotal).toBe(0);
   });
+
+  it('judges escape relative to the centre of mass, so a system drifting out stays whole', () => {
+    const engine = new PhysicsEngine(), p = engine.particles;
+    const drift = 3 * ESCAPE, x = SCENE_RADIUS + 5;
+    const common = {
+      radius: 1, posY: 0, posZ: 0, velX: drift, velY: 0, colorTemp: 6000,
+      diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 3, diskOuterMul: 8, spin: 0,
+    };
+    const hole = engine.addBody({ ...common, name: 'hole', kind: 'black_hole', mass: MASS, posX: 0, velZ: 0 })!;
+    const star = engine.addBody({ ...common, name: 'star', kind: 'star', mass: 1, posX: 20, velZ: 1.1 })!;
+    hole.posX = x; star.posX = x + 20;
+    p.setParticle(0, x, 0, 10, drift - 1.5, 0, 0, 3500, 0.01);
+    engine.initializeState();
+    for (let i = 0; i < 60; i++) engine.step(engine.config.fixedDt);
+    expect([hole.active, star.active, p.aliveCount]).toEqual([true, true, 1]);
+  });
+
+  it('keeps a lone hole, which has nothing to escape from', () => {
+    const engine = new PhysicsEngine();
+    const hole = engine.addBody({
+      name: 'hole', kind: 'black_hole', mass: MASS, radius: 1, posX: SCENE_RADIUS - 0.01, posY: 0, posZ: 0,
+      velX: 7, velY: 0, velZ: 0, colorTemp: 6000,
+      diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 3, diskOuterMul: 8, spin: 0,
+    })!;
+    engine.initializeState();
+    for (let i = 0; i < 60; i++) engine.step(engine.config.fixedDt);
+    expect(hole.active).toBe(true);
+    expect(hole.velX).toBe(7);
+  });
+
+  it('keeps a bare gas cloud that its own gas binds', () => {
+    const engine = new PhysicsEngine(), p = engine.particles;
+    p.setParticle(0, SCENE_RADIUS + 5, 0, 0, 0, 1e-4, 0, 3500, 10);
+    p.setParticle(1, SCENE_RADIUS - 5, 0, 0, 0, -1e-4, 0, 3500, 10);
+    engine.initializeState();
+    for (let i = 0; i < 60; i++) engine.step(engine.config.fixedDt);
+    expect(p.aliveCount).toBe(2);
+  });
 });
