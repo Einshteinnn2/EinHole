@@ -83,6 +83,9 @@ export class RelativisticRenderer {
   private readonly particleFlags: Float32Array;
   private readonly particlePosAttr: THREE.BufferAttribute;
   private readonly particleGasAttr: THREE.BufferAttribute;
+  private readonly particleDonorAttr: THREE.BufferAttribute;
+  /** Surface temperature of bodies seen so far: gas torn from one keeps it after the body is gone. */
+  private readonly donorKelvin = new Map<number, number>();
   private readonly particleFlagAttr: THREE.BufferAttribute;
   private readonly particleMaterial: THREE.RawShaderMaterial;
   private readonly particlePoints: THREE.Points;
@@ -272,6 +275,9 @@ export class RelativisticRenderer {
     this.particleVelAttr.setUsage(THREE.DynamicDrawUsage);
     this.particleGeometry.setAttribute('aVelocity', this.particleVelAttr);
     this.particleGeometry.setAttribute('aGas', this.particleGasAttr);
+    this.particleDonorAttr = new THREE.BufferAttribute(new Float32Array(MAX_PARTICLES), 1);
+    this.particleDonorAttr.setUsage(THREE.DynamicDrawUsage);
+    this.particleGeometry.setAttribute('aDonor', this.particleDonorAttr);
     this.particleGeometry.setAttribute('aFlags', this.particleFlagAttr);
 
     this.particleMaterial = new THREE.RawShaderMaterial({
@@ -956,6 +962,8 @@ export class RelativisticRenderer {
     // Draw every parcel where it is at this frame, not at its last physics sample.
     const lag = engine.frameLag;
     const gasLag = engine.gasLag;
+    for (const b of engine.bodies) if (b.kind === 'star') this.donorKelvin.set(b.id, b.colorTemp);
+    const donorDst = this.particleDonorAttr.array;
     let massSum = 0;
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
@@ -968,13 +976,14 @@ export class RelativisticRenderer {
       if (pFlags[i]) massSum += p.mass[i];
       gasDst[i3 + 2] = p.age[i];
       flagDst[i] = pFlags[i];
+      donorDst[i] = this.donorKelvin.get(p.donor[i]) ?? 0;
       this.particleVelocity[i3] = p.velX[i];
       this.particleVelocity[i3 + 1] = p.velY[i];
       this.particleVelocity[i3 + 2] = p.velZ[i];
     }
     this.particleGeometry.setDrawRange(0, count);
     // Upload the parcels in use, not the whole pool.
-    for (const attr of [this.particlePosAttr, this.particleVelAttr, this.particleGasAttr, this.particleFlagAttr]) {
+    for (const attr of [this.particlePosAttr, this.particleVelAttr, this.particleGasAttr, this.particleDonorAttr, this.particleFlagAttr]) {
       attr.clearUpdateRanges();
       attr.addUpdateRange(0, count * attr.itemSize);
       attr.needsUpdate = true;

@@ -2,9 +2,15 @@
  * @law Gas that glows also absorbs: along a ray I = S (1 - exp(-tau)). Stacked debris parcels
  *      never outshine their source function, and their optical depth follows mass, not sprite size.
  * Source: https://doi.org/10.1002/9783527618170 (Rybicki & Lightman 1979, sec. 1.4)
+ * @law Gas torn from a star leaves at the surface temperature T* and cools to min(T*, 5000 K),
+ *      where hydrogen recombines. Opaque, it shows B(T)/B(T*) of the star's centre at 550 nm:
+ *      never more than the star, whatever the engine's shock temperature of the parcel.
+ * Source: https://doi.org/10.1088/0004-637X/714/1/155 (Kasen & Ramirez-Ruiz 2010)
+ * Source: https://doi.org/10.1093/mnras/stad1347 (Coughlin 2023: the stream is very opaque)
  */
 import { describe, expect, it } from 'vitest';
 import { renderRows } from './glsl.fixture.ts';
+import { STAR_LIGHT_GLSL } from './shaders/geodesicRaymarch.glsl.ts';
 import { PARTICLES_FRAG, PARTICLES_VERT } from './shaders/particles.glsl.ts';
 
 /** The shader's own text between two markers, so the real formula is tested. */
@@ -19,13 +25,12 @@ describe('tidal debris light', () => {
   it('composes to S (1 - exp(-tau)) however many parcels are stacked', async () => {
     // The whole particle shader, with its varyings fed in and the sprite sampled at its centre.
     const probe = PARTICLES_FRAG.replace(/^(flat )?in /gm, 'uniform ').replace(/gl_PointCoord/g, 'vec2(0.5)');
-    const source = Number(/DEBRIS_SOURCE = ([\d.]+)/.exec(PARTICLES_FRAG)![1]);
     const parcel = 0.17, counts = [1, 5, 40, 2400];
     const [[r, g, b, a]] = await renderRows(probe, [{
       width: 1, output: 0,
       uniforms: {
         ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', parcel), ...one('vTemp', 10000),
-        ...one('vShift', 1), ...one('uOpacity', 1), ...one('uDebrisLife', 20),
+        ...one('vShift', 1), ...one('uOpacity', 1), ...one('uDebrisLife', 20), ...one('vDonorKelvin', 0),
         vStreak: { type: '2f' as const, value: [1, 0] },
         uResolution: { type: '2f' as const, value: [1, 1] },
       },
@@ -36,9 +41,44 @@ describe('tidal debris light', () => {
       for (const n of counts) {
         light = 0;
         for (let i = 0; i < n; i++) light = channel + light * (1 - a); // the renderer's premultiplied blend
-        expect(light).toBeLessThanOrEqual(source * 1.0001);
+        expect(light).toBeLessThanOrEqual((channel / a) * 1.0001);
         expect(Math.abs(light - (channel / a) * (1 - Math.exp(-n * parcel)))).toBeLessThan(1e-3);
       }
+    }
+  }, 120_000);
+
+  // A white opaque patch over the ring was the star of the default scene after it broke up.
+  it.each([
+    [3798, 1], [4000, 1], [5772, 0.49], [10000, 0.07],
+  ])('shows old gas of a %i K star at %f of the star centre, heated or not', async (star, share) => {
+    const probe = PARTICLES_FRAG.replace(/^(flat )?in /gm, 'uniform ').replace(/gl_PointCoord/g, 'vec2(0.5)');
+    const centre = `precision highp float;
+uniform float uTempK;
+out vec4 outColor;
+${cut(PARTICLES_FRAG, 'vec3 blackbodyRGB', 'return pow(vec3(r, g, b)')}}
+${STAR_LIGHT_GLSL}
+void main() { outColor = vec4(starColour(uTempK, 1.0, 1.0, vec3(1.0)), 1.0); }`;
+    // What the screen shows of a scene value: the tone curve of the last pass.
+    const screen = (x: number) => { const v = 1.08 * x; return (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14); };
+    const [surface] = await renderRows(centre, [{ width: 1, output: 0, uniforms: one('uTempK', star) }]);
+    const brightest = (c: number[]) => Math.max(...c.slice(0, 3).map(screen));
+    const seen = async (heated: number, age: number) => {
+      const [[r, g, b, a]] = await renderRows(probe, [{
+        width: 1, output: 0,
+        uniforms: {
+          ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', 12), ...one('vTemp', heated), ...one('vAge', age),
+          ...one('vShift', 1), ...one('uOpacity', 1), ...one('uDebrisLife', 22), ...one('vDonorKelvin', star),
+          vStreak: { type: '2f' as const, value: [1, 0] },
+          uResolution: { type: '2f' as const, value: [1, 1] },
+        },
+      }]);
+      expect(a).toBeGreaterThanOrEqual(0.99);
+      return [r / a, g / a, b / a];
+    };
+    for (const heated of [star, 11000]) {
+      expect(Math.abs(brightest(await seen(heated, 9)) / brightest(surface) / share - 1)).toBeLessThan(0.1);
+      // Fresh from the star it looks like the star: not brighter and not whiter in any channel.
+      (await seen(heated, 0.1)).forEach((c, i) => expect(Math.abs(screen(c) - screen(surface[i]))).toBeLessThan(0.05));
     }
   }, 120_000);
 
