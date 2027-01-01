@@ -9,6 +9,7 @@ import { InteractionController, type InteractionTool } from '../controls/interac
 import type { MusicPlayer } from '../audio/music.ts';
 import { DEFAULT_VOLUME } from '../audio/tracks.ts';
 import { BODIES, hudMarkup, ICONS, type Sheet } from './hudMarkup.ts';
+import { SoundPanel } from './soundPanel.ts';
 
 const DEFAULT_CAMERA_SPEED = 18;
 const STORAGE_KEY = 'einhole_user_presets_v1';
@@ -40,10 +41,6 @@ export interface HudCallbacks {
   onSoundChosen: () => void;
 }
 
-const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
-/** A touch has no hover: the volume leaves by itself after this time. */
-const TOUCH_VOLUME_MS = 4000;
-
 export class HudController {
   private readonly root: HTMLElement;
   private readonly engine: PhysicsEngine;
@@ -59,12 +56,10 @@ export class HudController {
   private openSheet: Sheet | null = null;
   private sheetTrigger: HTMLButtonElement | null = null;
   private revealTimer = 0;
-  /** Unrounded, so that small trackpad steps add up. */
-  private volume = DEFAULT_VOLUME;
-  private soundTimer = 0;
+  private sound!: SoundPanel;
   /** Masses before the user moved the slider, for the defaults button. */
   private readonly editedMasses = new Map<MassiveBody, [number, number]>();
-  private readonly soundEvents = new AbortController();
+  private readonly events = new AbortController();
 
   // Cached telemetry DOM nodes for zero-layout-thrash updates
   private elFps!: HTMLElement;
@@ -77,11 +72,6 @@ export class HudController {
   private elPauseBtn!: HTMLButtonElement;
   private elInspector!: HTMLElement;
   private elInspectorBody!: HTMLElement;
-  private elSound!: HTMLElement;
-  private elGlow!: HTMLElement;
-  private glowFrame = 0;
-  private glowLevel = 0;
-  private seeking = false;
   private paused = false;
   private readonly timeRate = new TimeRate();
   private elPresetSelect!: HTMLSelectElement;
@@ -112,16 +102,12 @@ export class HudController {
     this.buildDom();
     this.bindEvents();
     this.setPaused(false);
-    this.syncSound();
     this.paintRanges();
 
     this.onKeyDownBound = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
-        if (this.elSound.classList.contains('open')) {
-          if (this.elSound.contains(document.activeElement)) this.q('#btn-music').focus();
-          this.setSoundOpen(false);
-        }
-        else if (this.openSheet) this.toggleSheet(this.openSheet, true);
+        if (this.sound.escape()) return;
+        if (this.openSheet) this.toggleSheet(this.openSheet, true);
         else if (this.interactCtrl.tool !== 'inspect') this.setTool('inspect');
         else if (this.selectedBody) this.setSelectedBody(null);
         return;
@@ -160,8 +146,6 @@ export class HudController {
     this.elPauseBtn = this.q('#btn-pause') as HTMLButtonElement;
     this.elInspector = this.q('#body-inspector');
     this.elInspectorBody = this.q('#insp-content');
-    this.elSound = this.q('.sound');
-    this.elGlow = this.q('#sound-glow');
     this.elPresetSelect = this.q('#preset-select') as HTMLSelectElement;
 
     this.refreshPresetList();
@@ -228,7 +212,7 @@ export class HudController {
       for (const [body, [mass, colorTemp]] of this.editedMasses) if (body.active) Object.assign(body, { mass, colorTemp });
       this.editedMasses.clear();
       this.cb.onResetSettings();
-      this.setVolume(DEFAULT_VOLUME);
+      this.sound.setVolume(DEFAULT_VOLUME);
       this.cameraCtrl.moveSpeed = DEFAULT_CAMERA_SPEED;
       (this.q('#ctl-camspeed') as HTMLInputElement).value = String(DEFAULT_CAMERA_SPEED);
       this.q('#val-camspeed').textContent = String(DEFAULT_CAMERA_SPEED);
@@ -379,7 +363,11 @@ export class HudController {
     });
     this.q('#btn-cancel-placement').addEventListener('click', () => this.setTool('inspect'));
 
-    this.bindSound();
+    this.sound = new SoundPanel(this.root, this.music, {
+      onSoundChosen: () => this.cb.onSoundChosen(),
+      showTracks: () => { if (this.openSheet !== 'tracks') this.toggleSheet('tracks', false); },
+      paintRanges: () => this.paintRanges(),
+    });
     this.bindScrollCue();
 
     // Presets (localStorage + JSON export/import)
@@ -396,28 +384,13 @@ export class HudController {
   }
 
   /** Background music: the default track, without touching the picture. */
-  async startMusic(): Promise<boolean> {
-    if (!this.music.on) await this.playMusic();
-    return this.music.isPlaying();
-  }
-
-  private async playMusic(): Promise<void> {
-    const status = this.q('#audio-status');
-    status.hidden = true;
-    try {
-      await this.music.start();
-    } catch {
-      status.textContent = 'Не вдалося ввімкнути звук';
-      status.hidden = false;
-      // The message lives in the track panel: open it, or nobody sees it.
-      if (this.openSheet !== 'tracks') this.toggleSheet('tracks', false);
-    }
-    this.syncSound();
+  startMusic(): Promise<boolean> {
+    return this.sound.start();
   }
 
   /** Marks an open panel that has more below: a scrollbar cannot be counted on, phones hide it. */
   private bindScrollCue(): void {
-    const { signal } = this.soundEvents;
+    const { signal } = this.events;
     // Capture: a panel's scroll and a summary's toggle do not bubble.
     for (const type of ['scroll', 'click', 'toggle']) this.root.addEventListener(type, () => this.markClipped(), { capture: true, signal });
     window.addEventListener('resize', () => this.markClipped(), { signal });
@@ -430,151 +403,6 @@ export class HudController {
         if (body) sheet.classList.toggle('more', body.scrollHeight - body.clientHeight - body.scrollTop > 2);
       });
     });
-  }
-
-  private bindSound(): void {
-    const { signal } = this.soundEvents;
-    const toggle = this.q('#btn-music');
-    const slider = this.q('#ctl-volume') as HTMLInputElement;
-
-    toggle.addEventListener('click', (e) => {
-      this.cb.onSoundChosen();
-      if (this.music.on) this.music.stop();
-      else void this.playMusic();
-      this.setSoundOpen(true);
-      // Enter or Space keep the focus, so the volume stays; a finger lets it go by itself.
-      if ((e as PointerEvent).pointerType === 'touch') this.closeSoundSoon(TOUCH_VOLUME_MS);
-    });
-    this.music.onStateChange = () => this.syncSound();
-    slider.addEventListener('input', () => this.setVolume(Number(slider.value)));
-    // A mouse drag must not keep the focus, or the volume would stay open after it.
-    slider.addEventListener('pointerup', (e) => {
-      if (e.pointerType === 'touch') this.closeSoundSoon(TOUCH_VOLUME_MS);
-      if (e.pointerType !== 'mouse') return;
-      slider.blur();
-      if (!this.elSound.matches(':hover')) this.setSoundOpen(false);
-    });
-    slider.addEventListener('pointerdown', () => window.clearTimeout(this.soundTimer));
-
-    // Wheel and trackpad change the volume and never reach the page or the scene.
-    this.elSound.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? -e.deltaX : e.deltaY;
-      this.setVolume(this.volume - delta * (e.deltaMode === 1 ? 16 : 1) / 1000);
-      this.setSoundOpen(true);
-    }, { passive: false, signal });
-
-    // A mouse opens the volume by pointing, the keyboard by focus, a finger by the tap.
-    this.elSound.addEventListener('pointerenter', (e) => {
-      if (e.pointerType === 'mouse') this.setSoundOpen(true);
-    }, { signal });
-    this.elSound.addEventListener('pointerleave', (e) => {
-      if (e.pointerType === 'mouse') this.closeSoundSoon(500);
-    }, { signal });
-    this.elSound.addEventListener('focusin', (e) => {
-      if ((e.target as Element).matches(':focus-visible')) this.setSoundOpen(true);
-    }, { signal });
-    this.elSound.addEventListener('focusout', (e) => {
-      // No new target means a blur after a drag or a click, not a keyboard leaving.
-      if (e.relatedTarget && !this.elSound.contains(e.relatedTarget as Node)) this.closeSoundSoon(500);
-    }, { signal });
-    window.addEventListener('pointerdown', (e) => {
-      if (!this.elSound.contains(e.target as Node)) this.setSoundOpen(false);
-    }, { capture: true, signal });
-
-    this.bindTracks();
-  }
-
-  private bindTracks(): void {
-    const seek = this.q('#ctl-seek') as HTMLInputElement;
-    const rows = this.root.querySelectorAll<HTMLButtonElement>('[data-track]');
-    const mark = () => rows.forEach((row) => {
-      const current = Number(row.dataset.track) === this.music.track;
-      row.classList.toggle('active', current);
-      row.setAttribute('aria-pressed', String(current));
-    });
-    rows.forEach((row) => row.addEventListener('click', () => {
-      this.cb.onSoundChosen();
-      if (Number(row.dataset.track) !== this.music.track) this.music.loadTrack(Number(row.dataset.track));
-      void this.playMusic();
-    }));
-    this.music.onTrackChange = mark;
-    this.music.onTimeChange = () => this.syncSeek();
-    mark();
-
-    // While a finger or a mouse holds the bar, playback must not pull the thumb away.
-    seek.addEventListener('pointerdown', () => { this.seeking = true; });
-    const release = () => { this.seeking = false; this.syncSeek(); };
-    seek.addEventListener('pointerup', release);
-    seek.addEventListener('pointercancel', release);
-    seek.addEventListener('input', () => {
-      this.music.seek(Number(seek.value));
-      this.q('#seek-now').textContent = clock(Number(seek.value));
-    });
-  }
-
-  private syncSeek(): void {
-    const seek = this.q('#ctl-seek') as HTMLInputElement;
-    const total = this.music.duration;
-    seek.disabled = !total;
-    seek.max = String(total || 1);
-    if (!this.seeking) seek.value = String(this.music.position);
-    this.q('#seek-now').textContent = clock(Number(seek.value) && total ? Number(seek.value) : 0);
-    this.q('#seek-total').textContent = clock(total);
-    this.paintRanges();
-  }
-
-  private setSoundOpen(open: boolean): void {
-    window.clearTimeout(this.soundTimer);
-    this.elSound.classList.toggle('open', open);
-  }
-
-  private closeSoundSoon(delay: number): void {
-    window.clearTimeout(this.soundTimer);
-    // Not while the keyboard is on the control.
-    this.soundTimer = window.setTimeout(() => {
-      if (!this.elSound.querySelector(':focus-visible')) this.setSoundOpen(false);
-    }, delay);
-  }
-
-  /** A light behind the audio block: it says where the music comes from and follows its loudness. */
-  private glow(playing: boolean): void {
-    this.elGlow.classList.toggle('on', playing);
-    if (!playing || this.glowFrame || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    let last = 0;
-    const step = (now: number) => {
-      // Runs on while the light fades out, then stops.
-      if (!this.music.isPlaying() && this.glowLevel < 0.01) { this.glowFrame = 0; return; }
-      this.glowFrame = requestAnimationFrame(step);
-      if (now - last < 33) return;
-      last = now;
-      const target = Math.min(1, this.music.level() * 4.5);
-      // A quick rise and a slow fall: a pulse, not a flicker.
-      this.glowLevel += (target - this.glowLevel) * (target > this.glowLevel ? 0.3 : 0.08);
-      this.elGlow.style.setProperty('--level', this.glowLevel.toFixed(3));
-    };
-    this.glowFrame = requestAnimationFrame(step);
-  }
-
-  private setVolume(value: number): void {
-    this.volume = Math.max(0, Math.min(1, value));
-    this.music.setVolume(this.volume);
-    (this.q('#ctl-volume') as HTMLInputElement).value = String(this.volume);
-    this.q('#val-volume').textContent = `${Math.round(this.volume * 100)}%`;
-    this.paintRanges();
-  }
-
-  private syncSound(): void {
-    const playing = this.music.on;
-    this.glow(this.music.on);
-    const button = this.q('#btn-music');
-    const label = playing ? 'Вимкнути музику' : 'Увімкнути музику';
-    if (button.getAttribute('aria-label') === label) return;
-    button.innerHTML = playing ? ICONS.soundOn : ICONS.soundOff;
-    button.setAttribute('aria-label', label);
-    button.title = label;
-    button.setAttribute('aria-pressed', String(playing));
   }
 
   /** The filled part of every slider track follows its value. */
@@ -601,7 +429,7 @@ export class HudController {
 
   private toggleSheet(sheet: Sheet, close: boolean, trigger?: HTMLButtonElement): void {
     const previous = this.sheetTrigger;
-    if (!close) this.setSoundOpen(false);
+    if (!close) this.sound.setOpen(false);
     this.openSheet = close ? null : sheet;
     // A sheet opened from another sheet gives focus back to the outer button.
     this.sheetTrigger = close ? null : trigger?.closest('[data-sheet]') ? previous : trigger ?? null;
@@ -641,7 +469,7 @@ export class HudController {
   toggleHud(): void {
     if (this.openSheet) this.toggleSheet(this.openSheet, true);
     if (this.interactCtrl.tool !== 'inspect') this.setTool('inspect');
-    this.setSoundOpen(false);
+    this.sound.setOpen(false);
     this.hudHidden = !this.hudHidden;
     this.root.classList.toggle('hud-hidden', this.hudHidden);
     this.q(this.hudHidden ? '#btn-reveal-hud' : '#btn-pause').focus({ preventScroll: true });
@@ -892,9 +720,8 @@ export class HudController {
   dispose(): void {
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.clearTimeout(this.revealTimer);
-    window.clearTimeout(this.soundTimer);
-    cancelAnimationFrame(this.glowFrame);
-    this.soundEvents.abort();
+    this.sound.dispose();
+    this.events.abort();
     this.root.innerHTML = '';
   }
 }
