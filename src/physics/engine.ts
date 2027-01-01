@@ -1164,10 +1164,13 @@ export class PhysicsEngine {
   launchVelocity(x: number, y: number, z: number, dx: number, dy: number, dz: number,
     holeMass = 0): [number, number, number] {
     const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
-    if (!holes.length) return [dx * 0.22, dy * 0.22, dz * 0.22];
     const gap = (h: MassiveBody) => Math.hypot(h.posX - x, h.posY - y, h.posZ - z);
-    const owner = holes.reduce((a, h) => (h.mass / gap(h) ** 2 > a.mass / gap(a) ** 2 ? h : a));
-    const local = holes.every((h) => h === owner || gap(owner) <
+    // A star or planet placed inside a star's Hill sphere starts from that star's motion.
+    const host = holeMass > 0 ? undefined : this.bodies.find((b) => b.active && b.kind === 'star' && b.mass > 0 &&
+      holes.every((h) => gap(b) < Math.hypot(h.posX - b.posX, h.posY - b.posY, h.posZ - b.posZ) * Math.cbrt(b.mass / (3 * h.mass))));
+    if (!holes.length && !host) return [dx * 0.22, dy * 0.22, dz * 0.22];
+    const owner = host ?? holes.reduce((a, h) => (h.mass / gap(h) ** 2 > a.mass / gap(a) ** 2 ? h : a));
+    const local = host !== undefined || holes.every((h) => h === owner || gap(owner) <
       0.5 * Math.hypot(h.posX - owner.posX, h.posY - owner.posY, h.posZ - owner.posZ));
     if (holeMass > 0) {
       // Inside one member's Hill sphere the new hole orbits that member.
@@ -1185,7 +1188,7 @@ export class PhysicsEngine {
     const drag = Math.hypot(dx, dy, dz);
     // A star or planet moves by the hole's Paczynski-Wiita pull; a hole orbits a hole by Newton's.
     const circular = circularOrbitalSpeed(mass, r, this.config.G, this.config.c,
-      holeMass <= 0 && this.config.usePaczynskiWiita, true);
+      holeMass <= 0 && this.config.usePaczynskiWiita && !host, !host);
     if (drag <= TAP_DRAG * r) {
       // A body left at rest has no angular momentum and falls straight in.
       const main = local ? owner : holes.reduce((a, h) => (h.mass > a.mass ? h : a));
