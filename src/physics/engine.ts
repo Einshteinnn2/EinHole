@@ -248,6 +248,8 @@ export class PhysicsEngine {
    */
   initializeState(): void {
     this.flushBulkDrift();
+    // Gas added, moved or reweighted by the user was not compressed: measure its density afresh.
+    this.particles.density.fill(-1);
     this.tidal.length = 0;
     for (let i = 0; i < this.particles.count; i++) {
       if (this.particles.flags[i] & PARTICLE_FLAG_TIDAL) this.tidal.push(i);
@@ -417,7 +419,13 @@ export class PhysicsEngine {
       if (p.count) this.gas.compute(p, this.config.G, this.config.softening);
       // Positions are synchronous here, so neighbours really are neighbours.
       this.collisions.apply(p, 1 - Math.exp(-dt * this.gasStride / COLLISION_TIME));
+      if (this.gasStride < 3) this.collisions.compress(p, dt * this.gasStride);
       this.kickGas(halfDt * this.gasStride);
+    } else if (this.gasStride >= 3) {
+      // The density pass takes two later steps, so it adds to no collision step.
+      const part = this.pairStride < this.gasStride ? this.pairStride : Math.floor(this.gasStride / 3);
+      if (this.gasPhase === part) this.collisions.deposit(p);
+      else if (this.gasPhase === 2 * part) this.collisions.heat(p, dt * this.gasStride);
     }
 
     for (const fed of this.inflow.values()) {
@@ -835,7 +843,7 @@ export class PhysicsEngine {
       // A captured slot can be reused for a new tip in this very step.
       if (isTidal && (flags[i] & PARTICLE_FLAG_ALIVE)) this.tidal[survivingTides++] = i;
       if (heat && p.age[i] > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) {
-        const target = 2800 + proximity * 18000 + (vx * vx + vy * vy + vz * vz) * 450;
+        const target = (2800 + proximity * 18000 + (vx * vx + vy * vy + vz * vz) * 450) * p.squeeze[i];
         p.temp[i] += (Math.min(22000, target) - p.temp[i]) * blend;
       }
     }
@@ -874,6 +882,8 @@ export class PhysicsEngine {
     const { count, mass } = this.particles;
     if (!(factor > 0) || factor === 1) return;
     for (let i = 0; i < count; i++) mass[i] *= factor;
+    // New masses are not a compression: the next pass measures the density afresh.
+    this.particles.density.fill(-1);
   }
 
   /**
@@ -1031,6 +1041,10 @@ export class PhysicsEngine {
     p.accY[index] = 0;
     p.accZ[index] = 0;
     p.temp[index] = 3600 + this.rng() * 1400;
+    // The slot now holds new gas: nothing was measured on it yet.
+    p.density[index] = -1;
+    p.compression[index] = 1;
+    p.squeeze[index] = 1;
     p.age[index] = 0;
     p.flags[index] = PARTICLE_FLAG_ALIVE;
   }
