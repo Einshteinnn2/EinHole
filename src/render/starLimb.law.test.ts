@@ -213,7 +213,7 @@ describe('the star on the screen', () => {
 });
 
 /** A star that is drawn as a mesh, as every star is when there are two: its light at each mu. */
-async function meshStar(width: number, approach = 0) {
+async function meshStar(width: number, approach = 0, hole = [0, 0, 0, 0]) {
   const probe = BODY_FRAG.replace(/^#version.*\n/, '')
     .replace('in vec2 vUv;\nin vec3 vNormalWorld;', 'in vec2 vUv;\n#define vNormalWorld vec3(sqrt(1.0 - vUv.x * vUv.x), 0.0, vUv.x)')
     .replace('in vec3 vWorldPos;', 'const vec3 vWorldPos = vec3(0.0);')
@@ -222,7 +222,7 @@ async function meshStar(width: number, approach = 0) {
   const [pixels] = await renderRows(probe, [{ width, output: 0, uniforms: {
     uCamPos: { type: '3f', value: [0, 0, 20] }, uResolution: { type: '2f', value: [width, 1] },
     uIsStar: { type: '1f', value: [1] }, uTempK: { type: '1f', value: [5800] },
-    uBeta: { type: '3f', value: [0, 0, approach] }, uDopplerStrength: { type: '1f', value: [1] },
+    uBeta: { type: '3f', value: [0, 0, approach] }, uDopplerStrength: { type: '1f', value: [1] }, uHole: { type: '4f', value: hole },
   } }]);
   return Array.from({ length: width }, (_, i) => [pixels[4 * i], pixels[4 * i + 1], pixels[4 * i + 2]]);
 }
@@ -252,5 +252,17 @@ describe('the second star', () => {
       expect(two.b / two.r).toBeCloseTo(one.b / one.r, 2);
       expect(Math.sign(two.light - still.light)).toBe(Math.sign(approach));
     }
+  }, 120_000);
+
+  // Schwarzschild: light from radius r reaches the camera shifted by sqrt((1-rs/r)/(1-rs/rCam)).
+  it('reddens near a hole as much as a receding star with the same shift', async () => {
+    const rs = 1.28;
+    const g = Math.sqrt((1 - rs / 3) / (1 - rs / Math.hypot(3, 20)));
+    const near = await meshStar(64, 0, [3, 0, 0, rs]);
+    // The radial speed whose Doppler shift is g.
+    const receding = await meshStar(64, (g * g - 1) / (g * g + 1));
+    const [one, two, far] = await shown([near[63], receding[63], (await meshStar(64))[63]]);
+    expect(one.light).toBeCloseTo(two.light, 2);
+    expect(one.light).toBeLessThan(0.95 * far.light);
   }, 120_000);
 });

@@ -66,24 +66,33 @@ async function jetOnScreen(url: string) {
     // The engine measures the inflow of a disk again after 30 steps.
     await step(40);
     const thin = await jet();
+    // No viscosity: the gas circles and nothing falls in.
+    await page.evaluate(() => {
+      const slider = document.querySelector<HTMLInputElement>('#ctl-visc')!;
+      slider.value = '0';
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await step(40);
+    const still = await jet();
     // The gas collapse scene has no black hole: nothing takes gas in.
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-scene="cloud"]')!.click());
     await step(2);
     const none = await jet();
-    return { full, thin, none };
+    return { full, thin, still, none };
   } finally {
     await browser.close();
   }
 }
 
 describe('the jets on the screen', () => {
-  it('follow the inflow: a thinner disk gives dimmer jets, no hole gives none', async () => {
+  it('follow the inflow: a thinner disk gives dimmer jets, no inflow or no hole gives none', async () => {
     const server = await createServer({ logLevel: 'error', server: { port: 0 } });
     await server.listen();
     try {
-      const { full, thin, none } = await jetOnScreen(server.resolvedUrls!.local[0]);
+      const { full, thin, still, none } = await jetOnScreen(server.resolvedUrls!.local[0]);
       expect(full).toBeGreaterThan(0.1);
       expect(thin).toBeLessThan(0.4 * full!);
+      expect(still).toBe(0);
       expect(none).toBe(0);
     } finally {
       await server.close();
