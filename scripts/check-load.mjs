@@ -82,12 +82,39 @@ try {
     await load(scenes[0]);
     await step(3);
     const last = await stats();
+    // JavaScript side: ten warm loads as the base, then thirty more must not add to it.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Performance.enable');
+    const held = async (loads) => {
+      for (let i = 1; i <= loads; i++) {
+        await load(scenes[i % scenes.length]);
+        await step(2);
+      }
+      await load(scenes[0]);
+      await step(3);
+      await cdp.send('HeapProfiler.collectGarbage');
+      const heap = await cdp.send('Runtime.getHeapUsage');
+      const { metrics } = await cdp.send('Performance.getMetrics');
+      const metric = (key) => metrics.find((m) => m.name === key).value;
+      return {
+        heapMB: +((heap.usedSize + heap.backingStorageSize) / 2 ** 20).toFixed(2),
+        nodes: metric('Nodes'), listeners: metric('JSEventListeners'),
+      };
+    };
+    const base = await held(10);
+    const end = await held(30);
     table[name] = {
       running, paused,
       memoryMB: +(first.bytes / 2 ** 20).toFixed(1),
       memoryAfter10MB: +(last.bytes / 2 ** 20).toFixed(1),
       objects: first.live, objectsAfter10: last.live,
+      base, after30: end,
     };
+    // Room for the code the browser compiles late; a kept scene is several MB.
+    const room = { heapMB: 2, nodes: 20, listeners: 0 };
+    for (const [key, extra] of Object.entries(room)) {
+      if (end[key] > base[key] + extra) failures.push(`${name}: ${key} grew from ${base[key]} to ${end[key]} over 30 scenes`);
+    }
     if (paused.draws) failures.push(`${name}: a paused scene still draws ${paused.draws} calls a frame`);
     if (last.bytes > first.bytes) failures.push(`${name}: GPU memory grew by ${last.bytes - first.bytes} bytes over 10 scenes`);
     for (const [kind, count] of Object.entries(last.live)) {
