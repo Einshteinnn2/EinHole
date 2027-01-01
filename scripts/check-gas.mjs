@@ -54,6 +54,9 @@ try {
   // 0.5 % of 400 parcels per second for 10 s (src/physics/ringSupply.law.test.ts).
   assert(out.donor.n >= 18 && out.donor.n <= 21, `feed on again: ${out.donor.n} parcels returned, not about 20`);
   assert(Math.abs(out.fedLater.r / out.fed.r - 1) < 0.03, 'feed on: supplied gas is not on circular orbits');
+  for (const a of out.between) assert(Math.abs(a / -0.119102 - 1) < 0.01, `hole from hole: ${a}, reference -0.119102`);
+  for (const ratio of out.drift) assert(Math.abs(ratio - 1) < 0.05, `viscosity: drift ${ratio} of the α-disk rate`);
+  assert.equal(out.made, 0, 'memory: the running gas made new GPU resources');
   // The disk sliders reach the picture of this gas (arXiv:1502.03808 for the Doppler factor).
   const total = ([r, g, b]) => r + g + b;
   const { coming, leaving, comingOff, leavingOff, cold, hot } = out.light;
