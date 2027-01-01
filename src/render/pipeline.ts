@@ -661,6 +661,9 @@ export class RelativisticRenderer {
     }
   }
 
+  /** The star that `tracedStarDistance` answers for. */
+  tracedStarId: number | null = null;
+
   // Only inspect clicks need readback. The renderer's pinned Three.js
   // version cannot select an MRT attachment in readRenderTargetPixels.
   // null = mesh mode, Infinity = no visible stellar surface at this pixel.
@@ -823,8 +826,10 @@ export class RelativisticRenderer {
     // Pack up to 4 active black holes for Pass 1 & Pass 2 lensing
     let bhCount = 0;
     let bodyMeshIdx = 0;
-    let starMeshIdx = -1;
-    let starCount = 0;
+    // The star that light is traced to, beside one hole: the oldest one, so that adding a
+    // star never changes how the first one looks. Any other star is drawn as a mesh.
+    let traced: (typeof engine.bodies)[number] | null = null;
+    let tracedMesh = -1;
     this.lightCount = 0;
     this.diskLight = -1;
     for (const light of this.lights) light.w = 0;
@@ -906,13 +911,9 @@ export class RelativisticRenderer {
         mat.blendDst = star ? THREE.ZeroFactor : THREE.OneMinusSrcAlphaFactor;
         mat.blendSrcAlpha = THREE.OneFactor;
         mat.blendDstAlpha = star ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor;
-        if (b.kind === 'star') {
-          starCount++;
+        if (star) {
           this.addLight(b, b.colorTemp, 0.6);
-          starMeshIdx = bodyMeshIdx;
-          p1u.uStarPosRadius.value.set(mesh.position.x, mesh.position.y, mesh.position.z, b.radius);
-          p1u.uStarAxisStretch.value.copy(mat.uniforms.uTide.value);
-          p1u.uStarVelocityTemp.value.set(b.velX, b.velY, b.velZ, b.colorTemp);
+          if (!traced || b.id < traced.id) { traced = b; tracedMesh = bodyMeshIdx; }
         }
         bodyMeshIdx++;
       }
@@ -923,9 +924,14 @@ export class RelativisticRenderer {
     }
 
     // === PASS 1: Multi-BH RK4 Geodesic Ray-Marcher -> MRT (Color RGBA16F + Depth) ===
-    // Trace the same star along bent rays instead of drawing an extra mesh.
-    if (bhCount === 1 && starCount === 1) {
-      this.bodyMeshes[starMeshIdx].visible = false;
+    // Trace that star along bent rays instead of drawing an extra mesh.
+    this.tracedStarId = bhCount === 1 && traced ? traced.id : null;
+    if (bhCount === 1 && traced) {
+      const mesh = this.bodyMeshes[tracedMesh];
+      mesh.visible = false;
+      p1u.uStarPosRadius.value.set(mesh.position.x, mesh.position.y, mesh.position.z, traced.radius);
+      p1u.uStarAxisStretch.value.copy(this.bodyMaterials[tracedMesh].uniforms.uTide.value);
+      p1u.uStarVelocityTemp.value.set(traced.velX, traced.velY, traced.velZ, traced.colorTemp);
     } else {
       p1u.uStarPosRadius.value.w = 0;
     }

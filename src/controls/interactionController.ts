@@ -128,7 +128,8 @@ export class InteractionController {
     for (const b of this.engine.bodies) {
       if (!b.active) continue;
       if (starDistance !== null) {
-        if (b.kind === 'star') {
+        // The trace knows only its own star. A mesh star is picked by the sphere test below.
+        if (b.id === this.renderer.tracedStarId) {
           if (starDistance < bestDist) {
             best = b;
             bestDist = starDistance;
