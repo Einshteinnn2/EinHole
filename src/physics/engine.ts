@@ -1188,7 +1188,7 @@ export class PhysicsEngine {
       c = [0, 1, 2, 3, 4, 5].map((k) => centres.reduce((sum, h) =>
         sum + h.mass / mass * [h.posX, h.posY, h.posZ, h.velX, h.velY, h.velZ][k], 0));
     }
-    const r = Math.max(Math.hypot(c[0] - x, c[1] - y, c[2] - z), 1e-3);
+    const r = Math.max(Math.hypot(c[0] - x, c[1] - y, c[2] - z), host?.radius ?? 1e-3);
     const drag = Math.hypot(dx, dy, dz);
     // A star or planet moves by the hole's Paczynski-Wiita pull; a hole orbits a hole by Newton's.
     const circular = circularOrbitalSpeed(mass, r, this.config.G, this.config.c,
