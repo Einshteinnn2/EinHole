@@ -1,14 +1,16 @@
 /* One quiet instrument: neutral glass, hairlines, one starlight accent, tabular numbers. */
 :root {
   color-scheme: dark;
-  --surface: rgba(5, 7, 11, .66);
+  /* One material: see-through glass that dims what is behind it. White behind it still leaves 4.5:1 for text. */
+  --surface: rgba(6, 9, 14, .28);
+  --glass: blur(6px) brightness(.48) saturate(1.2);
   --line: rgba(214, 226, 244, .13);
   --line-strong: rgba(214, 226, 244, .3);
   --hover: rgba(214, 226, 244, .07);
-  --text: #e8edf5;
-  --muted: #929db0;
-  --icon: #b6c0d0;
-  --accent: #b9d2f5;
+  --text: #f2f5fa;
+  --muted: #e2e8f2;
+  --icon: #dbe2ee;
+  --accent: #d0e1fb;
   --radius: 10px;
   --ease: cubic-bezier(.2, .7, .2, 1);
   --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, monospace;
@@ -39,7 +41,7 @@ html, body, #app {
 #viewport { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 #viewport:active { cursor: grabbing; }
 #app:has(.placement-active) #viewport { cursor: crosshair; }
-#hud-root { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+#hud-root { position: fixed; inset: 0; z-index: 10; pointer-events: none; text-shadow: 0 1px 2px rgba(0, 0, 0, .7); }
 #hud-root.hud-hidden > :not(.hud-reveal-pill) { display: none; }
 
 .btn, .mode-tab {
@@ -70,7 +72,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   .btn:hover, .mode-tab:hover, .tool-details summary:hover { background: var(--hover); color: var(--text); }
 }
 
-.btn:disabled, .btn[aria-disabled='true'], input:disabled { opacity: .4; cursor: default; }
+.btn:disabled, .btn[aria-disabled='true'], input:disabled { opacity: .55; cursor: default; }
 .btn:disabled:hover { background: transparent; }
 
 #hud-root svg {
@@ -87,12 +89,19 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 
 .btn.icon-only { width: 40px; min-width: 40px; padding: 0; }
 
-.hud-actions, .hud-bottom-dock, .hud-timebar, .hud-sheet, .placement-banner, .hud-reveal-pill, .sound-box {
+.hud-box, .hud-bottom-dock, .hud-timebar, .hud-sheet, .placement-banner, .hud-reveal-pill, .sound-box {
   pointer-events: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
+}
+/* The top bar paints its glass on a layer of its own, so the volume beside it can blur the scene too. */
+.hud-bottom-dock, .hud-timebar, .hud-sheet, .placement-banner, .hud-reveal-pill, .sound-box, .hud-box::before {
   background: var(--surface);
-  backdrop-filter: blur(14px) saturate(1.1);
+  backdrop-filter: var(--glass);
+}
+.hud-box::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; }
+@supports not (backdrop-filter: blur(1px)) {
+  :root { --surface: rgba(6, 9, 14, .8); }
 }
 
 .hud-topbar {
@@ -103,41 +112,57 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   justify-content: flex-end;
 }
 
-.hud-actions { display: flex; flex: none; align-items: center; gap: 2px; padding: 3px; }
-.hud-actions > .btn, .sound > .btn { color: var(--icon); }
+/* Two boxes: the audio controls, and apart from them the menu. */
+.hud-actions { display: flex; flex: none; gap: 10px; }
+.hud-box { position: relative; isolation: isolate; display: flex; align-items: center; gap: 2px; padding: 3px; }
+.hud-box > .btn, .sound > .btn { color: var(--icon); }
 .hud-actions .btn[aria-expanded='true'], #btn-music[aria-pressed='true'] { color: var(--accent); }
 
-.hud-actions { position: relative; }
-.sound { display: flex; padding-right: 3px; margin-right: 1px; border-right: 1px solid var(--line); }
-.btn.sound-more { width: 28px; padding: 0; }
-#hud-root .sound-more svg { width: 14px; height: 14px; transition: rotate .2s var(--ease); }
-.sound.open .sound-more svg { rotate: 180deg; }
+.sound { display: flex; }
+/* The volume slides out of the speaker, beside the bar, so it covers no panel. */
 .sound-box {
   position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
-  display: grid;
+  top: -1px;
+  bottom: -1px;
+  right: calc(100% + 7px);
+  display: flex;
+  align-items: center;
   gap: 10px;
-  width: min(272px, calc(100vw - var(--edge-left) - var(--edge-right)));
-  padding: 10px 12px 12px;
-  background: rgba(5, 7, 11, .9);
+  width: min(200px, calc(100vw - var(--edge-left) - var(--edge-right) - 100% - 72px));
+  padding: 0 12px;
   touch-action: none;
   opacity: 0;
   visibility: hidden;
-  translate: 0 -8px;
+  pointer-events: none;
+  translate: 10px 0;
   transition: opacity .18s var(--ease), translate .18s var(--ease), visibility .18s;
 }
-.sound.open .sound-box { opacity: 1; visibility: visible; translate: 0 0; }
-/* A closing box must not catch the pointer, or it opens itself again. */
-.sound:not(.open) .sound-box { pointer-events: none; }
-/* Right-edge panels have their close button under the box: it steps left of them. */
-#hud-root:has(:is(.settings-sheet, .sheet-top):not([hidden])) .sound-box {
-  right: 52px; width: min(272px, calc(100vw - var(--edge-left) - var(--edge-right) - 52px));
-}
-/* Bridges the gap, so that the pointer does not leave on the way down. */
-.sound.open .sound-box::before { content: ''; position: absolute; inset: -16px 0 auto; height: 16px; }
+.sound-box .control-val { flex: none; width: 4ch; text-align: right; }
+.sound.open .sound-box { opacity: 1; visibility: visible; pointer-events: auto; translate: 0 0; }
+/* Bridges the gap, so that the pointer does not leave on the way across. */
+.sound.open .sound-box::after { content: ''; position: absolute; inset: 0 -10px 0 auto; width: 10px; }
 
-.hud-bottom-dock, .hud-timebar, .dock-sheet, .placement-banner {
+/* Light from the music, behind the audio block: it shows at a glance where the sound comes from. */
+.sound-glow {
+  position: absolute;
+  z-index: -2;
+  inset: -30px -34px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.4s linear;
+  --level: 0;
+}
+.sound-glow.on { opacity: 1; }
+.sound-glow i {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(closest-side, rgba(96, 165, 255, .95), rgba(96, 165, 255, .5) 58%, transparent);
+  filter: blur(6px);
+  opacity: calc(.65 + var(--level) * .35);
+  scale: calc(.92 + var(--level) * .18);
+}
+
+.hud-bottom-dock, .hud-timebar, .placement-banner {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
@@ -166,8 +191,11 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   align-items: center;
   gap: 10px;
   height: var(--time-height);
-  padding: 0 3px 0 16px;
+  padding: 0 16px 0 3px;
 }
+.time-mark { display: flex; flex: none; margin: 0 8px 0 4px; color: var(--muted); }
+.time-mark svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.hud-timebar .control-val { flex: none; margin-left: 8px; white-space: nowrap; }
 /* A scale of the time rate (0.05×–10×): one tick per 1×, on the thumb's own travel. */
 .time-scale { position: relative; flex: 1; min-width: 0; --thumb: 12px; }
 .time-scale::after {
@@ -191,7 +219,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   z-index: 2;
   display: flex;
   flex-direction: column;
-  width: min(340px, calc(100% - var(--edge-left) - var(--edge-right)));
+  width: min(300px, calc(50% - 52px));
   max-height: calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-stack) - 72px);
   overflow: hidden;
   animation: sheet-in .22s var(--ease);
@@ -200,9 +228,15 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 
 .sheet-top { right: var(--edge-right); top: calc(var(--edge-top) + 58px); }
 .dock-sheet, .settings-sheet, .hud-inspector { bottom: calc(var(--edge-bottom) + var(--dock-stack) + 8px); }
-.settings-sheet { right: var(--edge-right); }
+.dock-sheet, .settings-sheet { right: var(--edge-right); }
 .hud-inspector { left: var(--edge-left); width: min(280px, calc(100% - var(--edge-left) - var(--edge-right))); }
 .sheet-open .hud-inspector, .placement-active .hud-inspector, .sheet-open .placement-banner { display: none; }
+
+/* Rows keep the height of their content: a short panel scrolls, it does not squeeze. */
+.sheet-body, .panel-body { grid-auto-rows: max-content; }
+/* More below: the rows fade out above an arrow. */
+.more .sheet-body, .more .panel-body, .more .telemetry-grid { mask-image: linear-gradient(#000 calc(100% - 36px), transparent calc(100% - 14px)); }
+.hud-sheet.more::after { content: ''; position: absolute; bottom: 7px; left: calc(50% - 4px); width: 7px; height: 7px; border: solid var(--text); border-width: 0 1.5px 1.5px 0; rotate: 45deg; pointer-events: none; }
 
 .sheet-header {
   flex: none;
@@ -221,6 +255,9 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   text-transform: uppercase;
 }
 .sheet-header .btn { color: var(--muted); }
+.seek { gap: 8px; padding-left: 12px; }
+.seek input { flex: 1; min-width: 0; touch-action: none; }
+#audio-status { padding: 8px 16px 0; }
 
 .sheet-body, .panel-body, .telemetry-grid {
   display: grid;
@@ -246,7 +283,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 .mode-tabs { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); }
 .mode-tab { min-height: 40px; border: 0; border-bottom: 1px solid transparent; border-radius: 0; color: var(--muted); margin-bottom: -1px; }
 .mode-tab.active { color: var(--text); border-bottom-color: var(--accent); }
-.panel-body { gap: 18px; padding: 14px 16px; }
+.panel-body { gap: 11px; padding: 12px 16px; }
 .control-group { display: grid; gap: 12px; }
 .section-title { color: var(--muted); }
 .control-row { display: grid; gap: 2px; }
@@ -320,7 +357,7 @@ input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 1.5px s
   font: inherit;
   text-overflow: ellipsis;
 }
-#btn-defaults { flex: none; justify-content: center; min-height: 44px; border-top-color: var(--line); border-radius: 0; color: var(--muted); }
+#btn-defaults { justify-content: center; border-color: var(--line); color: var(--muted); }
 .tool-details { color: var(--muted); }
 .tool-details summary { padding: 10px 12px; border-radius: 7px; cursor: pointer; list-style: none; }
 .tool-details summary::-webkit-details-marker { display: none; }
@@ -354,28 +391,57 @@ input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 1.5px s
 @media (pointer: coarse) {
   .time-scale { --thumb: 18px; }
   .btn.icon-only { width: 44px; min-width: 44px; min-height: 44px; }
-  .btn.sound-more { width: 36px; min-height: 44px; }
   .choice, .toggle-row, .mode-tab, .ui-select, .hud-timebar .btn { min-height: 44px; }
-  input[type='range'] { height: 40px; }
+  input[type='range'] { height: 44px; }
+  .tool-details summary { min-height: 44px; box-sizing: border-box; padding-block: 13px; }
   input[type='range']::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -8px; }
   input[type='range']::-moz-range-thumb { width: 15px; height: 15px; }
 }
 
 @media (max-width: 600px) {
   :root { --dock-height: 60px; --instrument-width: min(400px, calc(100% - var(--edge-left) - var(--edge-right))); }
-  .settings-sheet, .hud-inspector { left: 50%; right: auto; transform: translateX(-50%); }
-  .hud-sheet {
-    width: min(400px, calc(100% - var(--edge-left) - var(--edge-right)));
-    max-height: min(52dvh, calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-stack) - 70px));
-  }
   .ui-select { font-size: 16px; }
-  /* Narrow screens: every panel is full width, so the box steps left beside all of them. */
-  #hud-root.sheet-open .sound-box { right: 52px; width: min(272px, calc(100vw - var(--edge-left) - var(--edge-right) - 52px)); }
 }
 
-@media (max-height: 400px) {
-  .hud-sheet { max-height: calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-stack) - 68px); }
+/* On a narrow upright screen every panel sits below the middle, so the black hole stays in view. */
+@media (max-width: 760px) and (min-height: 501px) {
+  .hud-sheet.sheet-top, .hud-sheet.dock-sheet, .hud-sheet.settings-sheet, .hud-sheet.hud-inspector {
+    top: auto;
+    right: auto;
+    bottom: calc(var(--edge-bottom) + var(--dock-stack) + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(400px, calc(100% - var(--edge-left) - var(--edge-right)));
+    max-height: max(136px, calc(50% - var(--edge-bottom) - var(--time-height) - 50px));
+  }
+}
+
+/* Where room is short, an open panel takes the place of the dock; the time bar stays.
+   The settings tabs share a row with the close button. */
+@media (max-width: 760px), (max-height: 500px) {
+  .sheet-open .hud-bottom-dock, #hud-root:has(.hud-inspector:not([hidden])) .hud-bottom-dock { display: none; }
+  .sheet-open .hud-timebar, #hud-root:has(.hud-inspector:not([hidden])) .hud-timebar { bottom: var(--edge-bottom); }
+  .sheet-open .hud-sheet.sheet-top, .sheet-open .hud-sheet.dock-sheet, .sheet-open .hud-sheet.settings-sheet, .hud-sheet.hud-inspector {
+    bottom: calc(var(--edge-bottom) + var(--time-height) + 6px);
+  }
+  .settings-sheet:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); }
+  .settings-sheet .mode-tabs { grid-area: 1 / 1; }
+  .settings-sheet .sheet-header { grid-area: 1 / 2; border-bottom: 1px solid var(--line); }
+  .settings-sheet .sheet-header h2 { display: none; }
+  .settings-sheet .panel-body { grid-area: 2 / 1 / 3 / 3; }
+}
+
+/* A phone on its side: every panel is a column at the right edge, beside the hole. */
+@media (max-height: 500px) {
+  .hud-sheet, .sheet-open .hud-sheet.dock-sheet, .sheet-open .hud-sheet.settings-sheet {
+    max-height: calc(100% - var(--edge-top) - var(--edge-bottom) - var(--time-height) - 68px);
+  }
   .sheet-header { padding-block: 0; }
+}
+
+/* On the narrowest bar the lag readout takes the gauge's place, so the slider stays long. */
+@media (max-width: 600px) {
+  .hud-timebar:has(#val-timescale:not([hidden])) .time-mark { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
