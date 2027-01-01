@@ -6,13 +6,6 @@ export const GAS_STRIDE = 8;
 /** Arc along its own orbit over which a parent parcel is spread, radians. */
 const SPREAD = 0.24;
 
-/** Keep the GPU gas while the device holds 30 frames a second; else fewer parcels, then none. */
-export function nextGasCount(count: number, fps: number): number {
-  // A 30 Hz display measures a little under 30.
-  if (fps >= 28) return count;
-  return count > 100_000 ? 100_000 : count > 50_000 ? 50_000 : 0;
-}
-
 /**
  * GPU parcels from the CPU disk parcels. Each child is its parent turned along
  * the parent's own orbit about the hole that pulls it most, so radius, speed
@@ -28,7 +21,8 @@ export function seedGas(engine: PhysicsEngine, count: number, random: () => numb
   const out = new Float32Array(count * GAS_STRIDE);
   if (!parents.length || !holes.length) return out;
   for (let k = 0; k < count; k++) {
-    const i = parents[k % parents.length];
+    // Spread the children evenly over the parents: every disk keeps its share of the mass.
+    const i = parents[Math.floor((k * parents.length) / count)];
     let owner = holes[0], pull = 0;
     for (const h of holes) {
       const strength = h.mass / ((h.posX - p.posX[i]) ** 2 + (h.posY - p.posY[i]) ** 2 + (h.posZ - p.posZ[i]) ** 2);
