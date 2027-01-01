@@ -254,7 +254,8 @@ class EinHoleApp {
   /** Every setting back to its default, on the running scene. */
   private resetSettings(): void {
     const { config } = this.engine;
-    this.engine.scaleGasMass(1 / this.renderer.settings.diskDensity);
+    // The cloud takes no disk density on load, so there is none to take back.
+    if (this.currentSceneId !== 'cloud') this.engine.scaleGasMass(1 / this.renderer.settings.diskDensity);
     Object.assign(this.renderer.settings, DEFAULT_RENDER_SETTINGS);
     this.renderer.setDetail(DEFAULT_RENDER_SETTINGS.detail);
     Object.assign(config, DEFAULT_PHYSICS_CONFIG, { timeScale: DEFAULT_TIME_SCALE, enableGravitationalWaves: true });
