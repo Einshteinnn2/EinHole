@@ -1,5 +1,3 @@
-import { NOISE3D } from './noise.glsl.ts';
-
 export const FULLSCREEN_VERT = /* glsl */ `// GLSL ES 3.00 (#version 300 es via THREE.GLSL3)
 precision highp float;
 
@@ -36,7 +34,6 @@ uniform float uLightSpeed;
 uniform float uBhGM[4];
 uniform highp sampler2D uDiskGas; // simulated column density, single hole only
 uniform vec4 uStarPosRadius;     // w = 0 when rendering ordinary body meshes
-uniform float uStarGone;         // > 0: only the glow of a released star remains
 uniform vec4 uStarAxisStretch;
 uniform vec4 uStarVelocityTemp;
 
@@ -62,7 +59,48 @@ uniform float uJet[4];     // jet power of each hole, follows its accretion
 
 const float ESCAPE_DIST = 50000.0;
 
-${NOISE3D}
+// --- Fast deterministic hashes & 3D value noise / fBM ---
+float hash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float noise3D(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+
+  float n000 = hash13(i + vec3(0.0, 0.0, 0.0));
+  float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
+  float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
+  float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
+  float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
+  float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
+  float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
+  float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
+
+  float nx00 = mix(n000, n100, u.x);
+  float nx10 = mix(n010, n110, u.x);
+  float nx01 = mix(n001, n101, u.x);
+  float nx11 = mix(n011, n111, u.x);
+
+  float nxy0 = mix(nx00, nx10, u.y);
+  float nxy1 = mix(nx01, nx11, u.y);
+
+  return mix(nxy0, nxy1, u.z);
+}
+
+float fbm3D(vec3 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    v += a * noise3D(p);
+    p = p * 2.04 + vec3(13.7, 7.1, 19.3);
+    a *= 0.5;
+  }
+  return v;
+}
 
 // --- Physically based Blackbody temperature (Kelvin) to Linear RGB ---
 vec3 blackbodyRGB(float tempK) {
@@ -273,7 +311,7 @@ float starIntersection(vec3 pos, vec3 segment) {
     starMiss = length(nearest) / uStarPosRadius.w;
     starOffset = nearest;
   }
-  if (uStarGone > 0.0 || dot(nearest, nearest) > radius2) return 2.0;
+  if (dot(nearest, nearest) > radius2) return 2.0;
   vec3 offset = p + closest * v;
   return max(0.0, closest - sqrt(max(0.0, radius2 - dot(offset, offset)) / a));
 }
@@ -549,8 +587,8 @@ void main() {
   if (traceStar && starMiss < 1e3) {
     float rays = 0.75 + 0.5 * noise3D(normalize(starOffset) * 7.0 + uTime * 0.4);
     accumLight += blackbodyRGB(uStarVelocityTemp.w * 1.25)
-                * (1.1 * exp(-max(starMiss - 1.0, 0.0) * 2.4 * rays) * max(step(1.0, starMiss), uStarGone)
-                   + 0.10 / (1.0 + starMiss * starMiss * 0.3)) * (1.0 - uStarGone);
+                * (1.1 * exp(-max(starMiss - 1.0, 0.0) * 2.4 * rays) * step(1.0, starMiss)
+                   + 0.10 / (1.0 + starMiss * starMiss * 0.3));
   }
   // One hole: the pixel average already holds the part of a pixel that is shadow.
   if (!captured || (uBhCount == 1 && !starVisible)) accumLight += transmittance * photonRing(rayDir);
