@@ -119,6 +119,8 @@ export class RelativisticRenderer {
   /** What lights the planets: position and temperature of up to four disks and stars. */
   private readonly lights = Array.from({ length: 4 }, () => new THREE.Vector4());
   private readonly lightPower = new THREE.Vector4();
+  /** The hole of a one-hole scene, for the gravitational shift of mesh stars. */
+  private readonly meshHole = new THREE.Vector4();
   private planetMaps: THREE.Texture[] = [];
   private lightCount = 0;
   private diskLight = -1;
@@ -340,6 +342,9 @@ export class RelativisticRenderer {
           uResolution: { value: new THREE.Vector2(1, 1) },
           uCamPos: { value: new THREE.Vector3() },
           uTempK: { value: 6500 },
+          uBeta: { value: new THREE.Vector3() },
+          uHole: { value: this.meshHole },
+          uDopplerStrength: { value: 1 },
           uIsStar: { value: 1.0 },
           uTide: { value: new THREE.Vector4(0, 0, 0, 1) },
         },
@@ -901,6 +906,8 @@ export class RelativisticRenderer {
         mat.uniforms.uResolution.value.set(fullW, fullH);
         mat.uniforms.uCamPos.value.copy(this.camera.position);
         mat.uniforms.uTempK.value = b.colorTemp;
+        mat.uniforms.uBeta.value.set(b.velX, b.velY, b.velZ).divideScalar(Math.max(engine.config.c, 1e-5));
+        mat.uniforms.uDopplerStrength.value = this.settings.dopplerStrength;
         // Cool planets are rocky, warmer ones are gas.
         mat.uniforms.uMap.value = this.planetMaps[b.colorTemp < 3050 ? 0 : 1];
         mat.uniforms.uIsStar.value = b.kind === 'star' ? 1.0 : 0.0;
@@ -922,6 +929,8 @@ export class RelativisticRenderer {
     for (let i = bodyMeshIdx; i < MAX_STARS_PLANETS; i++) {
       this.bodyMeshes[i].visible = false;
     }
+    if (bhCount === 1) this.meshHole.copy(this.bhPosRs[0]);
+    else this.meshHole.w = 0;
 
     // === PASS 1: Multi-BH RK4 Geodesic Ray-Marcher -> MRT (Color RGBA16F + Depth) ===
     // Trace that star along bent rays instead of drawing an extra mesh.
