@@ -101,7 +101,6 @@ uniform float uDiskDensity;
 uniform float uDopplerStrength;
 uniform float uNebulaBrightness;
 uniform float uStarBrightness;
-uniform float uAudioCorona;
 uniform float uAudioTurbulence;
 ${SKY_GLSL}uniform sampler2D uNoise;  // tiling noise: coarse, medium, fine
 uniform vec4 uFlash[3];    // xyz = direction on the wall, w = intensity
@@ -320,15 +319,12 @@ void sampleAccretionDisk(
   float q = disk.x / r;
   // Flares heat the inner flow, leaving the cooler outskirts dim.
   float flare = disk.w * q * q;
-  float heat = pow(q, 0.62) * (0.80 + 0.45 * filament + 0.055 * flare + 0.1 * uAudioCorona);
+  float heat = pow(q, 0.62) * (0.80 + 0.45 * filament + 0.055 * flare);
   float kelvin = disk.z * uDiskTempScale * heat * g * 0.86;
   vec3 color = blackbodyRGB(kelvin);
   float beam = g * g * g;
   beam /= 1.0 + 0.22 * beam;
-  float light = 2.7 * q * sqrt(q) * beam * (0.55 + 1.2 * filament * filament + 0.14 * flare + 0.3 * uAudioCorona);
-  // The white-hot innermost ring.
-  float ring = (r - disk.x * 1.12) / (0.22 * rs);
-  light += 1.5 * beam * exp(-ring * ring) * (0.5 + filament);
+  float light = 2.7 * q * sqrt(q) * beam * (0.55 + 1.2 * filament * filament + 0.14 * flare);
   accumLight += transmittance * color * light * alpha;
   transmittance *= 1.0 - alpha;
 }

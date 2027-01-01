@@ -90,7 +90,6 @@ export class RelativisticRenderer {
   private readonly particleMaterial: THREE.RawShaderMaterial;
   private readonly particlePoints: THREE.Points;
   /** Same parcels drawn wide and faint: streams and bridges read as gas. */
-  private readonly haloMaterial: THREE.RawShaderMaterial;
 
   private readonly bodyMeshes: THREE.Mesh[] = [];
   private readonly bodyMaterials: THREE.RawShaderMaterial[] = [];
@@ -231,7 +230,6 @@ export class RelativisticRenderer {
         uDopplerStrength: { value: this.settings.dopplerStrength },
         uNebulaBrightness: { value: this.settings.nebulaBrightness },
         uStarBrightness: { value: this.settings.starBrightness },
-        uAudioCorona: { value: 0 },
         uAudioTurbulence: { value: 0 },
         uStars: { value: this.skyMaps[0] },
         uMilkyWay: { value: this.skyMaps[1] },
@@ -311,15 +309,9 @@ export class RelativisticRenderer {
         uHideDisk: { value: 0 },
         uDiskSlab: { value: new THREE.Vector4() },
         uDiskSheet: { value: new THREE.Vector2(1, 0) },
-        uHalo: { value: 0 },
       },
     });
     // Uniform objects are shared, so one update feeds both passes.
-    this.haloMaterial = this.particleMaterial.clone();
-    this.haloMaterial.uniforms = { ...this.particleMaterial.uniforms, uHalo: { value: 1 } };
-    const halo = new THREE.Points(this.particleGeometry, this.haloMaterial);
-    halo.frustumCulled = false;
-    this.overlayScene.add(halo);
 
     this.particlePoints = new THREE.Points(this.particleGeometry, this.particleMaterial);
     this.particlePoints.frustumCulled = false;
@@ -932,7 +924,6 @@ export class RelativisticRenderer {
     p1u.uDopplerStrength.value = this.settings.dopplerStrength;
     p1u.uNebulaBrightness.value = this.settings.nebulaBrightness;
     p1u.uStarBrightness.value = this.settings.starBrightness;
-    p1u.uAudioCorona.value = audio.coronaBoost;
     p1u.uAudioTurbulence.value = audio.diskTurbulence;
     this.updateFlashes(performance.now() * 0.001);
 
@@ -1118,7 +1109,6 @@ export class RelativisticRenderer {
     this.blitMaterial.dispose();
     this.particleGeometry.dispose();
     this.particleMaterial.dispose();
-    this.haloMaterial.dispose();
     this.trajectoryGeometry.dispose();
     (this.trajectoryLine.material as THREE.Material).dispose();
     this.impulseRing.geometry.dispose();

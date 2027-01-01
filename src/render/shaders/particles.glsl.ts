@@ -27,12 +27,10 @@ uniform float uLightSpeed;
 uniform float uDopplerStrength;
 uniform float uMeanMass;
 uniform vec2 uResolution;
-uniform float uHalo; // 1: soft glow pass for disk gas
 uniform float uHideDisk; // 1: the graphics-card gas draws the disks, keep only debris
 uniform vec4 uDiskSlab;  // single hole: disk normal and outer radius of its ray-traced gas
 uniform vec2 uDiskSheet; // its half-height, and how strongly it shows (0..1)
 
-flat out int vKind; // 0 gas, 1 dust, 2 H II knot, 3 young star, 4 rock
 out float vWeight;
 out float vTemp;
 out float vCamDist;
@@ -42,7 +40,6 @@ out float vEmission;
 out vec2 vStreak; // on-screen flow direction, length = elongation
 out float vAge;
 out float vShift; // observed brightness after gravitational redshift and Doppler
-flat out float vHalo;
 flat out float vDepth; // peak optical depth of one debris parcel
 flat out float vDonorKelvin;
 
@@ -61,14 +58,12 @@ void main() {
   vShift = 1.0;
   vDepth = 0.0;
   vDonorKelvin = aDonor; // like the star itself, not scaled by the gas setting
-  vHalo = uHalo;
   vStreak = vec2(1.0, 0.0);
   vAge = aGas.z;
   vAlive = mod(aFlags, 2.0);
   vTidal = step(1.5, aFlags);
   vTemp = aGas.x * uTempScale;
   vEmission = 1.0;
-  vKind = 0;
   vWeight = 1.0;
 
   if (vAlive < 0.5) {
@@ -136,16 +131,6 @@ void main() {
     }
     vWeight = float(uLodStride);
   }
-  // Composition. Solids survive only where they stay below sublimation.
-  if (vTidal < 0.5 && uBhCount > 0 && near > 6.0) {
-    float h = float((uint(gl_VertexID) * 2654435761u) >> 16) / 65535.0;
-    // Dust sublimates close to a hot disk: only the cool outskirts keep it.
-    if (near > 13.0 && h < 0.24) vKind = 1;
-    else if (near > 13.0 && h > 0.993) vKind = 2;
-    else if (near > 13.0 && h > 0.988) vKind = 3;
-    else if (near > 13.0 && h > 0.40 && h < 0.45) vKind = 4;
-  }
-
   // Gravitational redshift and relativistic beaming set what is seen. Near the
   // horizon light loses energy and the matter fades out, it does not pile up
   // as a white crust.
@@ -193,25 +178,15 @@ void main() {
     float shear = min(1.0, 16.0 / max(near * near, 1.0));
     if (speed > 1e-4) vStreak = flow / speed * (1.0 + min(speed * 30.0, 2.0 + 3.0 * shear));
     spread = (uBhCount > 1 ? 1.6 : 1.15) * length(vStreak);
-    spread *= vKind == 1 ? 3.6 : vKind == 2 ? 2.6 : vKind == 3 ? 1.5 : 1.0;
-  }
+    }
   // Heavy clumps look bigger than light ones.
   float heft = clamp(pow(aGas.y / uMeanMass, 0.25), 0.8, 1.8);
-  if (vTidal < 0.5 && uBhCount > 0 && (vKind == 0 || vKind == 4)) spread *= heft;
+  if (vTidal < 0.5 && uBhCount > 0) spread *= heft;
   float maxSize = uBhCount == 0 || vTidal > 0.5 ? 64.0 : 20.0;
   gl_PointSize = clamp(uPointSize * atten * spread * uPixelRatio, 1.25, maxSize);
   if (vTidal > 0.5) {
     float pxPerUnit = 0.5 * uResolution.y * projectionMatrix[1][1] / max(-mvPos.z, 1.5);
     vDepth = parcelDepth(aGas.y, pxPerUnit, gl_PointSize, length(vStreak));
-  }
-  if (uHalo > 0.5) {
-    if (vTidal > 0.5 || uBhCount == 0 || vKind != 0 || (gl_VertexID / int(vWeight)) % 5 != 0) {
-      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-      gl_PointSize = 0.0;
-      return;
-    }
-    vStreak = vec2(1.0, 0.0);
-    gl_PointSize = clamp(uPointSize * atten * (uBhCount > 1 ? 10.0 : 7.0) * uPixelRatio, 4.0, 30.0 * uPixelRatio);
   }
   if (vTidal < 0.5) vWeight *= asDot;
 }
@@ -226,7 +201,6 @@ uniform float uOpacity;
 uniform highp int uBhCount;
 uniform float uDebrisLife;
 
-flat in int vKind;
 in float vWeight;
 in float vTemp;
 in float vCamDist;
@@ -236,7 +210,6 @@ in float vEmission;
 in vec2 vStreak;
 in float vAge;
 in float vShift;
-flat in float vHalo;
 flat in float vDepth;
 flat in float vDonorKelvin;
 
@@ -302,11 +275,6 @@ void parcel() {
   float r2 = dot(d, d);
   if (r2 > 0.25) discard;
 
-  if (vHalo > 0.5) {
-    float soft = exp(-r2 * 14.0) * 0.022 * vShift * vWeight * uOpacity;
-    outColor = vec4(blackbodyRGB(vTemp) * soft * (uBhCount > 1 ? 3.0 : 1.0), 0.0);
-    return;
-  }
 
   if (vTidal > 0.5) {
     // gl_PointCoord has y down, clip space has y up.
@@ -339,27 +307,6 @@ void parcel() {
   }
 
   // Every parcel here is simulated: what you see is what gravity moved.
-  if (vKind == 1) {
-    // Cold dust: it blocks the light behind it and forms dark lanes.
-    float a = 1.0 - pow(1.0 - exp(-r2 * 11.0) * 0.38 * uOpacity, vWeight);
-    outColor = vec4(vec3(0.030, 0.016, 0.011) * a, a);
-    return;
-  }
-  if (vKind == 4) {
-    // Asteroid and planet fragments: solid grains lit by the disk.
-    float a = 1.0 - pow(1.0 - exp(-r2 * 40.0) * 0.8 * uOpacity, vWeight);
-    outColor = vec4(vec3(0.22, 0.17, 0.13) * a, a);
-    return;
-  }
-  if (vKind == 2) {
-    // Ionised hydrogen glows at 656 nm.
-    outColor = vec4(vec3(0.75, 0.12, 0.24) * exp(-r2 * 16.0) * 0.22 * vWeight * uOpacity, 0.0);
-    return;
-  }
-  if (vKind == 3) {
-    outColor = vec4(vec3(0.55, 0.70, 1.0) * exp(-r2 * 70.0) * 2.2 * vWeight * uOpacity, 0.0);
-    return;
-  }
   float stretch = length(vStreak);
   vec2 along = vStreak / stretch;
   vec2 q = vec2(d.x, -d.y);

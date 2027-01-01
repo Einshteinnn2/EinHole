@@ -54,14 +54,21 @@ describe('no light without a source', () => {
 
   it('keeps the light next to the critical curve on a coarse grid', async () => {
     // Neighbouring pixels of a 500 pixel grid are 0.024 rs apart here. The ring's images pile up
-    // in a part of one pixel at b_c = 2.598 rs: its light must survive that.
-    const light = async (height: number, step: number) => {
-      const rays = Array.from({ length: Math.round(0.24 / step) }, (_, i) => 2.48 + (i + 0.5) * step);
+    // in a part of one pixel at b_c = 2.598 rs: its light must survive that. Five rays per pixel
+    // cannot get it exactly at every position of the grid, so all positions count: none may lose
+    // the ring (one ray per pixel loses all of it at most positions), and together they hold it.
+    const total = async (height: number, step: number, from: number) => {
+      const rays = Array.from({ length: Math.round(0.24 / step) }, (_, i) => from + (i + 0.5) * step);
       return (await disk(rays, height)).reduce((a, b) => a + b, 0) * step;
     };
-    const ratio = (await light(500, 0.024)) / (await light(12000, 0.001));
-    console.log('light across the critical curve, coarse grid over fine:', ratio.toFixed(3));
-    expect(Math.abs(ratio - 1)).toBeLessThan(0.1);
+    const fine = await total(12000, 0.001, 2.48);
+    const ratios: number[] = [];
+    for (let k = 0; k < 12; k++) ratios.push((await total(500, 0.024, 2.48 + (k / 12 - 0.5) * 0.024)) / fine);
+    const mean = ratios.reduce((a, b) => a + b) / ratios.length;
+    console.log('coarse grid over fine:', ratios.map((v) => v.toFixed(2)).join(' '), 'mean', mean.toFixed(3));
+    expect(Math.abs(mean - 1)).toBeLessThan(0.1);
+    expect(Math.min(...ratios)).toBeGreaterThan(0.3);
+    expect(Math.max(...ratios)).toBeLessThan(1.6);
   }, 120_000);
 
   it('draws nothing around a hole with no gas and a dark sky', async () => {
