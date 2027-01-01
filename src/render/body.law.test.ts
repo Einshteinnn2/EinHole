@@ -20,12 +20,23 @@ async function picture(url: string, parcels: 'behind' | 'none', drawBody: boolea
       Math.random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
       performance.now = () => now;
       window.requestAnimationFrame = (callback) => queue.push(callback);
+      // Only the last stepped frame is looked at. The frames before it move the scene and draw
+      // nothing: on a software GPU each drawn frame costs seconds.
+      let skip = false;
+      for (const name of ['drawArrays', 'drawElements'] as const) {
+        const draw = WebGL2RenderingContext.prototype[name] as (...args: number[]) => void;
+        WebGL2RenderingContext.prototype[name] = function (this: WebGL2RenderingContext, ...args: number[]) {
+          if (!skip) draw.apply(this, args);
+        };
+      }
       Object.assign(window, { step: (frames: number) => {
         for (let i = 0; i < frames; i++) {
+          skip = i < frames - 1;
           now += 32;
           const due = queue;
           queue = [];
           for (const callback of due) callback(now);
+          skip = false;
         }
       } });
       const source = WebGL2RenderingContext.prototype.shaderSource;
@@ -59,7 +70,7 @@ async function picture(url: string, parcels: 'behind' | 'none', drawBody: boolea
     await step(1);
     const edits = await page.evaluate(() => Number(document.documentElement.dataset.edits));
     if (edits < (drawBody ? 2 : 3)) throw new Error('the shaders no longer have the lines this test edits');
-    const png = (await page.screenshot()).toString('base64');
+    const png = (await page.screenshot({ timeout: 240_000 })).toString('base64');
     return await page.evaluate(async (data) => {
       const image = new Image();
       image.src = `data:image/png;base64,${data}`;
