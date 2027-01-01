@@ -36,7 +36,7 @@ export class SoundPanel {
     this.sync();
   }
 
-  /** Background music: the default track, without touching the picture. */
+  /** Background music: the shuffled playlist, without touching the picture. */
   async start(): Promise<boolean> {
     if (!this.music.on) await this.play();
     return this.music.isPlaying();

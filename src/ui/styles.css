@@ -139,7 +139,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: min(200px, calc(100vw - var(--edge-left) - var(--edge-right) - 100% - 150px));
+  width: min(200px, calc(100vw - var(--edge-left) - var(--edge-right) - 100% - 92px));
   padding: 0 12px;
   touch-action: none;
   opacity: 0;

@@ -436,6 +436,8 @@ try {
           await panel.locator('[data-close-sheet]').click({ trial: true });
           const volumeLeft = await box.evaluate((el) => el.getBoundingClientRect().left);
           assert(volumeLeft >= brandRight, `${name}: the volume starts at ${volumeLeft}px, over the name`);
+          const slider = await page.locator('#ctl-volume').evaluate((el) => el.getBoundingClientRect().width);
+          assert(slider >= 60, `${name} ${view.width}px: the volume slider is only ${slider}px long`);
           await panel.locator('[data-close-sheet]').click();
         }
       }

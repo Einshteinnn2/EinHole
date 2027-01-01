@@ -383,7 +383,7 @@ export class HudController {
     });
   }
 
-  /** Background music: the default track, without touching the picture. */
+  /** Background music: the shuffled playlist, without touching the picture. */
   startMusic(): Promise<boolean> {
     return this.sound.start();
   }
