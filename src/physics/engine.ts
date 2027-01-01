@@ -571,12 +571,14 @@ export class PhysicsEngine {
   }
 
   /**
-   * Two stars that touch slowly merge (Lai, Rasio & Shapiro 1993, doi 10.1086/172946) and shed the
-   * mass share of Lombardi et al. 2002 (eq. 1, doi 10.1086/339060), with the radii of an n = 3
-   * polytrope. The shed gas is the far cap of each star. Ejected means unbound, so it leaves at
-   * the escape speed of the pair (paid by the orbit energy), and the remnant takes the momentum
-   * that is left. A faster pass goes through (our limit:
-   * speed at infinity above a quarter of the escape speed at contact).
+   * Two stars that touch merge when the pass loses enough orbit energy in the stars: periastron
+   * inside the capture radius of Lai, Rasio & Shapiro 1993 as given by Rose et al. (eq. 1,
+   * arXiv 2511.01811), or an orbit that is already bound. The remnant sheds the mass share of
+   * Lombardi et al. 2002 (eq. 1, doi 10.1086/339060), with the radii of an n = 3 polytrope. The
+   * shed gas is the far cap of each star. Ejected means unbound, so it leaves at the escape speed
+   * of the pair (paid by the orbit energy), and the remnant takes the momentum that is left. The
+   * orbital angular momentum that the gas does not take turns into rotation of the remnant.
+   * Not modelled: capture without contact, and the mass lost in a pass that does not capture.
    */
   private collideStars(a: MassiveBody, b: MassiveBody): void {
     const x = b.posX - a.posX, y = b.posY - a.posY, z = b.posZ - a.posZ;
@@ -584,10 +586,17 @@ export class PhysicsEngine {
     if (r > touch || r === 0) return;
     const vx = b.velX - a.velX, vy = b.velY - a.velY, vz = b.velZ - a.velZ;
     const mu = this.config.G * (a.mass + b.mass);
-    const energy = (vx * vx + vy * vy + vz * vz) / 2 - mu / r;
-    if (2 * energy > 0.25 ** 2 * 2 * mu / touch) return;
+    // The softened potential of the pair force, so the energy stays the same through the pass.
+    const energy = (vx * vx + vy * vy + vz * vz) / 2 - mu / Math.hypot(r, this.config.softening);
     const h2 = (y * vz - z * vy) ** 2 + (z * vx - x * vz) ** 2 + (x * vy - y * vx) ** 2;
     const periastron = h2 / (mu * (1 + Math.sqrt(Math.max(0, 1 + (2 * energy * h2) / mu ** 2))));
+    if (energy > 0) {
+      // u = speed at infinity over escape speed at contact. The fit is for equal stars; unequal
+      // ones use the mean mass (our choice). A mass unit is a solar mass.
+      const u = Math.sqrt((energy * touch) / mu);
+      const capture = 0.95 * ((a.mass + b.mass) / 10) ** 0.064 * (0.112 / u) ** (0.18 + Math.sqrt(u / 5.65));
+      if (periastron > capture * touch) return;
+    }
     const total = a.mass + b.mass;
     const share = 0.157 * (a.mass * b.mass / total ** 2) * (0.4652 * touch) / (0.2833 * touch + 1.8 * periastron);
 
@@ -597,6 +606,9 @@ export class PhysicsEngine {
     let px = a.velX * a.mass + b.velX * b.mass, py = a.velY * a.mass + b.velY * b.mass,
       pz = a.velZ * a.mass + b.velZ * b.mass;
     const cvx = px / total, cvy = py / total, cvz = pz / total;
+    const reduced = (a.mass * b.mass) / total;
+    const orbit = [reduced * (y * vz - z * vy), reduced * (z * vx - x * vz), reduced * (x * vy - y * vx)];
+    const taken = [0, 0, 0];
     for (const star of [a, b]) {
       const out = star === a ? -1 / r : 1 / r;
       const count = Math.min(COLLISION_PARCELS, p.capacity - p.aliveCount);
@@ -619,6 +631,10 @@ export class PhysicsEngine {
         const speed = Math.sqrt((2 * mu) / d) / d;
         const wx = cvx + rx * speed, wy = cvy + ry * speed, wz = cvz + rz * speed;
         px -= mass * wx; py -= mass * wy; pz -= mass * wz;
+        const sx = wx - cvx, sy = wy - cvy, sz = wz - cvz;
+        taken[0] += mass * (ry * sz - rz * sy);
+        taken[1] += mass * (rz * sx - rx * sz);
+        taken[2] += mass * (rx * sy - ry * sx);
         p.setParticle(slot, gx, gy, gz, wx, wy, wz, star.colorTemp, mass, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
         p.donor[slot] = 0;
         this.tidal.push(slot);
@@ -628,6 +644,12 @@ export class PhysicsEngine {
 
     const [keep, gone] = a.mass >= b.mass ? [a, b] : [b, a];
     const M = keep.mass + gone.mass;
+    // Angular momentum about the centre of mass, in its frame: what the pair had, less the gas.
+    const spin: [number, number, number] = [
+      orbit[0] - taken[0] + (a.angularMomentum?.[0] ?? 0) + (b.angularMomentum?.[0] ?? 0),
+      orbit[1] - taken[1] + (a.angularMomentum?.[1] ?? 0) + (b.angularMomentum?.[1] ?? 0),
+      orbit[2] - taken[2] + (a.angularMomentum?.[2] ?? 0) + (b.angularMomentum?.[2] ?? 0),
+    ];
     const mix = (m: number, n: number) => (m * keep.mass + n * gone.mass) / M;
     keep.posX = mix(keep.posX, gone.posX);
     keep.posY = mix(keep.posY, gone.posY);
@@ -637,6 +659,7 @@ export class PhysicsEngine {
     keep.velZ = pz / M;
     keep.radius = Math.cbrt(keep.radius ** 3 + gone.radius ** 3);
     keep.mass = M;
+    keep.angularMomentum = spin;
     keep.colorTemp = mainSequenceTemperature(M);
     gone.active = false;
     gone.mass = 0;
