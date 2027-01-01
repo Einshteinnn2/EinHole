@@ -316,8 +316,7 @@ void parcel() {
   }
 
   if (uBhCount == 0) {
-    float hot = smoothstep(2800.0, 11000.0, vTemp);
-    vec3 gasColor = mix(vec3(0.25, 0.51, 1.0), vec3(1.0, 0.64, 0.32), hot);
+    vec3 gasColor = blackbodyRGB(vTemp); // heated gas turns from red toward blue
     float weight = exp(-r2 * 18.0) * uOpacity;
     outColor = vec4(gasColor * vEmission * weight * vWeight, 0.0);
     return;
