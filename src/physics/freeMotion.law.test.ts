@@ -5,7 +5,7 @@
  *
  * The expected positions are not from the engine: SciPy 1.x `solve_ivp`, DOP853, rtol 1e-12,
  * of the same start under those two laws (Radau agrees to 5e-10). Every path stays outside
- * 3 rs, where the engine holds the force constant. Viscosity is 0: it is a gas force that
+ * 3 rs, outside the last stable orbit. Viscosity is 0: it is a gas force that
  * this reference does not have.
  */
 import { describe, expect, it } from 'vitest';
