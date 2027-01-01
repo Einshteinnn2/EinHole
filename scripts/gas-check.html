@@ -123,6 +123,8 @@
       const flat = { velX: 0, velZ: 0, velY: 0, posY: 0, posZ: 0, colorTemp: 5000, diskNormalX: 0, diskNormalY: 1,
         diskNormalZ: 0, diskInnerMul: 0, diskOuterMul: 0, spin: 0 };
       engine.addBody({ ...flat, name: 'hole', kind: 'black_hole', mass: HOLE, radius: 0, posX: 0 });
+      // A speck far away comes first, so the body under test is not in the shader's first slot.
+      engine.addBody({ ...flat, name: 'speck', kind: 'planet', mass: 1e-6, radius: 0.1, posX: -30 });
       // Slow orbit, so that hole and body barely move each other in this short time.
       const speed = Math.sqrt(HOLE / AT);
       if (withBody) engine.addBody({ ...flat, name: kind, kind, mass, radius, posX: AT, velZ: speed });
@@ -154,7 +156,8 @@
     for (let s = 0; s < STEPS; s++) {
       for (let k = 0; k < PER; k++) engine.step(DT);
       const { holes, solids, model } = gasForces(engine);
-      gas.step(holes, PER * DT, { ...model, pressure: 0 }, solids);
+      // The supply is on for the card alone: gas on a body must not come back at once.
+      gas.step(holes, PER * DT, { ...model, pressure: 0, feed: true }, solids);
     }
     const out = await gas.read();
     gas.destroy();

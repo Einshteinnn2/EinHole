@@ -1,8 +1,8 @@
 import { DEFAULT_PHYSICS_CONFIG, MAX_MASSIVE_BODIES, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
 import { FULL } from './seed.ts';
 /**
- * Gas as a pressure medium. Parcels carry their own velocity and feel the holes
- * directly (Paczyński-Wiita, the force law of the CPU engine). A grid measures
+ * Gas as a pressure medium. Parcels carry their own velocity and feel every body
+ * directly, by the force law of the CPU engine (Paczyński-Wiita for a hole). A grid measures
  * density and turns it into pressure: -∇(cs² ln ρ), plus a viscosity that acts
  * only where the flow is compressed, so streams shock and shear is left alone.
  */
@@ -11,7 +11,7 @@ export const CELLS = GRID[0] * GRID[1] * GRID[2];
 /** Fixed-point scale of the atomic grid: 2^31 / SCALE parcel masses per node. */
 const SCALE = 8192;
 /** Size of the Params uniform: holes and settings, then MAX_MASSIVE_BODIES stars and planets. */
-export const PARAMS_BYTES = 768;
+export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 16;
 
 const COMMON = /* wgsl */ `
 const GRID = vec3i(${GRID[0]}, ${GRID[1]}, ${GRID[2]});
@@ -205,7 +205,8 @@ fn ringGas(id: u32) -> Parcel {
       let d = params.solids[j].xyz - params.solidMotion[j].xyz * back - p.pos;
       let radius2 = params.solidMotion[j].w * params.solidMotion[j].w;
       let r2 = dot(d, d);
-      if (r2 < radius2) { p.alive = 0.0; landed = true; }
+      // A hole that already swallowed the parcel keeps it, as on the CPU.
+      if (r2 < radius2 && p.alive != 0.0) { p.alive = 0.0; landed = true; }
       let inv = inverseSqrt(max(r2, radius2) + params.soft);
       accel += params.solids[j].w * inv * inv * inv * d;
     }

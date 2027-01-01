@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PhysicsEngine } from '../../physics/engine.ts';
 import { loadScenePreset } from '../../scenes/presets.ts';
 import { GasLayer } from './gasLayer.ts';
-import { GpuGas, type GasHole, type GasModel } from './gpuGas.ts';
+import { GpuGas, type GasBody, type GasHole, type GasModel } from './gpuGas.ts';
 import { GAS_STRIDE } from './seed.ts';
 
 /** A layer over a fake card: a frame takes `fixed` ms and `per` ms for each 100 000 parcels. */
@@ -92,6 +92,16 @@ describe('what the gas layer hands the graphics card', () => {
     expect(layer.frame(engine, {} as never, [])).toBe(true);
     engine.bodies.length = 0;
     expect(layer.frame(engine, {} as never, [])).toBe(false);
+  });
+
+  it('stars and planets go to the card with the holes', async () => {
+    const { gas, layer, engine, measured } = await start(25_000);
+    await measured();
+    const star = engine.bodies.find((b) => b.kind === 'black_hole')!;
+    engine.addBody({ ...star, name: 'star', kind: 'star', mass: 3, radius: 1.5, posX: 20 });
+    layer.frame(engine, {} as never, []);
+    const [, , , solids] = gas.step.mock.lastCall as [GasHole[], number, GasModel, GasBody[]];
+    expect(solids.map((b) => [b.mass, b.radius])).toEqual([[3 * engine.config.G, 1.5]]);
   });
 
   it('the particle slider, the disk feed switch and each disk axis turned with the spin', async () => {

@@ -2,13 +2,14 @@
  * @law A star and a planet pull the gas: G M d / r^3 outside the body, and gas that reaches its
  *      surface stays there. The WebGPU gas must move as the CPU gas does from the same start.
  * Source: https://doi.org/10.1093/mnras/181.3.375 (Gingold & Monaghan 1977: gas parcels move by
- *      the gravity of bodies and by pressure; here the pressure is off).
+ *      the gravity of bodies and by pressure; here the pressure is off). The even density inside
+ *      a body and the stay on its surface are the CPU engine's own rules (engine.ts).
  */
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { expect, test } from 'vitest';
 
-/** Largest distance between the two engines, and the least that the body must move a probe. */
+/** Largest distance between the two engines. The body must move a probe 8 times as far. */
 const TOLERANCE = 0.04;
 
 test('a star and a planet pull the WebGPU gas as they pull the CPU gas', async () => {

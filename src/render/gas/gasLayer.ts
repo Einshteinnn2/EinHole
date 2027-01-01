@@ -26,6 +26,7 @@ function diskOf(b: MassiveBody): [number, number, number, number] {
 /**
  * Everything that pulls the gas, and the settings of the law, as the CPU engine has them.
  * Bodies are at their drawn places: ahead of the last physics step.
+ * @public Also imported by scripts/gas-check.html (gasBody.law.test.ts).
  */
 export function gasForces(engine: PhysicsEngine): { holes: GasHole[]; solids: GasBody[]; model: GasModel } {
   const lag = engine.frameLag;
