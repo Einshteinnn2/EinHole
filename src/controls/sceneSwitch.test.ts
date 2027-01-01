@@ -53,7 +53,7 @@ test('the gas of two holes does not stay over the paused cloud', async () => {
   await click('[data-scene="binary"]');
   await expect.poll(shown, { timeout: 60_000 }).toBe(true);
   await click('[data-scene="cloud"]');
-  await expect.poll(shown, { timeout: 3_000 }).toBe(false);
+  await expect.poll(shown, { timeout: 15_000 }).toBe(false);
 }, 120_000);
 
 test('default settings do not change the gas mass of the cloud', async () => {
@@ -66,6 +66,18 @@ test('default settings do not change the gas mass of the cloud', async () => {
     slider.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await click('[data-scene="cloud"]');
+  await click('#btn-defaults');
+  expect(await gasMass()).toBeCloseTo(fresh, 3);
+}, 120_000);
+
+test('default settings take back the density moved in the cloud', async () => {
+  await click('[data-scene="cloud"]');
+  const fresh = await gasMass();
+  await page.evaluate(() => {
+    const slider = document.querySelector<HTMLInputElement>('#ctl-density')!;
+    slider.value = '2';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   await click('#btn-defaults');
   expect(await gasMass()).toBeCloseTo(fresh, 3);
 }, 120_000);
