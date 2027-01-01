@@ -242,7 +242,9 @@ struct View {
 @group(0) @binding(2) var<storage, read> field: array<vec4f>;
 struct Out { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1) color: vec3f }
 
-// The point-lens image of the particle pass: matter behind a hole arches over it.
+// Where a parcel appears: the null geodesic past each hole (Poutanen 2020, A&A 640 A24,
+// eq. for cos alpha). It raises the far side of a disk over the shadow. Near alignment the
+// formula fails; there the weak-field point lens is the larger of the two, and is taken.
 fn lensed(world: vec3f) -> vec3f {
   var result = world;
   for (var i = 0u; i < u32(view.camera.w); i++) {
@@ -251,12 +253,25 @@ fn lensed(world: vec3f) -> vec3f {
     let axis = toHole / max(dl, 1e-5);
     let rel = result - view.camera.xyz;
     let ds = dot(rel, axis);
-    let dls = ds - dl;
-    if (dls <= 0.0) { continue; }
+    if (ds <= 0.0) { continue; }
     let perp = rel - axis * ds;
     let beta = length(perp);
-    let einstein2 = 2.0 * view.holes[i].w * dls * ds / dl;
-    let image = 0.5 * (beta + sqrt(beta * beta + 4.0 * einstein2));
+    let rs = view.holes[i].w;
+    let fromHole = result - view.holes[i].xyz;
+    let r = max(length(fromHole), 1.5 * rs);
+    let u = rs / r;
+    // y = 1 - cos(psi), psi between the parcel and the viewer as seen from the hole.
+    let y = clamp(1.0 + dot(fromHole, axis) / max(length(fromHole), 1e-5), 0.0, 1.98);
+    let x = (1.0 - u) * y * (1.0 + u * u * y * y / 112.0
+      - 2.7182818 * u * y / 100.0 * (log(1.0 - 0.5 * y) + 0.5 * y));
+    let bent = r * sqrt(max(x * (2.0 - x), 0.0) / (1.0 - u));
+    // The bending is seen from the distance of the hole, the parcel from its own.
+    var image = beta + (bent - beta) * ds / dl;
+    let dls = ds - dl;
+    if (dls > 0.0) {
+      let einstein2 = 2.0 * rs * dls * ds / dl;
+      image = max(image, 0.5 * (beta + sqrt(beta * beta + 4.0 * einstein2)));
+    }
     let outward = select(vec3f(0.0, 1.0, 0.0), perp / beta, beta > 1e-4);
     result = view.camera.xyz + axis * ds + outward * image;
   }
