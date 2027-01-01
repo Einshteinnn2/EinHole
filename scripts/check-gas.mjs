@@ -38,6 +38,12 @@ try {
   assert(out.hit.p < 0.02, 'hit: momentum appeared');
   assert(out.right.x - out.left.x > 0, 'hit: streams passed through each other');
   assert(out.left.vx < 0.3 && out.right.vx > -0.3, 'hit: the shock does not stop the streams');
+  // The disk sliders reach the picture of this gas (arXiv:1502.03808 for the Doppler factor).
+  const total = ([r, g, b]) => r + g + b;
+  const { coming, leaving, comingOff, leavingOff, cold, hot } = out.light;
+  assert(total(coming) > 1.3 * total(leaving), 'Doppler: approaching gas is not brighter');
+  assert.deepEqual(comingOff, leavingOff, 'Doppler at zero still changes the light');
+  assert(hot[2] / hot[0] > 2 * (cold[2] / cold[0]), 'temperature: hotter gas is not bluer');
   console.log('Gas laws passed');
 } finally {
   await browser.close();

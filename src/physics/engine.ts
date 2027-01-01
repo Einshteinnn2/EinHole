@@ -21,7 +21,7 @@ import type {
 } from './types.ts';
 import {
   PARTICLE_FLAG_ALIVE,
-  PARTICLE_FLAG_TIDAL,
+  PARTICLE_FLAG_TIDAL, RELEASE,
   ParticlePool,
 } from './particlePool.ts';
 
@@ -54,6 +54,10 @@ const MERGE_AT = 0.3;
 
 /** Simulated seconds in which colliding parcels lose most relative motion. */
 const COLLISION_TIME = 0.8;
+/** CPU time a frame may spend on physics; leaves drawing room at 60 frames a second. */
+const STEP_BUDGET_MS = 12;
+/** Ten times speed at 60 frames a second. The GPU gas follows at most 0.2 s a frame. */
+const MAX_SUBSTEPS = 20;
 
 /**
  * The new hole's horizon swings as cos(ωt)·e^(-t/τ): the fundamental
@@ -90,6 +94,11 @@ export class PhysicsEngine {
   targetParticleCount = DEFAULT_PARTICLE_COUNT;
 
   private accumulator = 0;
+  /** Milliseconds clock of the physics time budget. */
+  now: () => number = () => performance.now();
+  /** Smoothed physics milliseconds and steps of a frame. */
+  private frameMs = 0;
+  private frameSteps = 0;
   private initialEnergy = 0;
   private energyInitialized = false;
   private nextBodyId = 1;
@@ -200,8 +209,9 @@ export class PhysicsEngine {
     // every outer kick aligned with a full inner step.
     const n = this.particles.count;
     const disk = this.bodies.length > 0;
-    this.pairStride = !disk || n <= 4096 ? 1 : n <= 16384 ? 4 : 6;
     this.gasStride = n <= 256 ? 1 : !disk ? 6 : n <= 16384 ? 24 : 30;
+    // Without bodies only the gas kick changes a velocity, so waiting for it costs no accuracy.
+    this.pairStride = n <= 4096 ? 1 : !disk ? this.gasStride : n <= 16384 ? 4 : 6;
     this.gasPhase = 0;
     this.computeParticleAccelerations();
     if (this.particles.count) this.gas.compute(this.particles, this.config.G, this.config.softening);
@@ -247,15 +257,25 @@ export class PhysicsEngine {
 
     const dt = this.config.fixedDt;
     let steps = 0;
-    const maxSubsteps = this.particles.count > 4096 ? 6 : 16;
+    // These many steps always run; a count alone held large scenes at 3x
+    // whatever the speed slider said. More follow while the average frame has
+    // time for them: the average, because the gas solve costs a burst now and then.
+    const sure = this.particles.count > 4096 ? 6 : 16;
+    const fits = this.frameSteps ? Math.floor(STEP_BUDGET_MS * this.frameSteps / Math.max(this.frameMs, 1e-9)) : 0;
+    const limit = Math.max(sure, Math.min(MAX_SUBSTEPS, fits));
+    const start = this.now();
 
-    while (this.accumulator >= dt && steps < maxSubsteps) {
+    while (this.accumulator >= dt && steps < limit) {
       this.step(dt);
       this.accumulator -= dt;
       steps++;
     }
-    if (this.accumulator > dt * maxSubsteps) {
-      this.accumulator = dt * maxSubsteps;
+    if (steps) {
+      this.frameMs += 0.05 * (this.now() - start - this.frameMs);
+      this.frameSteps += 0.05 * (steps - this.frameSteps);
+    }
+    if (this.accumulator > dt * sure) {
+      this.accumulator = dt * sure;
     }
     return steps;
   }
@@ -979,12 +999,15 @@ export class PhysicsEngine {
         if (near === far || ((p.flags[near] | p.flags[far]) & PARTICLE_FLAG_ALIVE)) break;
         // Frozen-in release (Stone, Sari & Loeb 2013): every parcel keeps the
         // velocity of the star, so the energy spread and the stream come from
-        // gravity alone. Before breakup, shed pairs at the tips. At disruption
-        // cut a uniform sphere into mirrored layers of equal mass.
+        // gravity alone. Before breakup, gas leaves through a nozzle around each
+        // tip (Lubow & Shu 1975), so the stream starts as a thread. Model: the star
+        // just fills its lobe at the fluid Roche limit, so it overfills by
+        // R × overflow, and the quadratic saddle opens to √2 times that. At
+        // disruption cut a uniform sphere into mirrored layers of equal mass.
         const layer = disrupted ? 2 * Math.sin(Math.asin((emitted + 0.5) / pairs) / 3) : 1;
         const tip = length * layer;
-        const angle = disrupted ? this.rng() * 2 * Math.PI : 0;
-        const spread = disrupted ? length * Math.sqrt((1 - layer ** 2) * this.rng()) : 0;
+        const angle = this.rng() * 2 * Math.PI;
+        const spread = length * Math.sqrt((disrupted ? 1 - layer ** 2 : 2 * overflow ** 2) * this.rng());
         const u = spread * Math.cos(angle), v = spread * Math.sin(angle);
         const sx = tide.x * tip + u * ux + v * tide.y * uz;
         const sy = tide.y * tip + v * (tide.z * ux - tide.x * uz);
@@ -1003,6 +1026,9 @@ export class PhysicsEngine {
             mass,
             PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL
           );
+          const s = sign / star.radius;
+          p.release.set([s * sx, s * sy, s * sz, star.radius, star.colorTemp, this.bodies.indexOf(star)],
+            RELEASE * (sign === 1 ? near : far));
         }
       }
       if (emitted === pairs && disrupted) {

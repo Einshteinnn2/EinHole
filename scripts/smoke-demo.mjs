@@ -8,7 +8,13 @@ const server = process.argv[2]
   ? null
   : await preview({ logLevel: 'error' });
 const url = process.argv[2] ?? server.resolvedUrls.local[0];
-const profiles = { desktop: { viewport: { width: 960, height: 540 } }, phone: devices['iPhone 15'] };
+// Controls and errors do not depend on pixel density, and software WebGL pays for every pixel.
+// Layout is in CSS pixels, so it stays as on the device. SMOKE_SCALE=3 gives sharp shots.
+const deviceScaleFactor = Number(process.env.SMOKE_SCALE) || 0.5;
+const profiles = {
+  desktop: { viewport: { width: 960, height: 540 }, deviceScaleFactor },
+  phone: { ...devices['iPhone 15'], deviceScaleFactor },
+};
 await mkdir('shots', { recursive: true });
 const expectedHtml = await readFile('dist/index.html');
 const browser = await chromium.launch({

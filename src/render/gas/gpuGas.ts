@@ -16,6 +16,9 @@ export interface GasView {
   /** The user's particle size and opacity, 1 at the defaults. */
   size: number;
   brightness: number;
+  /** The disk sliders: temperature as a factor, Doppler from 0 to 1. */
+  temperature: number;
+  doppler: number;
   /** Spheres that hide gas behind them: shadows, stars, planets. */
   occluders: readonly { x: number; y: number; z: number; r: number }[];
 }
@@ -177,6 +180,8 @@ export class GpuGas {
     f.set([(2 * half) / width, (2 * half) / height, 45000 * view.brightness / this.count, width / height], 36);
     f[40] = 40;
     f[41] = Math.min(8, view.occluders.length);
+    f[42] = view.temperature;
+    f[43] = view.doppler;
     view.occluders.slice(0, 8).forEach((o, i) => f.set([o.x, o.y, o.z, o.r], 44 + i * 4));
     this.device.queue.writeBuffer(this.view, 0, f);
     const encoder = this.device.createCommandEncoder();

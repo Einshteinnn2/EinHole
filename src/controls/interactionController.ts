@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { SCENE_RADIUS } from '../physics/types.ts';
-import { PhysicsEngine } from '../physics/engine.ts';
+import type { PhysicsEngine } from '../physics/engine.ts';
 import type { BodyKind, ImpulseMode, MassiveBody } from '../physics/types.ts';
-import { RelativisticRenderer } from '../render/pipeline.ts';
+import type { RelativisticRenderer } from '../render/pipeline.ts';
 import { CameraController } from './cameraController.ts';
 
 export type InteractionTool = 'inspect' | 'spawn' | 'impulse';
