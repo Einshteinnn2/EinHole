@@ -52,12 +52,16 @@ describe('no light without a source', () => {
     expect(ring).toBeGreaterThan(10 * dark);
   }, 120_000);
 
-  it('keeps the light of that image on a coarse grid', async () => {
-    const inside = Array.from({ length: 200 }, (_, i) => (5.2 + i * 0.005) / 2);
-    const total = async (height: number) => (await disk(inside, height)).reduce((a, b) => a + b, 0);
-    const ratio = (await total(500)) / (await total(8000));
-    console.log('lensing ring light, 500 pixel grid over 8000:', ratio.toFixed(3));
-    expect(Math.abs(ratio - 1)).toBeLessThan(0.15);
+  it('keeps the light next to the critical curve on a coarse grid', async () => {
+    // Neighbouring pixels of a 500 pixel grid are 0.024 rs apart here. The ring's images pile up
+    // in a part of one pixel at b_c = 2.598 rs: its light must survive that.
+    const light = async (height: number, step: number) => {
+      const rays = Array.from({ length: Math.round(0.24 / step) }, (_, i) => 2.48 + (i + 0.5) * step);
+      return (await disk(rays, height)).reduce((a, b) => a + b, 0) * step;
+    };
+    const ratio = (await light(500, 0.024)) / (await light(12000, 0.001));
+    console.log('light across the critical curve, coarse grid over fine:', ratio.toFixed(3));
+    expect(Math.abs(ratio - 1)).toBeLessThan(0.1);
   }, 120_000);
 
   it('draws nothing around a hole with no gas and a dark sky', async () => {
