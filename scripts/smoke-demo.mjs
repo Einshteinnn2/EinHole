@@ -240,6 +240,19 @@ try {
       await page.locator('#btn-pause').click();
     }
 
+    // A new star keeps the hole in view: both are on screen some seconds later.
+    await page.locator('[data-open="create"]').click();
+    await page.locator('[data-create="star"]').click();
+    const view = page.viewportSize();
+    // Far to the side: a camera that followed the star would push the hole off screen.
+    await page.mouse.move(view.width * 0.04, view.height * 0.6);
+    await page.mouse.down();
+    await page.mouse.move(view.width * 0.04, view.height * 0.52, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(6000);
+    assert.equal(await page.evaluate(() => document.querySelector('canvas[data-framed]')?.dataset.framed), 'true',
+      'The new star and the hole are not both on screen');
+
     // A new body does not cover the scene with its numbers.
     await page.locator('[data-open="create"]').click();
     await page.locator('[data-create="black_hole"]').click();

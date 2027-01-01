@@ -51,6 +51,10 @@ export class CameraController {
   private lastY = 0;
   private readonly domElement: HTMLElement;
 
+  /** The user set the distance by wheel or pinch: no automatic framing then. */
+  private zoomedByHand = false;
+  private readonly seen = new THREE.Vector3();
+
   // External lock (e.g. when spawning a body or applying impulse)
   pointerLockedByTool = false;
 
@@ -126,6 +130,7 @@ export class CameraController {
     this.introTheta = this.theta;
     this.introPhi = this.phi;
     this.spinTheta = this.spinPhi = this.idleTime = this.twist = 0;
+    this.zoomedByHand = false;
   }
 
   /** Glide back to a framing around `target`, without the fly-in. */
@@ -141,6 +146,31 @@ export class CameraController {
     this.desiredTheta = this.theta + Math.atan2(Math.sin(theta - this.theta), Math.cos(theta - this.theta));
     this.desiredPhi = Math.acos(THREE.MathUtils.clamp(offset[1] / Math.hypot(...offset), -0.99, 0.99));
     this.twist = 0;
+  }
+
+  /** A new pair to keep on screen: automatic framing starts again. */
+  startFraming(): void {
+    this.takeControl();
+    this.zoomedByHand = false;
+  }
+
+  /**
+   * Backs away while a point is outside the part of the screen that no control
+   * covers. Never closes in, and leaves a distance the user chose. True when all
+   * points are inside.
+   */
+  keepInView(points: readonly (readonly [number, number, number])[], dt: number): boolean {
+    this.camera.updateMatrixWorld();
+    const inside = points.every(([x, y, z]) => {
+      this.seen.set(x, y, z).project(this.camera);
+      return this.seen.z < 1 && Math.abs(this.seen.x) < 0.85 && this.seen.y > -0.6 && this.seen.y < 0.8;
+    });
+    const orbit = this.mode === 'orbit' || this.mode === 'cinematic';
+    if (!inside && orbit && !this.zoomedByHand) {
+      this.desiredRadius = Math.min(this.desiredRadius * Math.exp(1.2 * Math.min(dt, 0.05)), SCENE_RADIUS + this.target.length());
+      this.cinematicBaseRadius = this.desiredRadius;
+    }
+    return inside;
   }
 
   setTarget(x: number, y: number, z: number): void {
@@ -240,6 +270,7 @@ export class CameraController {
         const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
         if (this.pinchDistance > 0 && (this.mode === 'orbit' || this.mode === 'cinematic')) {
           this.desiredRadius = THREE.MathUtils.clamp(this.desiredRadius * this.pinchDistance / Math.max(distance, 1), 4.5, SCENE_RADIUS + this.target.length());
+          this.zoomedByHand = true;
         }
         this.pinchDistance = distance;
         // Twist turns the picture, moving both fingers tilts the orbit.
@@ -303,6 +334,7 @@ export class CameraController {
       const factor = Math.exp(e.deltaY * 0.0011);
       this.desiredRadius = THREE.MathUtils.clamp(this.desiredRadius * factor, 4.5, SCENE_RADIUS + this.target.length());
       this.cinematicBaseRadius = this.desiredRadius;
+      this.zoomedByHand = true;
     } else if (this.mode === 'free') {
       const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
       this.camera.position.addScaledVector(forward, -e.deltaY * 0.02).clampLength(0, SCENE_RADIUS);

@@ -45,6 +45,8 @@ class EinHoleApp {
   private currentSceneId: ScenePresetId = 'gargantua';
   private particleCount = DEFAULT_PARTICLE_COUNT;
   private focusedBody: MassiveBody | null = null;
+  /** The body the user just made: framed together with the hole. */
+  private newcomer: MassiveBody | null = null;
   private paused = false;
   private readonly frameGate = new FrameGate();
   private ownFrames = 0;
@@ -79,6 +81,7 @@ class EinHoleApp {
       this.renderer,
       this.cameraCtrl,
       (body) => {
+        this.newcomer = null;
         this.focusedBody = body;
         this.hud.setSelectedBody(body);
       },
@@ -91,7 +94,7 @@ class EinHoleApp {
         // Across these distances gravity takes minutes at 0.35x. Speed time up,
         // on the visible slider, so that the fall can be watched.
         this.speedUp(SPAWN_TIME_SCALE);
-        this.focusedBody = spawned;
+        this.frameNewcomer(spawned);
         // Selected for the settings, without its panel over the scene.
         this.hud.setSelectedBody(spawned, false);
       }
@@ -123,10 +126,12 @@ class EinHoleApp {
           this.renderer.invalidateDiskGas();
         },
         onFocusBarycenter: () => {
+          this.newcomer = null;
           this.focusedBody = null;
         },
         onFocusBlackHole: () => {
           const hole = this.engine.bodies.find((b) => b.active && b.kind === 'black_hole') ?? null;
+          this.newcomer = null;
           this.focusedBody = hole;
           const info = SCENE_PRESETS.find((scene) => scene.id === this.currentSceneId)!;
           this.cameraCtrl.setMode('orbit');
@@ -216,6 +221,7 @@ class EinHoleApp {
   private loadScene(id: ScenePresetId): void {
     this.currentSceneId = id;
     this.focusedBody = null;
+    this.newcomer = null;
     const { config } = this.engine;
     const sameScene = this.regimeScene === id;
     const gravitationalWaves = config.enableGravitationalWaves;
@@ -239,6 +245,23 @@ class EinHoleApp {
     this.hud.syncPhysicsControls();
     this.hud.setSelectedBody(null);
     this.cameraCtrl.setView(info.defaultCameraPos, info.defaultCameraTarget);
+  }
+
+  /**
+   * The camera stays on the hole that holds the new body, so that the orbit is
+   * seen; two or more holes share the view. Without a hole it follows the body.
+   */
+  private frameNewcomer(spawned: MassiveBody): void {
+    const holes = this.engine.bodies.filter((b) => b.active && b.kind === 'black_hole' && b !== spawned);
+    if (!holes.length) {
+      this.newcomer = null;
+      this.focusedBody = spawned;
+      return;
+    }
+    const pull = (h: MassiveBody) => h.mass / ((h.posX - spawned.posX) ** 2 + (h.posY - spawned.posY) ** 2 + (h.posZ - spawned.posZ) ** 2);
+    this.focusedBody = spawned.kind === 'black_hole' ? null : holes.reduce((a, h) => (pull(h) > pull(a) ? h : a));
+    this.newcomer = spawned;
+    this.cameraCtrl.startFraming();
   }
 
   /** Orbits of a pair take minutes at 0.35x. Speed up on the visible slider. */
@@ -333,6 +356,18 @@ class EinHoleApp {
     }
 
     this.cameraCtrl.update(frameDt, !this.paused);
+    if (this.newcomer && !this.newcomer.active) this.newcomer = null;
+    if (this.newcomer) {
+      const body = this.newcomer;
+      const anchor: [number, number, number] = this.focusedBody
+        ? [this.focusedBody.posX, this.focusedBody.posY, this.focusedBody.posZ]
+        : this.engine.getBarycenter();
+      // The smoke test reads this: both the new body and its anchor on screen.
+      this.renderer.renderer.domElement.dataset.framed =
+        String(this.cameraCtrl.keepInView([anchor, [body.posX, body.posY, body.posZ]], frameDt));
+    } else {
+      delete this.renderer.renderer.domElement.dataset.framed;
+    }
     // The draw count of others: a late sky map bakes outside this loop.
     const { camera, renderer } = this.renderer;
     if (this.frameGate.shouldDraw(this.paused, [renderer.info.render.frame - this.ownFrames,
