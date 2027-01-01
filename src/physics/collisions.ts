@@ -185,8 +185,8 @@ export class GasCollisions {
       }
       const rate = dt * Math.max(1 / COOLING, Math.sqrt(G * pull) / BETA);
       const kept = Math.exp(-rate);
-      // The squeeze acts over the whole step, so the new heat radiates only for part of it:
-      // the result then does not depend on how many steps apart the passes are.
+      // The squeeze acts over the whole step, so the new heat radiates only for part of it.
+      // A steady compression then heats the same however far apart the passes are; a sudden jump does not.
       const added = compression[i] * (change - 1) * (rate > 0 ? (1 - kept) / rate : 1);
       compression[i] = Math.min(8, Math.max(0.25, 1 + (compression[i] - 1) * kept + added));
       for (let c = 0; c < 8; c++) nodeHeat[cubeNode[8 * cube + c]] += weight[8 * i + c] * mass[i] * compression[i];
