@@ -175,7 +175,7 @@ export class GasGravity {
     // a pair when the budget is spent, use the parent monopoles instead.
     // Tighten the field of neighboring cells. The closest leaf pairs
     // use direct summation, bounded by LEAF² pair evaluations.
-    if (d2 < w * w && this.budget > 0) {
+    if (d2 < 0.47 * w * w && this.budget > 0) {
       this.budget--;
       if (ca && (!cb || this.size[a] >= this.size[b])) {
         this.interact(p, ca, b);
@@ -188,7 +188,7 @@ export class GasGravity {
         return;
       }
       const work = (this.end[a] - this.begin[a]) * (this.end[b] - this.begin[b]);
-      if (d2 < 0.68 * w * w && work <= LEAF * LEAF) {
+      if (d2 < 0.32 * w * w && work <= LEAF * LEAF) {
         this.direct(p, this.begin[a], this.end[a], this.begin[b], this.end[b]);
         return;
       }
