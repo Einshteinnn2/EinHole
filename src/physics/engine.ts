@@ -2,6 +2,7 @@ import {
   DEFAULT_PHYSICS_CONFIG,
   DEFAULT_PARTICLE_COUNT,
   DISK_ASPECT,
+  PAIR_DISK_ASPECT,
   RING_ESCAPE_RADIUS,
   RING_SUPPLY_RADIUS,
   MAX_MASSIVE_BODIES,
@@ -27,6 +28,7 @@ import {
   PARTICLE_FLAG_ALIVE,
   PARTICLE_FLAG_TIDAL,
   ParticlePool,
+  SUPPLIED_GAS,
 } from './particlePool.ts';
 
 /**
@@ -89,8 +91,6 @@ export function jetEfficiency(spin: number): number {
   return 0.05 / (4 * Math.PI) * 50 ** 2 * w * w * (1 + 1.38 * w * w - 9.2 * w ** 4);
 }
 
-/** Donor mark of supplied gas (ring or stream): no body gave it, and it has no weight. */
-const SUPPLIED_GAS = -1;
 /** Share of the pool the gas disks may fill. The rest, 6000 of 50,000, holds old merged debris
  *  (up to about 3000) and one whole torn star (2 × DISRUPTION_PAIRS). */
 export const DISK_ROOM = 0.88;
@@ -984,7 +984,8 @@ export class PhysicsEngine {
     const radial = (vx * rx + vy * ry + vz * rz) / (r * r);
     const tx = vx - radial * rx, ty = vy - radial * ry, tz = vz - radial * rz;
     // dl/dt = l v_r / (2r) for a Keplerian orbit.
-    const k = Math.min(0.02, (0.75 * this.config.viscosityAlpha * DISK_ASPECT ** 2 * Math.hypot(tx, ty, tz) * dt) / r);
+    const aspect = holes.length > 1 ? PAIR_DISK_ASPECT : DISK_ASPECT;
+    const k = Math.min(0.02, (0.75 * this.config.viscosityAlpha * aspect ** 2 * Math.hypot(tx, ty, tz) * dt) / r);
     p.velX[i] -= k * tx;
     p.velY[i] -= k * ty;
     p.velZ[i] -= k * tz;
@@ -995,7 +996,8 @@ export class PhysicsEngine {
     bh.velZ += share * tz;
   }
 
-  /** Change the total gas mass. Self-gravity and capture follow from it. */
+  /** Change the total gas mass. Self-gravity and capture follow from it, except for test gas
+   *  (the external supply and the gas of a pair scene), where only the jet and flares follow. */
   scaleGasMass(factor: number): void {
     const { count, mass } = this.particles;
     if (!(factor > 0) || factor === 1) return;

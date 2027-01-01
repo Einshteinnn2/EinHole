@@ -133,6 +133,9 @@ export const DEBRIS_LIFE = 22;
 export const DEBRIS_BUDGET = 2000;
 /** Aspect ratio H/r of a hot, thick accretion flow. */
 export const DISK_ASPECT = 0.3;
+/** H/r of the disks around a pair: the value of the reference runs (Farris et al. 2014,
+ *  doi 10.1088/0004-637X/783/2/134). */
+export const PAIR_DISK_ASPECT = 0.1;
 /** Donor's transfer per second, as a share of the gas parcels; our choice (ringSupply.law.test.ts). */
 export const DONOR_RATE = 0.005;
 /** Where the common ring of two holes hands gas to gravity, in separations: the current one, at most the starting one. Our choice, not from a

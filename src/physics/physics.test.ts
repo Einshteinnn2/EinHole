@@ -644,8 +644,10 @@ describe('black holes act on each other and on the gas', () => {
   const holes = (engine: PhysicsEngine) => engine.bodies.filter((b) => b.active && b.kind === 'black_hole');
 
   // Gravitational-wave merger time grows as a^4 (Peters 1964). The bare binary scene (d = 19, masses 18 and 12) needs 5c^5 d^4 / (256 G^3 m1 m2 (m1+m2)) =
-  // 1227 s. Gas only shortens it. The merger scene at d = 11.5 is about ten times sooner.
-  it.each([['merger', 180], ['binary', 1227], ['tidal_collision', 1800]] as const)('%s: the pair spirals in and merges', (id, seconds) => {
+  // 1227 s. Gas with weight only shortens it; the binary's disks are test gas, which leaves the
+  // waves alone, and the engine takes 1230 s (Peters is leading order). Hence 3 % of room.
+  // The merger scene at d = 11.5 is about ten times sooner.
+  it.each([['merger', 180], ['binary', 1264], ['tidal_collision', 1800]] as const)('%s: the pair spirals in and merges', (id, seconds) => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, id, 4000);
     const [a, b] = holes(engine);
