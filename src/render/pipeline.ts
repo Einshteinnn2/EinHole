@@ -30,6 +30,7 @@ import milkyWayUrl from './sky/milkyway.webp';
 import marsUrl from './planets/mars.webp';
 import jupiterUrl from './planets/jupiter.webp';
 import { createNoiseTexture } from './noiseTexture.ts';
+import { meanDensity, TornColumn } from './debrisColumn.ts';
 import { GAS_READY, GasLayer } from './gas/gasLayer.ts';
 import { SKY_ANISOTROPY } from './shaders/sky.glsl.ts';
 
@@ -86,6 +87,9 @@ export class RelativisticRenderer {
   private readonly particleDonorAttr: THREE.BufferAttribute;
   /** Surface temperature of bodies seen so far: gas torn from one keeps it after the body is gone. */
   private readonly donorKelvin = new Map<number, number>();
+  private readonly tornColumn = new TornColumn(MAX_PARTICLES);
+  /** Each star as first seen, whole: a torn star loses mass. Ids start again with a new scene. */
+  private readonly donorStars = new Map<number, { body: object; radius: number; density: number }>();
   private readonly particleFlagAttr: THREE.BufferAttribute;
   private readonly particleMaterial: THREE.RawShaderMaterial;
   private readonly particlePoints: THREE.Points;
@@ -953,6 +957,10 @@ export class RelativisticRenderer {
     for (const b of engine.bodies) {
       if (b.kind === 'star') this.donorKelvin.set(b.id, b.colorTemp);
       else this.donorKelvin.delete(b.id);
+      const seen = this.donorStars.get(b.id);
+      if (b.kind === 'star' && (seen?.body !== b || seen.radius !== b.radius)) {
+        this.donorStars.set(b.id, { body: b, radius: b.radius, density: meanDensity(b) });
+      }
     }
     const donorDst = this.particleDonorAttr.array;
     let massSum = 0;
@@ -963,7 +971,7 @@ export class RelativisticRenderer {
       posDst[i3 + 1] = py[i] + t * p.velY[i];
       posDst[i3 + 2] = pz[i] + t * p.velZ[i];
       gasDst[i3] = pTemp[i];
-      gasDst[i3 + 1] = p.mass[i];
+      gasDst[i3 + 1] = this.tornColumn.mass(p, i, this.donorStars); // only torn gas changes
       if (pFlags[i]) massSum += p.mass[i];
       gasDst[i3 + 2] = p.age[i];
       flagDst[i] = pFlags[i];
