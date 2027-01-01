@@ -86,6 +86,18 @@ function rocheLobe(q: number): number {
   return 0.49 * k * k / (0.6 * k * k + Math.log(1 + k));
 }
 
+/** Distance of the inner Lagrange point from the donor, per separation: where the two pulls
+ *  and the centrifugal force cancel on the line between the stars (circular orbit). */
+function innerPoint(donor: number, companion: number): number {
+  let low = 0, high = 1;
+  for (let i = 0; i < 40; i++) {
+    const x = (low + high) / 2;
+    const force = companion / (1 - x) ** 2 - donor / x ** 2 + (donor + companion) * x - companion;
+    if (force < 0) low = x; else high = x;
+  }
+  return low;
+}
+
 /** Potential of that pull, per unit of both masses. */
 function holePotential(G: number, rs: number, r: number): number {
   return r < 3 * rs ? -G / (2 * rs) + G * (r - 3 * rs) / (4 * rs * rs) : -G / (r - rs);
@@ -630,13 +642,20 @@ export class PhysicsEngine {
     return { x: x + t * vx, y: y + t * vy, z: z + t * vz, vx, vy, vz };
   }
 
+  /** Mass and momentum of a parcel pass to the body that it falls on. */
+  private gain(b: MassiveBody, mass: number, vx: number, vy: number, vz: number): void {
+    const nextMass = b.mass + mass;
+    b.velX = (b.velX * b.mass + vx * mass) / nextMass;
+    b.velY = (b.velY * b.mass + vy * mass) / nextMass;
+    b.velZ = (b.velZ * b.mass + vz * mass) / nextMass;
+    // Same mean density, as for the gas a star loses. A hole gets its radius from `accrete`.
+    b.radius *= Math.cbrt(nextMass / b.mass);
+    b.mass = nextMass;
+  }
+
   private accrete(bh: MassiveBody, mass: number, vx: number, vy: number, vz: number): void {
-    const nextMass = bh.mass + mass;
-    bh.velX = (bh.velX * bh.mass + vx * mass) / nextMass;
-    bh.velY = (bh.velY * bh.mass + vy * mass) / nextMass;
-    bh.velZ = (bh.velZ * bh.mass + vz * mass) / nextMass;
-    bh.mass = nextMass;
-    bh.radius = schwarzschildRadius(nextMass, this.config.G, this.config.c);
+    this.gain(bh, mass, vx, vy, vz);
+    bh.radius = schwarzschildRadius(bh.mass, this.config.G, this.config.c);
     bh.flareEnergy = Math.min(3, bh.flareEnergy + 80 * mass);
     bh.absorbedCount++;
     this.absorbedTotal++;
@@ -689,8 +708,11 @@ export class PhysicsEngine {
     const { absorptionRadiusMul, enableAccretionFeed } = this.config;
     const holes = this.holes;
     holes.length = 0;
+    const solids: MassiveBody[] = [];
     for (const b of this.bodies) {
-      if (b.active && b.kind === 'black_hole') holes.push(b);
+      if (!b.active) continue;
+      if (b.kind === 'black_hole') holes.push(b);
+      else solids.push(b);
     }
     // Between force samples only the tidal stream needs capture checks.
     // Bulk velocities are constant while the pair kick is pending. Integrate
@@ -733,6 +755,7 @@ export class PhysicsEngine {
       let proximity = 0;
       let owner: MassiveBody | null = null;
       let pull = 0;
+      let swallowed = false;
       for (let j = 0; j < holes.length; j++) {
         const bh = holes[j];
         const dx = x - bh.posX, dy = y - bh.posY, dz = z - bh.posZ;
@@ -742,6 +765,7 @@ export class PhysicsEngine {
         if (d2 <= limit * limit) {
           const pm = p.mass[i];
           this.accrete(bh, pm, vx, vy, vz);
+          swallowed = true;
           if (enableAccretionFeed && !(flags[i] & PARTICLE_FLAG_TIDAL)) {
             this.respawnInAccretionStream(i, bh);
           } else {
@@ -750,6 +774,18 @@ export class PhysicsEngine {
           break;
         }
         if (heat) proximity = Math.max(proximity, bh.radius / Math.sqrt(d2));
+      }
+      // Gas that meets the surface of a star or planet stays there. Gas torn off by a hole
+      // starts on its own star (the donor), so that star does not take it back; gas that
+      // overflows a lobe has no donor mark and can fall back.
+      for (let j = 0; j < solids.length && !swallowed && (flags[i] & PARTICLE_FLAG_ALIVE); j++) {
+        const b = solids[j];
+        if (isTidal && p.donor[i] === b.id) continue;
+        const dx = x - b.posX, dy = y - b.posY, dz = z - b.posZ;
+        if (dx * dx + dy * dy + dz * dz >= b.radius * b.radius) continue;
+        this.gain(b, p.mass[i], vx, vy, vz);
+        p.kill(i);
+        owner = null;
       }
       if (owner && viscosity > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) this.viscousDrag(i, owner, holes, dragDt);
       // A captured slot can be reused for a new tip in this very step.
@@ -1025,22 +1061,32 @@ export class PhysicsEngine {
       // margin when the star itself grazes the boundary.
       const room = SCENE_RADIUS - 1e-4 - Math.hypot(star.posX, star.posY, star.posZ);
       if (room <= 0) continue;
-      // Matter leaves from the surface of the star. An offset of R × stretch
-      // gave debris up to five times the hole's potential difference across the star.
-      const length = Math.min(star.radius, room);
+      // A torn star sheds from its surface. An offset of R × stretch gave debris up to
+      // five times the hole's potential difference across the star. A lobe overflows at
+      // the inner Lagrange point (Lubow & Shu 1975), with the speed of sound.
+      const lobe = sides.length === 1;
+      const reach = lobe ? Math.max(1.001 * star.radius,
+        tide.distance * innerPoint(star.mass, tide.source.mass)) : star.radius;
+      const length = Math.min(reach, room);
       const leg = Math.hypot(tide.x, tide.z);
       const ux = leg > 0 ? tide.z / leg : 1;
       const uz = leg > 0 ? -tide.x / leg : 0;
       // A star that overflows its lobe turns with the binary (Lubow & Shu 1975): gas at the
       // inner point moves with that rotation, slower than the star's centre around the companion.
       let wx = 0, wy = 0, wz = 0;
-      if (sides.length === 1) {
+      let cx = 0, cy = 0, cz = 0;
+      if (lobe) {
         const { source, distance, x, y, z } = tide;
         const vx = star.velX - source.velX, vy = star.velY - source.velY, vz = star.velZ - source.velZ;
         // omega = (r x v) / d^2, with r from the companion to the star.
         wx = -(y * vz - z * vy) / distance;
         wy = -(z * vx - x * vz) / distance;
         wz = -(x * vy - y * vx) / distance;
+        // Sound speed over orbital speed. Algol: about 7 km/s over 240 km/s = 0.03, a value
+        // used for every pair because scene units carry no temperature scale. Any small value
+        // gives nearly the same stream (Lubow & Shu 1975).
+        const sound = 0.03 * Math.hypot(wx, wy, wz) * distance;
+        cx = sound * x; cy = sound * y; cz = sound * z;
       }
       let emitted = 0;
       for (; emitted < pairs; emitted++) {
@@ -1048,10 +1094,11 @@ export class PhysicsEngine {
         const near = p.acquireSlot(p.capacity);
         const far = sides.length === 2 ? p.acquireSlot(p.capacity) : -1;
         if (near === far || (p.flags[near] | (far < 0 ? 0 : p.flags[far])) & PARTICLE_FLAG_ALIVE) break;
-        // Frozen-in release (Stone, Sari & Loeb 2013): every parcel keeps the
+        // Frozen-in release (Stone, Sari & Loeb 2013): a torn-off parcel keeps the
         // velocity of the star, so the energy spread and the stream come from
         // gravity alone. Before breakup, shed pairs at the tips. At disruption
         // cut a uniform sphere into mirrored layers of equal mass.
+        // Lobe overflow starts at the inner Lagrange point and adds the sound speed (cx, cy, cz).
         const layer = disrupted ? 2 * Math.sin(Math.asin((emitted + 0.5) / pairs) / 3) : 1;
         const tip = length * layer;
         const angle = disrupted ? this.rng() * 2 * Math.PI : 0;
@@ -1067,14 +1114,15 @@ export class PhysicsEngine {
             star.posX + sign * sx,
             star.posY + sign * sy,
             star.posZ + sign * sz,
-            star.velX + wy * sz - wz * sy,
-            star.velY + wz * sx - wx * sz,
-            star.velZ + wx * sy - wy * sx,
+            star.velX + wy * sz - wz * sy + cx,
+            star.velY + wz * sx - wx * sz + cy,
+            star.velZ + wx * sy - wy * sx + cz,
             Math.min(18000, star.colorTemp * 1.35),
             mass,
             PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL
           );
-          p.donor[sign === 1 ? near : far] = star.id;
+          // A torn-off parcel is free of its star. Gas in a binary still feels both stars.
+          if (!lobe) p.donor[sign === 1 ? near : far] = star.id;
         }
       }
       if (sides.length === 1 && emitted > 0) {
@@ -1084,9 +1132,9 @@ export class PhysicsEngine {
         star.posX -= k * sx;
         star.posY -= k * sy;
         star.posZ -= k * sz;
-        star.velX -= k * (wy * sz - wz * sy);
-        star.velY -= k * (wz * sx - wx * sz);
-        star.velZ -= k * (wx * sy - wy * sx);
+        star.velX -= k * (wy * sz - wz * sy + cx);
+        star.velY -= k * (wz * sx - wx * sz + cy);
+        star.velZ -= k * (wx * sy - wy * sx + cz);
       }
       if (emitted === pairs && disrupted) {
         star.active = false;

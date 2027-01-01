@@ -3,6 +3,9 @@ import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from '../../physics/particle
 
 /** Floats per GPU parcel: position, alive flag, velocity, padding. */
 export const GAS_STRIDE = 8;
+/** Gas parcels of the full picture, and the fewest a device gets: the gas is always there. */
+export const FULL = 100_000;
+export const FEWEST = 25_000;
 /** Arc along its own orbit over which a parent parcel is spread, radians. */
 const SPREAD = 0.24;
 

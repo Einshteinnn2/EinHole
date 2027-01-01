@@ -251,7 +251,7 @@ describe('EinHole Physics Core — Gate 1 Numerical Verification', () => {
         mass: 0.5,
         radius: 0.6,
         posX: 0,
-        posY: 0,
+        posY: 12,
         posZ: 28,
         velX: -1.0,
         velY: 0,
@@ -270,7 +270,7 @@ describe('EinHole Physics Core — Gate 1 Numerical Verification', () => {
         mass: 0.1,
         radius: 0.35,
         posX: 0,
-        posY: 0,
+        posY: 12,
         posZ: -32,
         velX: 0.95,
         velY: 0,
@@ -586,10 +586,11 @@ describe('Gas, recoil and world boundary', () => {
       loadScenePreset(engine, 'gargantua', 2000);
       const star = engine.bodies[1];
       engine.reset(seed);
-      const body = engine.addBody({ ...star, posX: SCENE_RADIUS - 0.1, posY: 0, posZ: 0,
+      // Small and beside the parcel: a parcel inside a star stays in it.
+      const body = engine.addBody({ ...star, radius: 0.01, posX: SCENE_RADIUS - 0.1, posY: 0, posZ: 0,
         velX: 3, velY: 4, velZ: 0 })!;
       const p = engine.particles;
-      p.setParticle(0, SCENE_RADIUS - 0.1, 0, 0, 3, 4, 0, 3500, 0.01);
+      p.setParticle(0, SCENE_RADIUS - 0.1, 0.05, 0, 3, 4, 0, 3500, 0.01);
       p.setParticle(1, SCENE_RADIUS, 0, 0, -5, 0, 0, 3500, 0.02);
       engine.step(0.1);
       expect(p.velX[1]).toBe(-5);
