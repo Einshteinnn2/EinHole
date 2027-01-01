@@ -54,14 +54,14 @@
   };
 
   // The real draw pipeline, into a 64 px texture instead of a screen.
-  const screen = async (size = 64) => {
+  const screen = async (size = 64, height = size) => {
     let device, texture;
     const gas = await GpuGas.create({
-      clientWidth: size, clientHeight: size,
+      clientWidth: size, clientHeight: height,
       getContext: () => ({
         configure(c) {
           device = c.device;
-          texture = device.createTexture({ size: [size, size], format: c.format,
+          texture = device.createTexture({ size: [size, height], format: c.format,
             usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
         },
         getCurrentTexture: () => texture,
@@ -70,16 +70,16 @@
     /** Draws, then gives the pixels as RGBA or BGRA bytes. */
     const draw = async (view) => {
       gas.render(view, []);
-      const read = device.createBuffer({ size: size * size * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      const read = device.createBuffer({ size: size * height * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
       const encoder = device.createCommandEncoder();
-      encoder.copyTextureToBuffer({ texture }, { buffer: read, bytesPerRow: size * 4 }, [size, size]);
+      encoder.copyTextureToBuffer({ texture }, { buffer: read, bytesPerRow: size * 4 }, [size, height]);
       device.queue.submit([encoder.finish()]);
       await read.mapAsync(GPUMapMode.READ);
       const pixels = new Uint8Array(read.getMappedRange()).slice();
       read.destroy();
       return pixels;
     };
-    return { gas, size, draw, red: () => (texture.format.startsWith('bgra') ? 2 : 0) };
+    return { gas, size, height, draw, red: () => (texture.format.startsWith('bgra') ? 2 : 0) };
   };
   const flat = (scale) => [scale, 0, 0, 0, 0, scale, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
 
@@ -92,9 +92,55 @@
       const pixels = await draw({ viewProjection: flat(0.125), camera: { x: 0, y: 0, z: 20 }, size: 1,
         brightness: 1 / 45000, temperature, doppler, occluders: [] });
       const sum = [0, 0, 0];
-      for (let k = 0; k < pixels.length; k += 4) [red(), 1, 2 - red()].forEach((c, i) => (sum[i] += pixels[k + c]));
+      for (let k = 0; k < pixels.length; k += 4) [red(), 1, 2 - red()].forEach((c, i) => (sum[i] += decoded(pixels[k + c])));
       return sum;
     };
+  };
+
+  // IEC 61966-2-1: a canvas byte to linear light.
+  const decoded = (byte) => {
+    const v = byte / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+
+  // Linear light of the brightest pixel of one parcel, read back as a display does (gasTone.law.test.ts).
+  window.shown = async (brightness) => {
+    const { gas, draw, red } = await screen();
+    gas.load(new Float32Array([0, 0, 0, 1, 0, 0, 0, 0]));
+    const pixels = await draw({ viewProjection: flat(0.125), camera: { x: 0, y: 0, z: 20 }, size: 1,
+      brightness, temperature: 1, doppler: 0, occluders: [] });
+    let top = 0;
+    for (let k = 0; k < pixels.length; k += 4) top = Math.max(top, pixels[k + red()]);
+    return { top, linear: decoded(top) };
+  };
+
+  // One wide point beside a shadow, in perspective on a screen twice as wide as high, far off
+  // the axis (gasTone.law.test.ts). Gives the light on and off the shadow, with and without it.
+  window.shadow = async (parcelZ) => {
+    const { gas, size: width, height, draw, red } = await screen(256, 128);
+    const camera = { x: 0, y: 0, z: 20 }, body = { x: 6, y: 0, z: 0, r: 1.2 };
+    // Perspective, focal length 2: half the screen height is 1 unit at distance 2.
+    const viewProjection = [1, 0, 0, 0, 0, 2, 0, 0, 0, 0, -1, -1, 0, 0, 20, 20];
+    // The parcel sits on the sight line past the rim, so its point overlaps the shadow.
+    const s = (20 - parcelZ) / 20;
+    const one = async (occluders) => {
+      gas.load(new Float32Array([7.35 * s, 0, parcelZ, 1, 0, 0, 0, 0]));
+      return draw({ viewProjection, camera, size: 5, brightness: 1 / 3000, temperature: 1, doppler: 0, occluders });
+    };
+    const clear = await one([]), cut = await one([body]);
+    const sum = { inside: 0, outside: 0, insideClear: 0, outsideClear: 0 };
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      // The sight line of the pixel centre, and whether it meets the body.
+      const dx = (x + 0.5) / width * 2 - 1, dy = (1 - (y + 0.5) / height * 2) / 2, dz = -1;
+      const t = (body.x * dx - 20 * dz) / (dx * dx + dy * dy + dz * dz);
+      const miss = Math.hypot(dx * t - body.x, dy * t, 20 + dz * t);
+      // One pixel of margin at the rim.
+      if (Math.abs(miss - body.r) < 0.2) continue;
+      const k = (y * width + x) * 4 + red(), side = miss < body.r ? 'inside' : 'outside';
+      sum[side] += decoded(cut[k]);
+      sum[side + 'Clear'] += decoded(clear[k]);
+    }
+    return sum;
   };
 
   // Lit width in pixels, and light, of `count` parcels on one node at rest (gasSplat.law.test.ts).
@@ -109,8 +155,8 @@
       brightness: 1 / 2000, temperature: 1, doppler: 0, occluders: [] });
     let lit = 0, light = 0;
     for (let x = 0; x < size; x++) if (pixels[((size / 2) * size + x) * 4 + red()]) lit++;
-    // The tonemap is 1 - exp(-2 c): undo it to add light.
-    for (let k = 0; k < pixels.length; k += 4) light -= Math.log(1 - Math.min(254, pixels[k + red()]) / 255) / 2;
+    // The tonemap is 1 - exp(-2 c), then the display curve: undo both to add light.
+    for (let k = 0; k < pixels.length; k += 4) light -= Math.log(1 - decoded(Math.min(254, pixels[k + red()]))) / 2;
     return { lit, light };
   };
 

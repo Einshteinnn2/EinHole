@@ -269,7 +269,8 @@ struct View {
 @group(0) @binding(0) var<storage, read> parcels: array<Parcel>;
 @group(0) @binding(1) var<uniform> view: View;
 @group(0) @binding(2) var<storage, read> field: array<vec4f>;
-struct Out { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1) color: vec3f }
+struct Out { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1) color: vec3f,
+  @location(2) ray: vec3f, @location(3) @interpolate(flat) body: vec4f }
 
 // Where a parcel appears: the null geodesic past each hole (Poutanen 2020, A&A 640 A24,
 // eq. for cos alpha). It raises the far side of a disk over the shadow. The formula fails near
@@ -345,10 +346,6 @@ ${SEEN_SHIFT}
   // Thin gas close to the camera: a point's half width stays under 2 % of the screen height.
   let width = max(base, min(support * focal / clip.w, 0.04));
   let reach = width + min(length2, 6.0 * width);
-  let corner = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[k];
-  let offset = (along * corner.x * reach + across * corner.y * width) / aspect;
-  out.at = vec4f(clip.xy / clip.w + offset, 0.5, 1.0);
-  out.uv = corner;
   // Hotter and brighter where it moves fast, near the holes.
   let shift = seenShift(p.vel / ${DEFAULT_PHYSICS_CONFIG.c}.0, normalize(view.camera.xyz - p.pos), view.extra.w);
   let heat = clamp((length(p.vel) - 0.5) / 2.2 * view.extra.z * shift, 0.0, 1.0);
@@ -365,15 +362,36 @@ ${SEEN_SHIFT}
     let q = distance(p.pos, view.holes[i].xyz) / view.holes[i].w;
     out.color *= smoothstep(1.2, 4.0, q);
   }
+  let corner = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[k];
+  let offset = (along * corner.x * reach + across * corner.y * width) / aspect;
+  out.at = vec4f(clip.xy / clip.w + offset, 0.5, 1.0);
+  out.uv = corner;
+  // The sight line through this corner, at the depth of the parcel.
+  let right = vec3f(view.viewProj[0][0], view.viewProj[1][0], view.viewProj[2][0]);
+  let up = vec3f(view.viewProj[0][1], view.viewProj[1][1], view.viewProj[2][1]);
+  out.ray = ray + (right * offset.x / dot(right, right) + up * offset.y / dot(up, up)) * clip.w;
+  // The shadow, star or planet in front that this point reaches over the most.
+  var most = 0.0;
+  for (var i = 0u; i < u32(view.extra.y); i++) {
+    let centre = view.occluders[i].xyz - view.camera.xyz;
+    let t = dot(centre, ray) / max(dot(ray, ray), 1e-6);
+    let over = view.occluders[i].w + reach * clip.w / focal - length(centre - ray * max(t, 0.0));
+    if (t < 1.0 && over > most) { most = over; out.body = vec4f(centre, view.occluders[i].w); }
+  }
   return out;
 }
 
 @fragment fn fs(in: Out) -> @location(0) vec4f {
   let soft = max(0.0, 1.0 - dot(in.uv, in.uv));
+  // The body is opaque: no light on the sight lines that meet it. Most points have no body.
+  if (in.body.w > 0.0) {
+    let t = dot(in.body.xyz, in.ray) / max(dot(in.ray, in.ray), 1e-6);
+    if (t > 0.0 && t < 1.0 && distance(in.body.xyz, in.ray * t) < in.body.w) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  }
   return vec4f(in.color * soft * soft, 1.0);
 }`;
 
-/** Filmic roll-off so dense gas glows instead of clipping to flat white. */
+/** Filmic roll-off so dense gas glows instead of clipping to flat white, then display encoding. */
 export const TONEMAP = /* wgsl */ `
 @group(0) @binding(0) var light: texture_2d<f32>;
 @vertex fn vs(@builtin(vertex_index) k: u32) -> @builtin(position) vec4f {
@@ -381,5 +399,8 @@ export const TONEMAP = /* wgsl */ `
 }
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let c = textureLoad(light, vec2i(at.xy), 0).rgb;
-  return vec4f(1.0 - exp(-2.0 * c), 1.0);
+  let shown = 1.0 - exp(-2.0 * c);
+  // The display decodes the canvas with the sRGB curve (IEC 61966-2-1): encode the light for it.
+  let curve = 1.055 * pow(shown, vec3f(1.0 / 2.4)) - 0.055;
+  return vec4f(select(curve, 12.92 * shown, shown <= vec3f(0.0031308)), 1.0);
 }`;
