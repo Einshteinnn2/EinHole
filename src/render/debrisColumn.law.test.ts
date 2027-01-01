@@ -84,8 +84,9 @@ describe('column of torn gas', () => {
   }, 60_000);
 
   it('leaves the gas of a torn planet as it is', () => {
-    const { engine, star } = tear(0.7, 1.4, 1.2, 'planet');
+    const { engine, star } = tear(0.7, 1.75, 1.2, 'planet');
     for (let n = 0; n < 5; n++) engine.update(1 / 60);
+    expect(engine.particles.donor.includes(star.id)).toBe(true);
     expect(star.active).toBe(false);
     expect(engine.donorDensity.size).toBe(0);
   });
