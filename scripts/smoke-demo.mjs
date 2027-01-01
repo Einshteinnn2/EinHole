@@ -125,7 +125,12 @@ try {
     if (server) {
       const phone = name === 'phone';
       const press = (selector) => (phone ? page.locator(selector).tap() : page.locator(selector).click());
-      const still = (selector) => page.locator(selector).evaluate((el) => el.getAnimations({ subtree: true }).forEach((a) => a.finish()));
+      // Finishes the slide and waits for its frame: a touch is aimed at the last painted frame, and a slow
+      // runner paints late.
+      const still = (selector) => page.locator(selector).evaluate((el) => {
+        el.getAnimations({ subtree: true }).forEach((a) => a.finish());
+        return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      });
       // One start control for the scene, in the time bar; no frame stepping; three buttons at the top.
       assert.equal(await page.locator('.hud-timebar #btn-pause').count(), 1, 'The start control is not in the time bar');
       assert.equal(await page.locator('#btn-step').count(), 0, 'The step item is back');
@@ -194,6 +199,8 @@ try {
       if (phone) await press('#btn-music');
       else { await page.locator('#btn-music').hover(); await box.waitFor({ state: 'visible' }); await press('#btn-music'); }
       await page.waitForFunction(() => window.volumeOpened);
+      await box.waitFor({ state: 'visible' });
+      await still('.sound');
       await drag(sweep);
       await page.evaluate(() => window.volumeHeld.disconnect());
       await music(true);
