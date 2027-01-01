@@ -30,6 +30,7 @@ import milkyWayUrl from './sky/milkyway.webp';
 import marsUrl from './planets/mars.webp';
 import jupiterUrl from './planets/jupiter.webp';
 import { createNoiseTexture } from './noiseTexture.ts';
+import { TornColumn } from './debrisColumn.ts';
 import { GAS_READY, GasLayer } from './gas/gasLayer.ts';
 import { SKY_ANISOTROPY } from './shaders/sky.glsl.ts';
 
@@ -86,6 +87,7 @@ export class RelativisticRenderer {
   private readonly particleDonorAttr: THREE.BufferAttribute;
   /** Surface temperature of bodies seen so far: gas torn from one keeps it after the body is gone. */
   private readonly donorKelvin = new Map<number, number>();
+  private readonly tornColumn = new TornColumn(MAX_PARTICLES);
   private readonly particleFlagAttr: THREE.BufferAttribute;
   private readonly particleMaterial: THREE.RawShaderMaterial;
   private readonly particlePoints: THREE.Points;
@@ -962,7 +964,7 @@ export class RelativisticRenderer {
       posDst[i3 + 1] = py[i] + t * p.velY[i];
       posDst[i3 + 2] = pz[i] + t * p.velZ[i];
       gasDst[i3] = pTemp[i];
-      gasDst[i3 + 1] = p.mass[i];
+      gasDst[i3 + 1] = this.tornColumn.mass(p, i, engine.donorDensity); // only torn gas changes
       if (pFlags[i]) massSum += p.mass[i];
       gasDst[i3 + 2] = p.age[i];
       flagDst[i] = pFlags[i];
