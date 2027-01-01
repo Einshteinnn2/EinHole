@@ -59,3 +59,28 @@ describe('time speed', () => {
     expect(manual.particles.posX.slice(0, 8000)).toEqual(fast.particles.posX.slice(0, 8000));
   });
 });
+
+describe('a cloud without bodies', () => {
+  const cloud = () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'cloud', 8000);
+    engine.initializeState();
+    return engine;
+  };
+
+  // Nothing pushes the gas between two gas kicks, so one long drift equals many short ones.
+  it('drifts its gas only at the gas kicks, to the same positions', () => {
+    const late = cloud(), always = cloud();
+    // Collisions sort parcels into cells, so a rounding difference changes who meets whom.
+    for (const engine of [late, always]) (engine as unknown as { collisions: { apply(): void } }).collisions.apply = () => {};
+    (always as unknown as { pairStride: number }).pairStride = 1;
+    late.step(late.config.fixedDt);
+    always.step(always.config.fixedDt);
+    expect(late.gasLag).toBeCloseTo(late.config.fixedDt, 12);
+    for (let i = 1; i < 120; i++) { late.step(late.config.fixedDt); always.step(always.config.fixedDt); }
+    let worst = 0;
+    for (const axis of ['posX', 'posY', 'posZ', 'velX', 'velY', 'velZ'] as const)
+      for (let i = 0; i < 8000; i++) worst = Math.max(worst, Math.abs(late.particles[axis][i] - always.particles[axis][i]));
+    expect(worst).toBeLessThan(1e-3);
+  });
+});
