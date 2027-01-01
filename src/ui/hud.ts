@@ -1,4 +1,5 @@
 import type { PhysicsEngine } from '../physics/engine.ts';
+import { mainSequenceTemperature } from '../physics/mainSequence.ts';
 import { TimeRate } from './time-rate';
 import { DEFAULT_PARTICLE_COUNT, MAX_PARTICLES, SCENE_RADIUS, type BodyKind, type ImpulseMode, type MassiveBody } from '../physics/types.ts';
 import type { RelativisticRenderer } from '../render/pipeline.ts';
@@ -107,7 +108,7 @@ export class HudController {
   private volume = DEFAULT_VOLUME;
   private soundTimer = 0;
   /** Masses before the user moved the slider, for the defaults button. */
-  private readonly editedMasses = new Map<MassiveBody, number>();
+  private readonly editedMasses = new Map<MassiveBody, [number, number]>();
   private readonly soundEvents = new AbortController();
 
   // Cached telemetry DOM nodes for zero-layout-thrash updates
@@ -508,7 +509,7 @@ export class HudController {
       this.toggleSheet('camera', true);
     });
     this.q('#btn-defaults').addEventListener('click', () => {
-      for (const [body, mass] of this.editedMasses) if (body.active) body.mass = mass;
+      for (const [body, [mass, colorTemp]] of this.editedMasses) if (body.active) Object.assign(body, { mass, colorTemp });
       this.editedMasses.clear();
       this.cb.onResetSettings();
       this.setVolume(DEFAULT_VOLUME);
@@ -537,8 +538,9 @@ export class HudController {
       const target = this.selectedBody?.active ? this.selectedBody
         : this.engine.bodies.find((b) => b.active && b.kind === 'black_hole');
       if (target) {
-        if (!this.editedMasses.has(target)) this.editedMasses.set(target, target.mass);
+        if (!this.editedMasses.has(target)) this.editedMasses.set(target, [target.mass, target.colorTemp]);
         target.mass = v;
+        if (target.kind === 'star') target.colorTemp = mainSequenceTemperature(v);
         this.engine.syncBlackHoleRadii();
       }
     });
