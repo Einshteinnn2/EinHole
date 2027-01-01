@@ -91,8 +91,9 @@ export function jetEfficiency(spin: number): number {
 
 /** Donor mark of supplied gas (ring or stream): no body gave it, and it has no weight. */
 const SUPPLIED_GAS = -1;
-/** Share of the pool the gas disks may fill: the rest is room for torn star gas. */
-export const DISK_ROOM = 0.96;
+/** Share of the pool the gas disks may fill. The rest, 6000 of 50,000, holds old merged debris
+ *  (up to about 3000) and one whole torn star (2 × DISRUPTION_PAIRS). */
+export const DISK_ROOM = 0.88;
 
 /** Seconds of scene time over which the inflow into a hole is averaged. Our choice: long against
  *  the arrival of single parcels, short against the draining of a disk. */
