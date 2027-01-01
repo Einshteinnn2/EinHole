@@ -5,6 +5,6 @@ export default defineConfig({
     environment: 'node',
     // The timed physics test must not compete with other simulations.
     fileParallelism: false,
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'scripts/**/*.test.mjs'],
   },
 });

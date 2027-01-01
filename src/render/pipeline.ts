@@ -1013,6 +1013,8 @@ export class RelativisticRenderer {
         camera: this.camera.position,
         size: this.settings.particleSize / DEFAULT_RENDER_SETTINGS.particleSize,
         brightness: this.settings.particleOpacity / DEFAULT_RENDER_SETTINGS.particleOpacity * this.settings.diskDensity,
+        temperature: this.settings.diskTemperature,
+        doppler: this.settings.dopplerStrength,
         occluders: [
           ...drawn.map((h) => ({ x: h.x, y: h.y, z: h.z, r: 2.6 * h.rs })),
           ...engine.bodies.filter((b) => b.active && b.kind !== 'black_hole')

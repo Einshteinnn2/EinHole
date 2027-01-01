@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: ${{ github.event_name == 'push' && 'demo-production' || format('demo-pr-{0}', github.event.pull_request.number) }}
-  queue: max
+  # A new push to a pull request stops the outdated run. Deploys are never cut off.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -25,20 +26,63 @@ jobs:
     name: Verify demo
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # find the build that the pull request already verified
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           fetch-depth: 0 # check-laws.mjs compares the change with main
+      # docs: only Markdown changed. reuse: a pull request run of this repository
+      # passed the gate on exactly these files and kept its build.
+      - name: Pick the checks
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          mode=full run=
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            if ! grep -qv '\.md$' <<<"$changed"; then mode=docs; fi
+          else
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=dist-$tree" \
+              --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)][0].workflow_run.id // empty') || run=
+            if [[ -n "$run" ]]; then mode=reuse; fi
+          fi
+          echo "Checks: $mode ${run:+(verified in run $run)}"
+          printf 'mode=%s\nrun=%s\ntree=%s\n' "$mode" "$run" "$tree" >>"$GITHUB_OUTPUT"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.scope.outputs.mode != 'reuse'
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+        if: steps.scope.outputs.mode != 'reuse'
+      - run: npm run lint
+        if: steps.scope.outputs.mode == 'docs'
       - run: npx --no-install playwright install-deps chromium
+        if: steps.scope.outputs.mode == 'full'
       - run: npm run gate
+        if: steps.scope.outputs.mode == 'full'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: steps.scope.outputs.mode == 'reuse'
+        with:
+          name: dist-${{ steps.scope.outputs.tree }}
+          path: dist
+          run-id: ${{ steps.scope.outputs.run }}
+          github-token: ${{ github.token }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
+        if: github.event_name == 'pull_request' && steps.scope.outputs.mode == 'full'
+        with:
+          name: dist-${{ steps.scope.outputs.tree }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always() && steps.scope.outputs.mode == 'full'
         with:
           name: shots
           path: shots/
