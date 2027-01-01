@@ -54,14 +54,22 @@ describe('no light without a source', () => {
 
   it('keeps the light next to the critical curve on a coarse grid', async () => {
     // Neighbouring pixels of a 500 pixel grid are 0.024 rs apart here. The ring's images pile up
-    // in a part of one pixel at b_c = 2.598 rs: its light must survive that.
-    const light = async (height: number, step: number) => {
-      const rays = Array.from({ length: Math.round(0.24 / step) }, (_, i) => 2.48 + (i + 0.5) * step);
+    // in a part of one pixel at b_c = 2.598 rs: its light must survive that. Five rays per pixel
+    // cannot get it exactly at every position of the grid, so all positions count: none may lose
+    // the ring (one ray per pixel loses all of it at most positions), and together they hold it.
+    // Five rays measure 0.38 to 1.20 of the fine integral over the positions; the bounds say that.
+    const total = async (height: number, step: number, from: number) => {
+      const rays = Array.from({ length: Math.round(0.24 / step) }, (_, i) => from + (i + 0.5) * step);
       return (await disk(rays, height)).reduce((a, b) => a + b, 0) * step;
     };
-    const ratio = (await light(500, 0.024)) / (await light(12000, 0.001));
-    console.log('light across the critical curve, coarse grid over fine:', ratio.toFixed(3));
-    expect(Math.abs(ratio - 1)).toBeLessThan(0.1);
+    const fine = await total(12000, 0.001, 2.48);
+    const ratios: number[] = [];
+    for (let k = 0; k < 12; k++) ratios.push((await total(500, 0.024, 2.48 + (k / 12 - 0.5) * 0.024)) / fine);
+    const mean = ratios.reduce((a, b) => a + b) / ratios.length;
+    console.log('coarse grid over fine:', ratios.map((v) => v.toFixed(2)).join(' '), 'mean', mean.toFixed(3));
+    expect(Math.abs(mean - 1)).toBeLessThan(0.1);
+    expect(Math.min(...ratios)).toBeGreaterThan(0.35);
+    expect(Math.max(...ratios)).toBeLessThan(1.3);
   }, 120_000);
 
   it('draws nothing around a hole with no gas and a dark sky', async () => {
@@ -89,7 +97,7 @@ describe('no light without a source', () => {
     expect(brightest).toBe(0);
   }, 120_000);
 
-  it('gives a planet no light at its edge beyond what falls on it', async () => {
+  it('gives the night side of a planet no light, at its centre or its edge', async () => {
     // The shader's own text, its inputs set by hand: the night side, seen centre-on and at the limb.
     const probe = BODY_FRAG.replace(/^#version.*\n|\/\/ GLSL.*\n/, '').replace(/^in (vec3|float) /gm, 'uniform $1 ');
     const night = (normal: number[]) => ({
@@ -106,7 +114,7 @@ describe('no light without a source', () => {
     });
     const [centre, limb] = await renderRows(probe, [night([0, 0, 1]), night([1, 0, 0])]);
     expect(centre[3]).toBe(1);
-    expect(centre[0]).toBeGreaterThan(0);
-    expect(limb.slice(0, 3)).toEqual(centre.slice(0, 3));
+    expect(centre.slice(0, 3)).toEqual([0, 0, 0]);
+    expect(limb.slice(0, 3)).toEqual([0, 0, 0]);
   }, 120_000);
 });
