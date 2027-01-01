@@ -304,7 +304,7 @@ class EinHoleApp {
    */
   private applyRegime(id: ScenePresetId): void {
     this.engine.config.viscosityAlpha = id === 'gargantua' ? 0.25 : id === 'cloud' ? 0 : 0.08;
-    this.engine.config.enableAccretionFeed = id === 'gargantua';
+    this.engine.config.enableAccretionFeed = id === 'gargantua' || PAIR_SCENES.includes(id);
     this.regimeScene = id;
   }
 

@@ -150,7 +150,7 @@ export class GpuGas {
     u[35] = this.count;
     f.set([model.viscosity, model.newtonian ? 1 : 0, FULL / this.count, model.pressure ?? 1], 36);
     holes.slice(0, 4).forEach((h, i) => f.set(h.disk ?? [0, 1, 0, 8], 40 + i * 4));
-    f[56] = model.ringSupply && holes.length === 2 ? 2 : model.feed ? 1 : 0;
+    f[56] = !model.feed ? 0 : model.ringSupply && holes.length === 2 ? 2 : 1;
     f[58] = model.ringSupply ?? 0;
     u[57] = this.steps++;
     this.device.queue.writeBuffer(this.params, 0, data);

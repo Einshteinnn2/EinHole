@@ -20,6 +20,8 @@ const COUNT = 2000;
 function binary() {
   const engine = new PhysicsEngine();
   loadScenePreset(engine, 'binary', COUNT);
+  // The app switches the external supply on for the pair scenes.
+  engine.config.enableAccretionFeed = true;
   engine.config.timeScale = 3;
   const [one, two] = engine.bodies;
   const total = one.mass + two.mass;
@@ -104,6 +106,16 @@ describe('Gas supply of the common ring', () => {
     expect(one.absorbedCount).toBeGreaterThan(eaten);
     expect(engine.jetPower(one.id)).toBeGreaterThan(1.5 * power);
     expect(one.mass).toBe(mass);
+  });
+
+  it('stops with the external supply switch: swallowed gas does not come back', () => {
+    const { engine, one } = binary();
+    engine.config.enableAccretionFeed = false;
+    const p = engine.particles, before = p.aliveCount;
+    p.posX[0] = one.posX; p.posY[0] = one.posY; p.posZ[0] = one.posZ;
+    p.velX[0] = one.velX; p.velY[0] = one.velY; p.velZ[0] = one.velZ;
+    engine.update(1 / 60);
+    expect(p.aliveCount).toBeLessThan(before);
   });
 
   it('ends with the pair: a hole added after the merger gets no ring', () => {

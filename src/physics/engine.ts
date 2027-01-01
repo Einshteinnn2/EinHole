@@ -813,8 +813,8 @@ export class PhysicsEngine {
       if (b.kind === 'black_hole') holes.push(b);
       else solids.push(b);
     }
-    // The common ring exists around exactly two holes.
-    const ring = this.ringSupply && holes.length === 2 ? holes : null;
+    // The common ring exists around exactly two holes, while the external supply is on.
+    const ring = enableAccretionFeed && this.ringSupply && holes.length === 2 ? holes : null;
     let centreX = 0, centreZ = 0, escape2 = Infinity;
     if (ring) {
       const [one, two] = ring, total = one.mass + two.mass;
