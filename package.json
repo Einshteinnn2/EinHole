@@ -16,7 +16,8 @@
     "check:scene": "node scripts/check-load.mjs --check && node scripts/check-gas.mjs",
     "check:desktop": "node scripts/smoke-demo.mjs --only=desktop",
     "check:phone": "node scripts/smoke-demo.mjs --only=phone",
-    "verify": "npm run check:code && npm run build && npm run check:scene && npm run check:desktop && npm run check:phone"
+    "check:settings": "node scripts/smoke-demo.mjs --only=settings",
+    "verify": "npm run check:code && npm run build && npm run check:scene && npm run check:desktop && npm run check:phone && npm run check:settings"
   },
   "dependencies": {
     "three": "^0.188.0"

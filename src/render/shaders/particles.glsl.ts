@@ -2,6 +2,7 @@
  * Pass 2: 3D N-Body Test Particles with Analytical Gravitational Lensing
  * and Event Horizon Depth Occlusion against Pass 1 MRT depth buffer.
  */
+import { STAR_LIGHT_GLSL } from './geodesicRaymarch.glsl.ts';
 export const PARTICLES_VERT = /* glsl */ `// GLSL ES 3.00 (#version 300 es via THREE.GLSL3)
 precision highp float;
 
@@ -263,17 +264,29 @@ vec3 blackbodyRGB(float tempK) {
 // What a star in front leaves visible of this sprite.
 float open = 1.0;
 
+// The trace has fewer pixels than the screen, so one of its texels covers a block of them.
+vec2 traceSize() { return vec2(textureSize(uHorizonDepth, 0)); }
+vec4 traceTexel(ivec2 p) { return texelFetch(uHorizonDepth, clamp(p, ivec2(0), ivec2(traceSize()) - 1), 0); }
+
+// .r the depth of what is there, .g the shadow, .a the share of the texel a star fills.
+float openBehind(ivec2 p) {
+  vec4 s = traceTexel(p);
+  if (vCamDist <= s.r) return 1.0;
+  // The frame is shown through a steep curve, so hide in display light, not in linear light.
+  return s.g > 0.5 ? 0.0 : pow(1.0 - s.a, 3.0);
+}
+
 void parcel() {
   if (vAlive < 0.5) discard;
 
-  // Occlusion check against Pass 1 MRT: .g the shadow, .a the share of the pixel a star fills.
-  vec2 screenUv = gl_FragCoord.xy / uResolution;
-  vec4 horizonSample = texture(uHorizonDepth, screenUv);
-  if (vCamDist > horizonSample.r) {
-    if (horizonSample.g > 0.5) discard;
-    // The frame is shown through a steep curve, so hide in display light, not in linear light.
-    open = pow(1.0 - horizonSample.a, 3.0);
-  }
+  // Occlusion against Pass 1: blend the answers of the four texels around the pixel, as
+  // percentage-closer filtering does for shadow maps. Depths themselves must not be blended.
+  vec2 at = gl_FragCoord.xy / uResolution * traceSize() - 0.5;
+  ivec2 low = ivec2(floor(at));
+  vec2 f = at - vec2(low);
+  open = mix(mix(openBehind(low), openBehind(low + ivec2(1, 0)), f.x),
+    mix(openBehind(low + ivec2(0, 1)), openBehind(low + ivec2(1, 1)), f.x), f.y);
+  if (open <= 0.0) discard;
 
   // Soft radial HDR plasma sprite (no hard squares or cartoonish sparks)
   vec2 d = gl_PointCoord - 0.5;
@@ -400,7 +413,6 @@ uniform vec2 uResolution;
 uniform vec3 uCamPos;
 uniform float uTempK;
 uniform float uIsStar;
-uniform float uTime;
 uniform sampler2D uMap;      // surface albedo of this planet
 uniform vec4 uLight[4];      // xyz = light source, w = its black body temperature (0 = off)
 uniform vec4 uLightPower;
@@ -427,6 +439,7 @@ vec3 blackbodyRGB(float tempK) {
   return pow(vec3(r, g, b), vec3(2.2));
 }
 
+${STAR_LIGHT_GLSL}
 // Lambert's law: a surface element shows this part of what falls on it, from any direction.
 float lambert(vec3 n, vec3 toLight) {
   return max(dot(n, toLight), 0.0);
@@ -443,10 +456,9 @@ void main() {
   float ndotv = clamp(dot(normalize(vNormalWorld), viewDir), 0.0, 1.0);
 
   if (uIsStar > 0.5) {
-    // Limb darkening + subtle animated photosphere granulation
-    float gran = 0.92 + 0.08 * sin(vNormalWorld.x * 14.0 + uTime * 1.4) * cos(vNormalWorld.y * 14.0 - uTime * 1.1);
-    float limb = mix(0.45, 1.0, pow(ndotv, 0.55));
-    vec3 col = blackbodyRGB(uTempK) * limb * gran * 2.8;
+    // The law of the traced star, at rest: granules are far below a pixel, so no grain.
+    // 1.3 / 1.4 is the beaming response of the traced star at rest.
+    vec3 col = blackbodyRGB(uTempK) * limbDarkening(ndotv) * (STAR_EXPOSURE * 1.3 / 1.4);
     outColor = vec4(col, 1.0);
   } else {
     // A planet only reflects: disk and star light by Lambert's law, so day and night

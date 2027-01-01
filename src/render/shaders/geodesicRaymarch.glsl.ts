@@ -16,6 +16,17 @@ void main() {
  *  - location 0: Linear HDR Radiance (RGBA16F)
  *  - location 1: Horizon depth, capture flag integrated disk opacity and stellar visibility
  */
+/** How a photosphere shines, for the traced star and for a star drawn as a mesh. */
+export const STAR_LIGHT_GLSL = /* glsl */ `// Near white at the centre of a star at rest, short of clipping.
+const float STAR_EXPOSURE = 2.0;
+// The Sun's limb in red, green and blue: blue darkens faster, so the edge turns orange. The
+// quadratic coefficients follow procedural-planets (MIT) and are checked against Neckel & Labs.
+vec3 limbDarkening(float mu) {
+  float x = 1.0 - mu;
+  return 1.0 - vec3(0.36, 0.47, 0.62) * x - vec3(0.24, 0.24, 0.20) * x * x;
+}
+`;
+
 export const GEODESIC_RAYMARCH_FRAG = /* glsl */ `// GLSL ES 3.00 (#version 300 es via THREE.GLSL3)
 precision highp float;
 
@@ -320,17 +331,17 @@ float starIntersection(vec3 pos, vec3 segment) {
   return max(0.0, closest - sqrt(max(0.0, radius2 - dot(offset, offset)) / a));
 }
 
-// Eddington's grey atmosphere: the brightness toward the limb.
-float limbDarkening(float mu) {
-  return 0.4 + 0.6 * mu;
-}
-
+${STAR_LIGHT_GLSL}
 // A tide weakens gravity at the stretched tips and adds to it at the sides, and a surface is as
 // hot as its gravity lets it be (von Zeipel; Lucy below about 7000 K). The tide is read from the
 // engine's own stretch, cosTide is the angle from the tidal axis on the undeformed star.
 float gravityDarkening(float cosTide, float stretch, float kelvin) {
   float gravity = 1.0 - 2.0 * (1.0 - 1.0 / stretch) * (1.5 * cosTide * cosTide - 0.5);
-  return pow(max(gravity, 0.1), kelvin > 7000.0 ? 0.25 : 0.08);
+  // The law fails toward break-up, where it overstates how dark the weak side is (Espinosa Lara &
+  // Rieutord 2011, doi 10.1051/0004-6361/201117252, for rotation). Below 0.3 it eases to a floor
+  // with no kink: a hard clamp drew a flat dark cap with a rim on the tip.
+  if (gravity < 0.3) gravity = 0.1 + 0.2 * exp((gravity - 0.3) / 0.2);
+  return pow(gravity, kelvin > 7000.0 ? 0.25 : 0.08);
 }
 
 vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
@@ -342,24 +353,26 @@ vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
   vec3 radial = normalize(rel);
   vec3 localDir = localDirection(rayDir, radial, lapse);
   float mu = clamp(dot(normal, -localDir), 0.0, 1.0);
-  float limb = limbDarkening(mu);
+  vec3 limb = limbDarkening(mu);
   // The simulation supplies a Newtonian velocity. Bound its use as an
   // approximate local velocity near the horizon to keep the shift finite.
   vec3 beta = uStarVelocityTemp.xyz / max(uLightSpeed, 1e-5);
   beta /= max(1.0, length(beta) / 0.95);
   float shift = sqrt(1.0 - dot(beta, beta)) / (1.0 + dot(localDir, beta));
   float g = mix(1.0, lapse * shift / cameraLapse, uDopplerStrength);
-  // A shallower, cooler layer is seen at the limb. Granules are far below a pixel: no grain.
+  // Granules are far below a pixel: no grain. The limb law already holds the colour of the
+  // shallower, cooler layer seen at the edge.
   float zone = gravityDarkening(dot(uStarAxisStretch.xyz, normalize(material)), uStarAxisStretch.w,
                                 uStarVelocityTemp.w);
-  float temperature = uStarVelocityTemp.w * zone * g * (0.79 + 0.21 * mu);
+  float temperature = uStarVelocityTemp.w * zone * g;
   // Compress the peak of the beaming response before the shared ACES
   // pass to retain the photosphere's structure during a close approach.
   float beam = g * g * g;
   float light = 1.3 * beam / (1.0 + 0.4 * beam);
-  // Exposed below display white, else the screen clips the disc flat and the limb law is not seen.
-  // A cooler zone radiates as the fourth power less.
-  return blackbodyRGB(temperature) * (0.9 * zone * zone * zone * zone * light * limb);
+  // Exposed to near white at the centre, short of clipping: a source of light, whose limb law
+  // still shows and whose glare comes from the bloom pass. A cooler zone radiates as the fourth
+  // power less.
+  return blackbodyRGB(temperature) * (STAR_EXPOSURE * zone * zone * zone * zone * light * limb);
 }
 
 // Polar jets. Magnetic fields fling a share of the accreting plasma out at

@@ -17,6 +17,33 @@ describe('the true speed of time', () => {
     expect(run(new TimeRate(), 3, 10, 0, 1200)).toBe('3× із 10×');
   });
 
+  it('ends the slider after three slow seconds at a picked speed', () => {
+    const rate = new TimeRate();
+    rate.pick(10);
+    run(rate, 3, 10, 0, 2000);
+    expect(rate.end).toBeNull();
+    run(rate, 3, 10, 2200, 800);
+    expect(rate.end).toBe(3);
+  });
+
+  it('leaves a speed that a scene or a new body set', () => {
+    const rate = new TimeRate();
+    rate.pick(2);
+    run(rate, 3, 10, 0, 3000);
+    expect(rate.end).toBeNull();
+  });
+
+  it('ends it once where the device is always a fixed part behind', () => {
+    const rate = new TimeRate();
+    rate.pick(10);
+    run(rate, 7.5, 10, 0, 3000);
+    expect(rate.end).toBe(7.5);
+    for (let t = 3200; t <= 12_000; t += 200) {
+      rate.read((t / 1000) * 5.6, t, 7.5, false);
+      expect(rate.end).toBeNull();
+    }
+  });
+
   it('says nothing on pause and starts over after a change of speed', () => {
     const rate = new TimeRate();
     run(rate, 3, 10, 0, 1200);

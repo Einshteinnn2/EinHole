@@ -346,7 +346,6 @@ export class RelativisticRenderer {
           uTempK: { value: 6500 },
           uIsStar: { value: 1.0 },
           uTide: { value: new THREE.Vector4(0, 0, 0, 1) },
-          uTime: { value: 0 },
         },
       });
       const mesh = new THREE.Mesh(sphereGeo, mat);
@@ -903,7 +902,6 @@ export class RelativisticRenderer {
         // Cool planets are rocky, warmer ones are gas.
         mat.uniforms.uMap.value = this.planetMaps[b.colorTemp < 3050 ? 0 : 1];
         mat.uniforms.uIsStar.value = b.kind === 'star' ? 1.0 : 0.0;
-        mat.uniforms.uTime.value = elapsedSec;
         if (b.kind === 'star') {
           starCount++;
           this.addLight(b, b.colorTemp, 0.6);
