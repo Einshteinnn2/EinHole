@@ -4,7 +4,7 @@ import { PARTICLE_FLAG_ALIVE, type ParticlePool } from './particlePool.ts';
 const CELL = 0.9;
 const SLOTS = 1 << 17;
 /** Edge of a density cell: wide enough that shear alone changes the estimate little. */
-const DENSITY_CELL = 0.9;
+export const DENSITY_CELL = 0.9;
 /** Kelvin gained per (scene unit / second)² of random motion turned into heat. */
 const HEAT = 1400;
 const MAX_TEMP = 22000;
