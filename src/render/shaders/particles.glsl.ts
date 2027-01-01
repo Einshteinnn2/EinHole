@@ -8,6 +8,7 @@ precision highp float;
 
 in vec3 position;
 in vec3 aGas; // temperature, mass and age
+in float aDonor; // surface temperature of the body the parcel was torn from, 0: none
 in vec3 aVelocity;
 in float aFlags;
 
@@ -43,6 +44,7 @@ out float vAge;
 out float vShift; // observed brightness after gravitational redshift and Doppler
 flat out float vHalo;
 flat out float vDepth; // peak optical depth of one debris parcel
+flat out float vDonorKelvin;
 
 // kappa: optical depth times area per unit mass. Stellar gas is very opaque (electron
 // scattering alone, 0.34 cm2/g, gives a star's debris stream tau >> 1), so the stream has
@@ -58,6 +60,7 @@ float parcelDepth(float mass, float pxPerUnit, float size, float stretch) {
 void main() {
   vShift = 1.0;
   vDepth = 0.0;
+  vDonorKelvin = aDonor; // like the star itself, not scaled by the gas setting
   vHalo = uHalo;
   vStreak = vec2(1.0, 0.0);
   vAge = aGas.z;
@@ -235,8 +238,8 @@ in float vAge;
 in float vShift;
 flat in float vHalo;
 flat in float vDepth;
+flat in float vDonorKelvin;
 
-const float DEBRIS_SOURCE = 6.0; // source function, above display white so dense gas blooms
 // Gas that emits also absorbs: blended premultiplied, stacked parcels give
 // I = S (1 - exp(-sum tau)), so light cannot pile up beyond the source.
 vec4 debrisLight(float tau, vec3 source) {
@@ -259,6 +262,12 @@ vec3 blackbodyRGB(float tempK) {
     b = 1.0;
   }
   return pow(vec3(r, g, b), vec3(2.2));
+}
+
+${STAR_LIGHT_GLSL}
+// B(T) / B(donor) at 550 nm: h c / (lambda k) = 26160 K.
+float planckShare(float kelvin, float donor) {
+  return (exp(26160.0 / donor) - 1.0) / (exp(26160.0 / max(kelvin, 1000.0)) - 1.0);
 }
 
 // What a star in front leaves visible of this sprite.
@@ -309,8 +318,15 @@ void parcel() {
     float e2 = u * u + v * v;
     float fade = 1.0 - smoothstep(0.12, 0.25, max(e2, r2));
     float tau = vDepth * exp(-13.0 * e2) * fade * uOpacity * (1.0 - smoothstep(0.7, 1.0, vAge / uDebrisLife));
-    // Stellar gas cools from its breakup temperature towards embers.
-    vec3 source = blackbodyRGB(mix(vTemp, 3000.0, clamp(vAge / 9.0, 0.0, 1.0))) * DEBRIS_SOURCE * vShift;
+    // Torn gas leaves at its star's surface temperature and cools along the stream until
+    // hydrogen recombines, near 5000 K (Kasen & Ramirez-Ruiz 2010, doi
+    // 10.1088/0004-637X/714/1/155). It is opaque, so it shines by the law of the star surface,
+    // as many times fainter than its star as the black body says, and never brighter.
+    float g = pow(vShift, 1.0 / 3.0);
+    float start = vDonorKelvin > 0.0 ? vDonorKelvin : min(vTemp / g, 5000.0);
+    float kelvin = mix(start, min(start, 5000.0), clamp(vAge / 9.0, 0.0, 1.0)); // 9 s: by eye
+    float share = vDonorKelvin > 0.0 ? min(1.0, planckShare(kelvin, vDonorKelvin)) : 1.0;
+    vec3 source = starColour(kelvin, g, 1.0, vec3(share));
     outColor = debrisLight(tau, source);
     return;
   }
