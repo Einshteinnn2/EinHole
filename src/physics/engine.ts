@@ -1094,10 +1094,11 @@ export class PhysicsEngine {
         const near = p.acquireSlot(p.capacity);
         const far = sides.length === 2 ? p.acquireSlot(p.capacity) : -1;
         if (near === far || (p.flags[near] | (far < 0 ? 0 : p.flags[far])) & PARTICLE_FLAG_ALIVE) break;
-        // Frozen-in release (Stone, Sari & Loeb 2013): every parcel keeps the
+        // Frozen-in release (Stone, Sari & Loeb 2013): a torn-off parcel keeps the
         // velocity of the star, so the energy spread and the stream come from
         // gravity alone. Before breakup, shed pairs at the tips. At disruption
         // cut a uniform sphere into mirrored layers of equal mass.
+        // Lobe overflow starts at the inner Lagrange point and adds the sound speed (cx, cy, cz).
         const layer = disrupted ? 2 * Math.sin(Math.asin((emitted + 0.5) / pairs) / 3) : 1;
         const tip = length * layer;
         const angle = disrupted ? this.rng() * 2 * Math.PI : 0;
