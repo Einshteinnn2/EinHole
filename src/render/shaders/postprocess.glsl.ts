@@ -121,9 +121,10 @@ void main() {
   // The veil takes its light from the sharp image: nothing is added.
   // A star surface stays behind its filter: its own glare does not wash it out.
   float filtered = clamp((texture(uSceneHdr, uv).a - 1.0) / max(max(hdr.r, max(hdr.g, hdr.b)), 1e-4), 0.0, 1.0);
-  float veil = min((uBloomIntensity * glow), 1.0) * (1.0 - filtered);
+  float share = min((uBloomIntensity * glow), 1.0);
+  float veil = share * (1.0 - filtered);
   // No pixel is darker than the veil alone: a barely covered edge pixel would draw a dark ring.
-  vec3 col = max(mix(hdr, bloom, veil), bloom * min((uBloomIntensity * glow), 1.0)) * uExposure;
+  vec3 col = max(mix(hdr, bloom, veil), bloom * share) * uExposure;
   col += vec3(0.55, 0.75, 1.0) * (wave * 0.07 + pow(uRipple.z, 24.0) * 0.25 * step(0.001, uRipple.z));
   col = acesFilm(col);
 
