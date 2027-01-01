@@ -23,6 +23,8 @@ const DEBRIS_HEADROOM = 3000;
 class EinHoleApp {
   /** Parcels that thrown holes brought on top of the chosen count. */
   private thrownGas = 0;
+  /** The density setting at which this scene's gas has its own mass. The cloud takes none on load. */
+  private densityUnit = 1;
   private speedUpFrom: { from: number; to: number } | null = null;
   private readonly engine = new PhysicsEngine();
   private readonly renderer: RelativisticRenderer;
@@ -45,6 +47,10 @@ class EinHoleApp {
   private currentSceneId: ScenePresetId = 'gargantua';
   private particleCount = DEFAULT_PARTICLE_COUNT;
   private focusedBody: MassiveBody | null = null;
+  /** The body the user just made: framed together with the hole. */
+  private newcomer: MassiveBody | null = null;
+  /** The body whose settings the panel shows. */
+  private selected: MassiveBody | null = null;
   private paused = false;
   private readonly frameGate = new FrameGate();
   private ownFrames = 0;
@@ -79,7 +85,9 @@ class EinHoleApp {
       this.renderer,
       this.cameraCtrl,
       (body) => {
+        this.newcomer = null;
         this.focusedBody = body;
+        this.selected = body;
         this.hud.setSelectedBody(body);
       },
       (spawned) => {
@@ -91,8 +99,9 @@ class EinHoleApp {
         // Across these distances gravity takes minutes at 0.35x. Speed time up,
         // on the visible slider, so that the fall can be watched.
         this.speedUp(SPAWN_TIME_SCALE);
-        this.focusedBody = spawned;
+        this.frameNewcomer(spawned);
         // Selected for the settings, without its panel over the scene.
+        this.selected = spawned;
         this.hud.setSelectedBody(spawned, false);
       }
     );
@@ -118,10 +127,12 @@ class EinHoleApp {
           this.renderer.invalidateDiskGas();
         },
         onFocusBarycenter: () => {
+          this.newcomer = null;
           this.focusedBody = null;
         },
         onFocusBlackHole: () => {
           const hole = this.engine.bodies.find((b) => b.active && b.kind === 'black_hole') ?? null;
+          this.newcomer = null;
           this.focusedBody = hole;
           const info = SCENE_PRESETS.find((scene) => scene.id === this.currentSceneId)!;
           this.cameraCtrl.setMode('orbit');
@@ -211,6 +222,7 @@ class EinHoleApp {
   private loadScene(id: ScenePresetId): void {
     this.currentSceneId = id;
     this.focusedBody = null;
+    this.newcomer = null;
     const { config } = this.engine;
     const sameScene = this.regimeScene === id;
     const gravitationalWaves = config.enableGravitationalWaves;
@@ -225,6 +237,7 @@ class EinHoleApp {
     } else {
       this.applyRegime(id);
     }
+    this.densityUnit = id === 'cloud' ? this.renderer.settings.diskDensity : 1;
     if (id !== 'cloud') this.engine.scaleGasMass(this.renderer.settings.diskDensity);
     this.engine.initializeState();
     this.renderer.invalidateDiskGas();
@@ -232,8 +245,26 @@ class EinHoleApp {
     this.nextIsPlanet = true;
     if (!ownSpeed && (id === 'binary' || id === 'tidal_collision')) this.speedUp(PAIR_TIME_SCALE);
     this.hud.syncPhysicsControls();
+    this.selected = null;
     this.hud.setSelectedBody(null);
     this.cameraCtrl.setView(info.defaultCameraPos, info.defaultCameraTarget);
+  }
+
+  /**
+   * The camera stays on the hole that holds the new body, so that the orbit is
+   * seen; two or more holes share the view. Without a hole it follows the body.
+   */
+  private frameNewcomer(spawned: MassiveBody): void {
+    const holes = this.engine.bodies.filter((b) => b.active && b.kind === 'black_hole' && b !== spawned);
+    if (!holes.length) {
+      this.newcomer = null;
+      this.focusedBody = spawned;
+      return;
+    }
+    const pull = (h: MassiveBody) => h.mass / ((h.posX - spawned.posX) ** 2 + (h.posY - spawned.posY) ** 2 + (h.posZ - spawned.posZ) ** 2);
+    this.focusedBody = spawned.kind === 'black_hole' ? null : holes.reduce((a, h) => (pull(h) > pull(a) ? h : a));
+    this.newcomer = spawned;
+    this.cameraCtrl.startFraming();
   }
 
   /** Orbits of a pair take minutes at 0.35x. Speed up on the visible slider. */
@@ -249,7 +280,8 @@ class EinHoleApp {
   /** Every setting back to its default, on the running scene. */
   private resetSettings(): void {
     const { config } = this.engine;
-    this.engine.scaleGasMass(1 / this.renderer.settings.diskDensity);
+    this.engine.scaleGasMass(this.densityUnit / this.renderer.settings.diskDensity);
+    this.densityUnit = 1;
     Object.assign(this.renderer.settings, DEFAULT_RENDER_SETTINGS);
     this.renderer.setDetail(DEFAULT_RENDER_SETTINGS.detail);
     Object.assign(config, DEFAULT_PHYSICS_CONFIG, { timeScale: DEFAULT_TIME_SCALE, enableGravitationalWaves: true });
@@ -312,8 +344,10 @@ class EinHoleApp {
     }
 
     // Track focused body or system barycenter smoothly
-    if (this.focusedBody && !this.focusedBody.active) {
-      this.focusedBody = null;
+    if (this.focusedBody && !this.focusedBody.active) this.focusedBody = null;
+    // A swallowed or torn body leaves the panel too: its mass slider must not move the hole.
+    if (this.selected && !this.selected.active) {
+      this.selected = null;
       this.hud.setSelectedBody(null);
     }
     if (this.focusedBody) {
@@ -328,6 +362,15 @@ class EinHoleApp {
     }
 
     this.cameraCtrl.update(frameDt, !this.paused);
+    if (this.newcomer && !this.newcomer.active) this.newcomer = null;
+    if (this.newcomer) {
+      // Every hole and the new body; the smoke test reads the result.
+      const shown = this.engine.bodies.filter((b) => b === this.newcomer || (b.active && b.kind === 'black_hole'));
+      this.renderer.renderer.domElement.dataset.framed =
+        String(this.cameraCtrl.keepInView(shown.map((b) => [b.posX, b.posY, b.posZ]), frameDt));
+    } else {
+      delete this.renderer.renderer.domElement.dataset.framed;
+    }
     // The draw count of others: a late sky map bakes outside this loop.
     const { camera, renderer } = this.renderer;
     if (this.frameGate.shouldDraw(this.paused, [renderer.info.render.frame - this.ownFrames,
