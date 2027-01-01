@@ -1099,7 +1099,7 @@ export class PhysicsEngine {
     const total = one.mass + two.mass;
     const mean = (a: number, b: number) => (a * one.mass + b * two.mass) / total;
     const dx = two.posX - one.posX, dz = two.posZ - one.posZ;
-    const r = RING_SUPPLY_RADIUS * this.ringSupply;
+    const r = RING_SUPPLY_RADIUS * Math.min(this.ringSupply, Math.hypot(dx, dz));
     const turn = Math.sign(dx * (two.velZ - one.velZ) - dz * (two.velX - one.velX)) || 1;
     const angle = this.rng() * Math.PI * 2, height = (this.rng() - 0.5) * 0.04 * r;
     const ca = Math.cos(angle), sa = Math.sin(angle), speed = turn * Math.sqrt((this.config.G * total) / r);

@@ -148,7 +148,7 @@ fn ringGas(id: u32) -> Parcel {
   let d = params.holes[1].xyz - params.holes[0].xyz;
   let dv = params.motion[1].xyz - params.motion[0].xyz;
   let turn = select(1.0, -1.0, d.x * dv.z - d.z * dv.x < 0.0);
-  let r = ${RING_SUPPLY_RADIUS} * params.span;
+  let r = ${RING_SUPPLY_RADIUS} * min(params.span, length(d.xz));
   let seed = (id + params.step * params.parcels) * 3u;
   let angle = 6.2831853 * random(seed);
   let radial = vec3f(cos(angle), 0.0, sin(angle));
