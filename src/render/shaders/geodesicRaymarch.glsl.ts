@@ -416,10 +416,14 @@ vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
     float s = (b * e - d) / denom;
     float z = (e - b * d) / denom;
     float az = abs(z) / rs;
-    if (s <= 0.0 || s >= horizonDist || az < 1.2 || az > 70.0) continue;
+    if (s >= horizonDist || az < 1.2 || az > 70.0) continue;
     float side = sign(z);
     float grow = pow(az, 0.57);
     float width = 0.22 * rs * grow;
+    // Only the gas in front of the camera shines. A ray that runs along the column has its closest
+    // point behind the camera and still crosses a part of it, so the share fades, with no edge.
+    float seen = smoothstep(-1.0, 1.0, s * sqrt(denom) / width);
+    if (seen <= 0.0) continue;
     float lateral = dot(w0 + s * rayDir - z * n, normalize(cross(n, rayDir) + 1e-6));
     // The twisted field makes the column wander a little.
     float q = (lateral - 0.12 * width * sin(az * 0.55 - uTime * 0.7 + side * 1.7)) / width;
@@ -432,7 +436,7 @@ vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
                  / ((0.5 * grow + 0.6) * max(sqrt(denom), 0.25));
     float fade = smoothstep(1.2, 5.0, az) * exp(-az / 24.0);
     vec3 color = mix(vec3(0.80, 0.90, 1.0), vec3(0.16, 0.36, 1.0), smoothstep(2.0, 20.0, az));
-    vec3 glow = color * column * fade * beam * (0.25 + 1.9 * smoothstep(0.42, 0.8, knot)) * uJet[i] * 0.3;
+    vec3 glow = color * column * fade * beam * (0.25 + 1.9 * smoothstep(0.42, 0.8, knot)) * uJet[i] * seen * 0.3;
     // Gas in the disk plane dims what lies beyond it.
     float plane = abs(b) > 1e-4 ? -e / b : -1.0;
     if (plane > 0.0 && s > plane) glow *= mix(1.0, transmittance, 0.85);

@@ -43,6 +43,10 @@ const RAY_PIXEL_BUDGET = 900_000;
 const SCREEN_PIXEL_BUDGET = 3_000_000;
 const RIPPLE_SECONDS = 3.5;
 
+/** Screen brightness per unit of the engine's jet power: one linear gain, zero stays zero.
+ *  A display choice. */
+const JET_GLOW = 20;
+
 export class RelativisticRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera: THREE.PerspectiveCamera;
@@ -841,9 +845,7 @@ export class RelativisticRenderer {
           const merger = engine.lastMerger;
           this.ringdown.setComponent(bhCount, merger && merger.hole === b.id
             ? 0.3 * ringdown(b.radius, engine.config.c, engine.simTime - merger.time) : 0);
-          // Jet power follows the accretion that feeds it.
-          this.jetPower[bhCount] = (0.3 + 1.8 * engine.config.viscosityAlpha) * this.settings.diskDensity
-            + 0.5 * b.flareEnergy;
+          this.jetPower[bhCount] = JET_GLOW * engine.jetPower(b.id);
           bhCount++;
         }
       } else if (bodyMeshIdx < MAX_STARS_PLANETS) {
@@ -914,7 +916,6 @@ export class RelativisticRenderer {
     else this.invalidateDiskGas();
     // Pressure holds a disk up: H / r = c_s / v_K, and c_s grows as sqrt(T).
     p1u.uDiskThickness.value = this.settings.diskThickness * Math.sqrt(this.settings.diskTemperature);
-    if (bhCount === 1) this.jetPower[0] *= this.diskMassFactor;
     // A lone hole lights a planet only as much as it has gas, known only now.
     if (bhCount === 1 && this.diskLight >= 0) {
       this.lightPower.setComponent(this.diskLight, Math.min(1, this.settings.diskDensity * this.diskMassFactor));
