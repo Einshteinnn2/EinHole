@@ -80,6 +80,19 @@ function holePull(G: number, rs: number, r: number): number {
   return r < 3 * rs ? G / (4 * rs * rs * r) : G / (r * (r - rs) ** 2);
 }
 
+/** Blandford-Znajek jet power over the rest-mass inflow, for a disk that holds as much magnetic
+ *  flux as it can (Tchekhovskoy et al. 2010, eq. for P(Omega_H); 2011, flux phi = 50). */
+export function jetEfficiency(spin: number): number {
+  const a = Math.min(Math.abs(spin), 1);
+  const w = a / (2 * (1 + Math.sqrt(1 - a * a))); // horizon rotation, Omega_H r_g / c
+  // kappa = 0.05 (field shape, Tchekhovskoy 2010), phi = 50.
+  return 0.05 / (4 * Math.PI) * 50 ** 2 * w * w * (1 + 1.38 * w * w - 9.2 * w ** 4);
+}
+
+/** Seconds of scene time over which the inflow into a hole is averaged. Our choice: long against
+ *  the arrival of single parcels, short against the draining of a disk. */
+const INFLOW_TIME = 5;
+
 /** Roche lobe radius of a star with q = its mass / companion mass, per separation. */
 function rocheLobe(q: number): number {
   const k = Math.cbrt(q);
@@ -141,6 +154,8 @@ export class PhysicsEngine {
   private readonly holes: MassiveBody[] = [];
   private readonly tidal: number[] = [];
   private bulkElapsed = 0;
+  /** Per hole id: gas swallowed in this step, and the averaged inflow rate. */
+  private readonly inflow = new Map<number, { eaten: number; rate: number }>();
   private readonly gas: GasGravity;
   private readonly collisions: GasCollisions;
   // The reaction shares the exact same kick interval as the gas.
@@ -166,6 +181,7 @@ export class PhysicsEngine {
     this.bodies.length = 0;
     this.particles.clear();
     this.bulkElapsed = 0;
+    this.inflow.clear();
     this.tidal.length = 0;
     this.mergers = 0;
     this.lastMerger = null;
@@ -403,6 +419,10 @@ export class PhysicsEngine {
       this.kickGas(halfDt * this.gasStride);
     }
 
+    for (const fed of this.inflow.values()) {
+      fed.rate += (fed.eaten - fed.rate * dt) / INFLOW_TIME;
+      fed.eaten = 0;
+    }
     this.simTime += dt;
     this.stepCount++;
   }
@@ -661,6 +681,13 @@ export class PhysicsEngine {
     this.absorbedTotal++;
   }
 
+  /** Jet power of a hole: its spin energy tapped by the gas that falls in now. No inflow, no jet. */
+  jetPower(holeId: number): number {
+    const bh = this.bodies.find((b) => b.id === holeId && b.active && b.kind === 'black_hole');
+    const rate = this.inflow.get(holeId)?.rate ?? 0;
+    return bh ? jetEfficiency(bh.spin) * rate * this.config.c ** 2 : 0;
+  }
+
   /**
    * Let debris older than maxAge fall into the nearest hole, conserving mass and
    * momentum. Ages are staggered so one stream does not vanish in one frame.
@@ -765,6 +792,9 @@ export class PhysicsEngine {
         if (d2 <= limit * limit) {
           const pm = p.mass[i];
           this.accrete(bh, pm, vx, vy, vz);
+          let fed = this.inflow.get(bh.id);
+          if (!fed) this.inflow.set(bh.id, fed = { eaten: 0, rate: 0 });
+          fed.eaten += pm;
           swallowed = true;
           if (enableAccretionFeed && !(flags[i] & PARTICLE_FLAG_TIDAL)) {
             this.respawnInAccretionStream(i, bh);
