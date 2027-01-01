@@ -31,6 +31,13 @@ describe('what the gas layer hands the graphics card', () => {
     expect(gas.load.mock.calls.map(([data]) => data.length / GAS_STRIDE)).toEqual([100_000, 50_000]);
   });
 
+  it('no gas is left over a scene without holes', async () => {
+    const { layer, engine } = await start(25_000);
+    expect(layer.frame(engine, {} as never, [])).toBe(true);
+    engine.bodies.length = 0;
+    expect(layer.frame(engine, {} as never, [])).toBe(false);
+  });
+
   it('the particle slider, the disk feed switch and each disk axis turned with the spin', async () => {
     const { gas, layer, engine } = await start(40_000);
     const holes = engine.bodies.filter((b) => b.kind === 'black_hole');

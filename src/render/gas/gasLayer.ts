@@ -46,6 +46,8 @@ export class GasLayer {
     const gas = this.gas;
     if (!gas) return false;
     const holes = engine.bodies.filter((b) => b.active && b.kind === 'black_hole');
+    // A scene without holes keeps no gas from the scene before; the speed verdict stays.
+    if (!holes.length) this.seeded.clear();
     // Drawn time: the holes are shown ahead of the last physics step.
     const time = engine.simTime + engine.frameLag;
     // A new hole brings new gas; a reloaded scene restarts the clock; the
