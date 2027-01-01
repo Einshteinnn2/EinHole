@@ -212,7 +212,7 @@ export function loadScenePreset(
     const speed = Math.sqrt((engine.config.G * total) / a);
     const star = (name: string, mass: number, radius: number, side: number, colorTemp: number) => engine.addBody({
       name, kind: 'star', mass, radius, posX: side * a, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: side * speed,
-      colorTemp, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 0, diskOuterMul: 0, spin: 0,
+      colorTemp, diskNormalX: 0, diskNormalY: -1, diskNormalZ: 0, diskInnerMul: 0, diskOuterMul: 0, spin: 0,
     });
     star('Algol A', mA, a * 2.73 / 13.3, -mB / total, 12500);
     star('Algol B', mB, lobe * 1.01, mA / total, 4900);

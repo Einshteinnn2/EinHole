@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from './engine.ts';
+import type { MassiveBody as Body } from './types.ts';
 import { loadScenePreset } from '../scenes/presets.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
 
@@ -52,18 +53,41 @@ describe('Algol scene', () => {
 });
 
 describe('a star added near a star', () => {
-  /** Relative energy per unit mass of a body placed `off` beside the heavy star with a drag. */
-  function energy(off: number, drag: number) {
-    const { engine, heavy } = algol();
-    const x = heavy.posX, y = heavy.posY + off, z = heavy.posZ;
-    const [vx, vy, vz] = engine.launchVelocity(x, y, z, drag, 0, 0);
-    return ((vx - heavy.velX) ** 2 + (vy - heavy.velY) ** 2 + (vz - heavy.velZ) ** 2) / 2
-      - engine.config.G * heavy.mass / off;
+  type V = [number, number, number];
+  /** Relative energy and angular momentum about `centre` of a body placed at `at` with a drag. */
+  function orbit(at: (a: Body, b: Body) => V, centre: 'heavy' | 'pair', drag = 0) {
+    const { engine, heavy, light } = algol();
+    const total = heavy.mass + light.mass;
+    const c = (k: 'posX' | 'posY' | 'posZ' | 'velX' | 'velY' | 'velZ') => centre === 'heavy' ? heavy[k]
+      : (heavy.mass * heavy[k] + light.mass * light[k]) / total;
+    const [x, y, z] = at(heavy, light);
+    const [vx, vy, vz] = engine.launchVelocity(x, y, z, 0, 0, drag);
+    const rx = x - c('posX'), ry = y - c('posY'), rz = z - c('posZ');
+    const ux = vx - c('velX'), uy = vy - c('velY'), uz = vz - c('velZ');
+    const gm = engine.config.G * (centre === 'heavy' ? heavy.mass : total);
+    const energy = (ux * ux + uy * uy + uz * uz) / 2 - gm / Math.hypot(rx, ry, rz);
+    // The binary turns with r x v along -y, so a prograde orbit has the same sign.
+    return { energy, spin: rz * ux - rx * uz, circular: -gm / (2 * Math.hypot(rx, ry, rz)) };
   }
+  const near = (a: Body): V => [a.posX - 1.6, a.posY, a.posZ];
+  const far = (): V => [20, 0, 3];
 
-  it('is bound after a tap or a gentle drag and free after a hard one', () => {
-    expect(energy(1.6, 0)).toBeLessThan(0);
-    expect(energy(1.6, 0.4)).toBeLessThan(0);
-    expect(energy(1.6, 3)).toBeGreaterThan(0);
+  it('orbits the heavy star inside its lobe, the way the binary turns', () => {
+    const tap = orbit(near, 'heavy');
+    expect(tap.energy / tap.circular).toBeCloseTo(1, 2);
+    expect(tap.spin).toBeLessThan(0);
+    expect(orbit(near, 'heavy', 0.4).energy).toBeLessThan(0);
+    expect(orbit(near, 'heavy', 3).energy).toBeGreaterThan(0);
+  });
+
+  it('orbits the pair as a whole far from both stars', () => {
+    const tap = orbit(far, 'pair');
+    expect(tap.energy / tap.circular).toBeCloseTo(1, 2);
+    expect(tap.spin).toBeLessThan(0);
+  });
+
+  it('does not give the heavy star to a body beside the light one', () => {
+    const tap = orbit((_, b) => [b.posX + 1.4, b.posY, b.posZ], 'pair');
+    expect(tap.energy / tap.circular).toBeCloseTo(1, 2);
   });
 });
