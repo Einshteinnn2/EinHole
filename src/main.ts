@@ -224,6 +224,7 @@ class EinHoleApp {
     this.currentSceneId = id;
     this.focusedBody = null;
     this.newcomer = null;
+    this.hud.liftSpeedCap();
     const { config } = this.engine;
     const sameScene = this.regimeScene === id;
     const gravitationalWaves = config.enableGravitationalWaves;
@@ -271,7 +272,8 @@ class EinHoleApp {
   /** Orbits of a pair take minutes at 0.35x. Speed up on the visible slider. */
   private speedUp(to: number): void {
     const { config } = this.engine;
-    if (config.timeScale >= to) return;
+    if (this.hud.chosenSpeed >= to) return;
+    this.hud.liftSpeedCap();
     const from = this.speedUpFrom?.to === config.timeScale ? this.speedUpFrom.from : config.timeScale;
     this.speedUpFrom = { from, to };
     config.timeScale = to;
@@ -280,6 +282,7 @@ class EinHoleApp {
 
   /** Every setting back to its default, on the running scene. */
   private resetSettings(): void {
+    this.hud.liftSpeedCap();
     const { config } = this.engine;
     this.engine.scaleGasMass(this.densityUnit / this.renderer.settings.diskDensity);
     this.densityUnit = 1;
