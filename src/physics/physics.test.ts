@@ -4,7 +4,7 @@ import { ParticlePool } from './particlePool.ts';
 import { createSeededRng, PhysicsEngine } from './engine.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
 import { addDiskAround, loadScenePreset, spawnInfallingStar } from '../scenes/presets.ts';
-import { circularOrbitalSpeed, RETURN_TARGET_RADIUS, SCENE_RADIUS, schwarzschildRadius } from './types.ts';
+import { circularOrbitalSpeed, SCENE_RADIUS, schwarzschildRadius } from './types.ts';
 
 describe('EinHole Physics Core — Gate 1 Numerical Verification', () => {
   it('1. Binary orbit (2 massive bodies, 10,000 steps): |dE/E0| < 1e-4, |dP| < 1e-10, stable orbit', () => {
@@ -545,20 +545,13 @@ describe('Gas, recoil and world boundary', () => {
     expect(engine.computeMetrics().momentumX).toBeCloseTo(initial.momentumX, 9);
   });
 
-  it('keeps externally supplied gas and new tidal tips inside the wall', () => {
+  it('feeds and strips beyond the edge of the scene as inside it', () => {
     const engine = new PhysicsEngine({ enableAccretionFeed: true }, 20);
     const p = engine.particles;
-    const verifyWall = () => {
-      for (let i = 0; i < p.count; i++) {
-        if (p.flags[i] & PARTICLE_FLAG_ALIVE) {
-          expect(Math.hypot(p.posX[i], p.posY[i], p.posZ[i])).toBeLessThanOrEqual(SCENE_RADIUS);
-        }
-      }
-    };
     loadScenePreset(engine, 'gargantua', 20);
     const [bh, star] = engine.bodies;
     star.active = false;
-    bh.posX = SCENE_RADIUS - 1;
+    bh.posX = SCENE_RADIUS + 50;
     bh.posY = bh.posZ = bh.velX = bh.velY = bh.velZ = 0;
     p.clear();
     for (let i = 0; i < 10; i++) p.setParticle(i, bh.posX, 0, 0, 0, 0, 0, 3500, 0.01);
@@ -567,55 +560,17 @@ describe('Gas, recoil and world boundary', () => {
     expect(engine.absorbedTotal).toBe(10);
     expect(p.aliveCount).toBeGreaterThan(0);
     expect(engine.suppliedMass).toBeCloseTo(p.aliveCount * 0.01, 6);
-    verifyWall();
 
     p.clear();
     star.active = true;
-    star.posX = SCENE_RADIUS - 0.1;
+    star.posX = SCENE_RADIUS + 50;
     star.posY = star.posZ = star.velX = star.velY = star.velZ = 0;
     bh.posX = star.posX - 12;
     engine.initializeState();
     engine.step(engine.config.fixedDt);
     expect(p.aliveCount).toBe(2);
-    verifyWall();
   });
 
-  it('returns bodies and gas with the same speed toward varied seeded inner targets', () => {
-    const engine = new PhysicsEngine({ G: 0 });
-    const run = (seed: number) => {
-      loadScenePreset(engine, 'gargantua', 2000);
-      const star = engine.bodies[1];
-      engine.reset(seed);
-      // Small and beside the parcel: a parcel inside a star stays in it.
-      const body = engine.addBody({ ...star, radius: 0.01, posX: SCENE_RADIUS - 0.1, posY: 0, posZ: 0,
-        velX: 3, velY: 4, velZ: 0 })!;
-      const p = engine.particles;
-      p.setParticle(0, SCENE_RADIUS - 0.1, 0.05, 0, 3, 4, 0, 3500, 0.01);
-      p.setParticle(1, SCENE_RADIUS, 0, 0, -5, 0, 0, 3500, 0.02);
-      engine.step(0.1);
-      expect(p.velX[1]).toBe(-5);
-      expect(p.aliveCount).toBe(2);
-      expect(body.active).toBe(true);
-      expect(body.mass).toBe(star.mass);
-      expect(p.mass[0]).toBeCloseTo(0.01);
-      expect(engine.absorbedTotal).toBe(0);
-      for (const [x, y, z, vx, vy, vz] of [
-        [body.posX, body.posY, body.posZ, body.velX, body.velY, body.velZ],
-        [p.posX[0], p.posY[0], p.posZ[0], p.velX[0], p.velY[0], p.velZ[0]],
-      ]) {
-        expect(Math.hypot(vx, vy, vz)).toBeCloseTo(5, 5);
-        expect(Math.hypot(x, y, z)).toBeLessThan(SCENE_RADIUS);
-        expect(x).toBeGreaterThan(SCENE_RADIUS - 1);
-        expect(x * vx + y * vy + z * vz).toBeLessThan(0);
-        const miss = Math.hypot(y * vz - z * vy, z * vx - x * vz, x * vy - y * vx) / 5;
-        expect(miss).toBeLessThanOrEqual(RETURN_TARGET_RADIUS);
-        expect(miss).toBeGreaterThan(0);
-      }
-      return [body.velY, p.velY[0]];
-    };
-    expect(run(17)).toEqual(run(17));
-    expect(run(17)).not.toEqual(run(18));
-  });
 });
 
 describe('recurring infall', () => {
