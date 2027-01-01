@@ -495,9 +495,6 @@ export class RelativisticRenderer {
     this.quadMesh.material = previous;
     bake.dispose();
     this.pass1Material.uniforms.uSky.value = this.skyTarget.texture;
-    // The maps (40 MB on the card) are read only here. Three uploads them again
-    // if a lost context asks for a new bake.
-    if (this.skyMaps.every((map) => map.image)) this.skyMaps.forEach((map) => map.dispose());
   }
 
   /** Lights that ignite, swell and die at random places on the wall. */
@@ -943,13 +940,12 @@ export class RelativisticRenderer {
       this.particleVelocity[i3 + 1] = p.velY[i];
       this.particleVelocity[i3 + 2] = p.velZ[i];
     }
+    this.particleVelAttr.needsUpdate = true;
+
     this.particleGeometry.setDrawRange(0, count);
-    // Upload the parcels in use, not the whole pool.
-    for (const attr of [this.particlePosAttr, this.particleVelAttr, this.particleGasAttr, this.particleFlagAttr]) {
-      attr.clearUpdateRanges();
-      attr.addUpdateRange(0, count * attr.itemSize);
-      attr.needsUpdate = true;
-    }
+    this.particlePosAttr.needsUpdate = true;
+    this.particleGasAttr.needsUpdate = true;
+    this.particleFlagAttr.needsUpdate = true;
 
     const p2u = this.particleMaterial.uniforms;
     p2u.uCamPos.value.copy(this.camera.position);
