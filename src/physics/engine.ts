@@ -118,6 +118,8 @@ function holePotential(G: number, rs: number, r: number): number {
 
 /** A drag shorter than this share of the distance is a tap: a finger that trembles. */
 const TAP_DRAG = 0.12;
+// A tap between the Roche limit and this many tidal radii sends a star in to be torn.
+const TAP_PLUNGE_REACH = 5;
 
 /** Unit vector along the orbit that turns with the hole's disk. Null above its pole. */
 function progradeTangent(hole: MassiveBody, rx: number, ry: number, rz: number): [number, number, number] | null {
@@ -1175,7 +1177,8 @@ export class PhysicsEngine {
             star.velX + wy * sz - wz * sy + cx,
             star.velY + wz * sx - wx * sz + cy,
             star.velZ + wx * sy - wy * sx + cz,
-            Math.min(18000, star.colorTemp * 1.35),
+            // Nothing has heated the gas yet: it leaves at the surface temperature.
+            star.colorTemp,
             mass,
             PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL
           );
@@ -1265,10 +1268,12 @@ export class PhysicsEngine {
   /**
    * Velocity of a thrown body. The drag sets speed in units of the circular
    * orbit: a drag half as long as the distance gives an orbit. A tap gives the
-   * prograde circular orbit. Far outside a pair of holes the orbit is around both.
+   * prograde circular orbit. A star tapped near a hole, outside its Roche limit,
+   * starts at the far point of an ellipse that dips just inside the tidal radius.
+   * Far outside a pair of holes the orbit is around both.
    */
   launchVelocity(x: number, y: number, z: number, dx: number, dy: number, dz: number,
-    holeMass = 0): [number, number, number] {
+    holeMass = 0, star?: { mass: number; radius: number }): [number, number, number] {
     const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
     const gap = (h: MassiveBody) => Math.hypot(h.posX - x, h.posY - y, h.posZ - z);
     const stars = holeMass > 0 ? [] : this.bodies.filter((b) => b.active && b.kind === 'star' && b.mass > 0);
@@ -1303,7 +1308,19 @@ export class PhysicsEngine {
       // A body left at rest has no angular momentum and falls straight in.
       const main = local ? owner : centres.reduce((a, h) => (h.mass > a.mass ? h : a));
       const t = progradeTangent(main, x - c[0], y - c[1], z - c[2]);
-      if (t) return [c[3] + t[0] * circular, c[4] + t[1] * circular, c[5] + t[2] * circular];
+      let speed = circular;
+      if (star && !host && local && owner.kind === 'black_hole') {
+        const rt = star.radius * Math.cbrt(owner.mass / star.mass);
+        // The same depth as the scene's own infalling star (presets.ts).
+        const rp = 0.93 * rt;
+        // Only a pericentre outside the plunge limit 4GM/c^2 can be passed.
+        if (rp > 2 * owner.radius && r > 2.44 * rt && r <= TAP_PLUNGE_REACH * rt) {
+          // The ellipse in the potential the engine integrates, from r to its pericentre rp.
+          const phi = (at: number) => holePotential(this.config.G * (owner.mass + star.mass), owner.radius, at);
+          speed = Math.sqrt(2 * (phi(r) - phi(rp)) / (1 / rp ** 2 - 1 / r ** 2)) / r;
+        }
+      }
+      if (t) return [c[3] + t[0] * speed, c[4] + t[1] * speed, c[5] + t[2] * speed];
     }
     const k = drag > 0 ? circular * Math.min(1.8, (2 * drag) / r) / drag : 0;
     return [c[3] + dx * k, c[4] + dy * k, c[5] + dz * k];
