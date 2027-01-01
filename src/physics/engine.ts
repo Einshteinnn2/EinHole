@@ -209,8 +209,9 @@ export class PhysicsEngine {
     // every outer kick aligned with a full inner step.
     const n = this.particles.count;
     const disk = this.bodies.length > 0;
-    this.pairStride = !disk || n <= 4096 ? 1 : n <= 16384 ? 4 : 6;
     this.gasStride = n <= 256 ? 1 : !disk ? 6 : n <= 16384 ? 24 : 30;
+    // Without bodies only the gas kick changes a velocity, so waiting for it costs no accuracy.
+    this.pairStride = n <= 4096 ? 1 : !disk ? this.gasStride : n <= 16384 ? 4 : 6;
     this.gasPhase = 0;
     this.computeParticleAccelerations();
     if (this.particles.count) this.gas.compute(this.particles, this.config.G, this.config.softening);
