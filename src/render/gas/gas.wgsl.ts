@@ -164,7 +164,6 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
   parcels[id.x] = p;
 }`;
 
-/** Parcels as short streaks along their motion, summed in linear light. */
 /** Doppler factor of gas with velocity beta (in c), seen along `sight`, faded in by strength. */
 export const SEEN_SHIFT = /* wgsl */ `
 fn seenShift(beta: vec3f, sight: vec3f, strength: f32) -> f32 {
@@ -173,6 +172,7 @@ fn seenShift(beta: vec3f, sight: vec3f, strength: f32) -> f32 {
   return clamp(doppler, 0.6, 1.25);
 }`;
 
+/** Parcels as short streaks along their motion, summed in linear light. */
 export const DRAW = /* wgsl */ `
 struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
 struct View {
