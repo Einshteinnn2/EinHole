@@ -5,7 +5,6 @@ import {
   MAX_MASSIVE_BODIES,
   MAX_PARTICLES,
   SCENE_RADIUS,
-  RETURN_TARGET_RADIUS,
   circularOrbitalSpeed,
   schwarzschildRadius,
 } from './types.ts';
@@ -154,6 +153,8 @@ export class PhysicsEngine {
   private readonly holes: MassiveBody[] = [];
   private readonly tidal: number[] = [];
   private bulkElapsed = 0;
+  /** Valid only while one step or one flush runs: anything may change in between. */
+  private system = { fresh: false, mass: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
   /** Per hole id: gas swallowed in this step, and the averaged inflow rate. */
   private readonly inflow = new Map<number, { eaten: number; rate: number }>();
   /** Per hole id: the last disk inflow and the step that measured it. */
@@ -205,8 +206,14 @@ export class PhysicsEngine {
     }
   ): MassiveBody | null {
     if (!(Math.hypot(partial.posX, partial.posY, partial.posZ) <= SCENE_RADIUS)) return null;
-    const free = this.bodies.findIndex(b => !b.active);
-    if (free < 0 && this.bodies.length >= MAX_MASSIVE_BODIES) return null;
+    let free = this.bodies.findIndex(b => !b.active);
+    if (free < 0 && this.bodies.length >= MAX_MASSIVE_BODIES) {
+      // Only a body that left for good gives up its slot, and only when one is needed.
+      this.system.fresh = false;
+      free = this.bodies.findIndex(
+        b => this.leftForGood(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b));
+      if (free < 0) return null;
+    }
     const radius =
       partial.kind === 'black_hole'
         ? schwarzschildRadius(partial.mass, this.config.G, this.config.c)
@@ -241,7 +248,10 @@ export class PhysicsEngine {
       active: true,
     };
     if (free < 0) this.bodies.push(body);
-    else this.bodies[free] = body;
+    else {
+      this.bodies[free].active = false;
+      this.bodies[free] = body;
+    }
     this.energyInitialized = false;
     return body;
   }
@@ -339,6 +349,7 @@ export class PhysicsEngine {
    * Single symplectic KDK Leapfrog (Velocity Verlet) step.
    */
   step(dt: number): void {
+    this.system.fresh = false;
     if (!this.energyInitialized) {
       this.initializeState();
     }
@@ -367,12 +378,6 @@ export class PhysicsEngine {
       b.posY += b.velY * dt;
       b.posZ += b.velZ * dt;
 
-      const r2 = b.posX ** 2 + b.posY ** 2 + b.posZ ** 2;
-      if (r2 >= SCENE_RADIUS ** 2) {
-        const hit = this.returnInward(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, dt);
-        b.posX = hit.x; b.posY = hit.y; b.posZ = hit.z;
-        b.velX = hit.vx; b.velY = hit.vy; b.velZ = hit.vz;
-      }
       if (b.flareEnergy > 0) {
         b.flareEnergy = Math.max(0, b.flareEnergy - dt * 0.65);
       }
@@ -654,31 +659,68 @@ export class PhysicsEngine {
     }
   }
 
-  /** Boundary impulse only. Aim at a uniformly sampled point in an inner ball. */
-  private returnInward(x: number, y: number, z: number, vx: number, vy: number, vz: number, dt: number) {
-    const speed = Math.hypot(vx, vy, vz);
-    const dot = x * vx + y * vy + z * vz;
-    if (dot <= 0 || !speed) return { x, y, z, vx, vy, vz };
-    const excess = x * x + y * y + z * z - SCENE_RADIUS ** 2;
-    const root = Math.sqrt(Math.max(0, dot * dot - speed * speed * excess));
-    const remaining = Math.min(dt, excess / (dot + root));
-    x -= remaining * vx;
-    y -= remaining * vy;
-    z -= remaining * vz;
-    const r = RETURN_TARGET_RADIUS * Math.cbrt(this.rng());
-    const azimuth = 2 * Math.PI * this.rng();
-    const latitude = 2 * this.rng() - 1;
-    const planar = r * Math.sqrt(1 - latitude * latitude);
-    const dx = planar * Math.cos(azimuth) - x;
-    const dy = r * latitude - y;
-    const dz = planar * Math.sin(azimuth) - z;
-    const scale = speed / Math.hypot(dx, dy, dz);
-    vx = dx * scale;
-    vy = dy * scale;
-    vz = dz * scale;
-    // Limit extreme overshoot to the inward leg of the chord.
-    const t = Math.min(remaining, 0.9 * SCENE_RADIUS / speed);
-    return { x: x + t * vx, y: y + t * vy, z: z + t * vz, vx, vy, vz };
+  /** A body that will never return to the scene. */
+  goneForGood(b: MassiveBody) {
+    this.system.fresh = false;
+    return this.leftForGood(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b);
+  }
+
+  /** Outside the scene and unbound: it never comes back. Nothing is ever turned back. */
+  private leftForGood(x: number, y: number, z: number, vx: number, vy: number, vz: number, own?: MassiveBody) {
+    return x * x + y * y + z * z >= SCENE_RADIUS ** 2 && this.unbound(x, y, z, vx, vy, vz, own);
+  }
+
+  /**
+   * Moving away with escape energy, both about the centre of mass of everything
+   * in the scene and relative to every body that could hold it.
+   */
+  private unbound(x: number, y: number, z: number, vx: number, vy: number, vz: number, own?: MassiveBody) {
+    const s = this.systemNow();
+    const m = own?.mass ?? 0;
+    const rest = s.mass - m;
+    // A body that is the whole system has nothing to escape from.
+    if (rest <= s.mass * 1e-9) return false;
+    const dx = x - s.x, dy = y - s.y, dz = z - s.z;
+    const ux = vx - s.vx, uy = vy - s.vy, uz = vz - s.vz;
+    // Two bodies about their common centre: v²/2 > G (M − m)³ / (M² r).
+    const pull = this.config.G * rest ** 3 / (s.mass ** 2 * Math.hypot(dx, dy, dz));
+    if (dx * ux + dy * uy + dz * uz <= 0 || ux * ux + uy * uy + uz * uz <= 2 * pull) return false;
+    return !this.bodies.some((o) => {
+      if (!o.active || o === own) return false;
+      const wx = vx - o.velX, wy = vy - o.velY, wz = vz - o.velZ;
+      const d = Math.hypot(x - o.posX, y - o.posY, z - o.posZ);
+      // The same law as the motion: Paczynski-Wiita between a hole and anything else.
+      const hole = o.kind === 'black_hole', G = this.config.G;
+      const depth = this.config.usePaczynskiWiita && hole !== (own?.kind === 'black_hole')
+        ? -holePotential(G, o.radius, d) : G / d;
+      return wx * wx + wy * wy + wz * wz <= 2 * (o.mass + m) * depth;
+    });
+  }
+
+  /** Mass, centre and mean velocity of bodies and gas; summed only when something is outside. */
+  private systemNow() {
+    const s = this.system;
+    if (s.fresh) return s;
+    s.fresh = true;
+    s.mass = s.x = s.y = s.z = s.vx = s.vy = s.vz = 0;
+    const add = (m: number, x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
+      s.mass += m;
+      s.x += m * x; s.y += m * y; s.z += m * z;
+      s.vx += m * vx; s.vy += m * vy; s.vz += m * vz;
+    };
+    for (const b of this.bodies) {
+      if (b.active) add(b.mass, b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ);
+    }
+    const p = this.particles;
+    for (let i = 0; i < p.count; i++) {
+      if (p.flags[i] & PARTICLE_FLAG_ALIVE) {
+        add(p.mass[i], p.posX[i], p.posY[i], p.posZ[i], p.velX[i], p.velY[i], p.velZ[i]);
+      }
+    }
+    const inverse = s.mass > 0 ? 1 / s.mass : 0;
+    s.x *= inverse; s.y *= inverse; s.z *= inverse;
+    s.vx *= inverse; s.vy *= inverse; s.vz *= inverse;
+    return s;
   }
 
   /** Mass and momentum of a parcel pass to the body that it falls on. */
@@ -769,20 +811,16 @@ export class PhysicsEngine {
 
   /** Finish pending inertial motion before an input changes the state. */
   flushBulkDrift(): void {
+    this.system.fresh = false;
     const dt = this.bulkElapsed;
     if (!dt) return;
     const { count, flags, posX, posY, posZ, velX, velY, velZ, age } = this.particles;
     for (let i = 0; i < count; i++) {
       if (!(flags[i] & PARTICLE_FLAG_ALIVE) || flags[i] & PARTICLE_FLAG_TIDAL) continue;
       const x = posX[i] + dt * velX[i], y = posY[i] + dt * velY[i], z = posZ[i] + dt * velZ[i];
-      if (x * x + y * y + z * z >= SCENE_RADIUS ** 2) {
-        const hit = this.returnInward(x, y, z, velX[i], velY[i], velZ[i], dt);
-        posX[i] = hit.x; posY[i] = hit.y; posZ[i] = hit.z;
-        velX[i] = hit.vx; velY[i] = hit.vy; velZ[i] = hit.vz;
-      } else {
-        posX[i] = x; posY[i] = y; posZ[i] = z;
-      }
+      posX[i] = x; posY[i] = y; posZ[i] = z;
       age[i] += dt;
+      if (this.leftForGood(x, y, z, velX[i], velY[i], velZ[i])) this.particles.kill(i);
     }
     this.bulkElapsed = 0;
   }
@@ -827,16 +865,14 @@ export class PhysicsEngine {
       let x = posX[i] + drift * vx;
       let y = posY[i] + drift * vy;
       let z = posZ[i] + drift * vz;
-      const r2 = x * x + y * y + z * z;
-      if (r2 >= SCENE_RADIUS * SCENE_RADIUS) {
-        const hit = this.returnInward(x, y, z, vx, vy, vz, drift);
-        x = hit.x; y = hit.y; z = hit.z;
-        vx = velX[i] = hit.vx; vy = velY[i] = hit.vy; vz = velZ[i] = hit.vz;
-      }
       posX[i] = x;
       posY[i] = y;
       posZ[i] = z;
       p.age[i] += drift;
+      if (this.leftForGood(x, y, z, vx, vy, vz)) {
+        p.kill(i);
+        continue;
+      }
       let proximity = 0;
       let owner: MassiveBody | null = null;
       let pull = 0;
@@ -1052,24 +1088,14 @@ export class PhysicsEngine {
     const ty = (-sa * t1y + ca * t2y) * dir;
     const tz = (-sa * t1z + ca * t2z) * dir;
 
-    // At the world wall, try the opposite orbital phase. If the disk is
-    // tangent to the wall, decline the external supply for this capture.
     const p = this.particles;
-    const fits = (sign: number) => Math.hypot(
-      bh.posX + sign * rx, bh.posY + sign * ry, bh.posZ + sign * rz
-    ) < SCENE_RADIUS - 1e-4;
-    const side = fits(1) ? 1 : -1;
-    if (side < 0 && !fits(side)) {
-      p.kill(index);
-      return;
-    }
     this.suppliedMass += p.mass[index];
-    p.posX[index] = bh.posX + side * rx;
-    p.posY[index] = bh.posY + side * ry;
-    p.posZ[index] = bh.posZ + side * rz;
-    p.velX[index] = bh.velX + side * tx * speed * (0.97 + this.rng() * 0.06);
-    p.velY[index] = bh.velY + side * ty * speed * (0.97 + this.rng() * 0.06);
-    p.velZ[index] = bh.velZ + side * tz * speed * (0.97 + this.rng() * 0.06);
+    p.posX[index] = bh.posX + rx;
+    p.posY[index] = bh.posY + ry;
+    p.posZ[index] = bh.posZ + rz;
+    p.velX[index] = bh.velX + tx * speed * (0.97 + this.rng() * 0.06);
+    p.velY[index] = bh.velY + ty * speed * (0.97 + this.rng() * 0.06);
+    p.velZ[index] = bh.velZ + tz * speed * (0.97 + this.rng() * 0.06);
     p.accX[index] = 0;
     p.accY[index] = 0;
     p.accZ[index] = 0;
@@ -1148,17 +1174,13 @@ export class PhysicsEngine {
       // A lobe never empties the star in one step: its recoil needs mass left behind.
       const mass = Math.fround(star.mass * Math.min(fraction, sides.length === 1 ? 0.5 : 1) / (sides.length * pairs));
       if (mass <= 0) continue;
-      // Keep the mirrored tips inside the wall. Reserve a Float32 rounding
-      // margin when the star itself grazes the boundary.
-      const room = SCENE_RADIUS - 1e-4 - Math.hypot(star.posX, star.posY, star.posZ);
-      if (room <= 0) continue;
       // A torn star sheds from its surface. An offset of R × stretch gave debris up to
       // five times the hole's potential difference across the star. A lobe overflows at
       // the inner Lagrange point (Lubow & Shu 1975), with the speed of sound.
       const lobe = sides.length === 1;
       const reach = lobe ? Math.max(1.001 * star.radius,
         tide.distance * innerPoint(star.mass, tide.source.mass)) : star.radius;
-      const length = Math.min(reach, room);
+      const length = reach;
       const leg = Math.hypot(tide.x, tide.z);
       const ux = leg > 0 ? tide.z / leg : 1;
       const uz = leg > 0 ? -tide.x / leg : 0;
@@ -1594,9 +1616,13 @@ export class PhysicsEngine {
     let x = 0;
     let y = 0;
     let z = 0;
+    this.system.fresh = false;
     for (let i = 0; i < this.bodies.length; i++) {
       const b = this.bodies[i];
-      if (!b.active) continue;
+      // A body flying off for ever must not drag the view off the scene.
+      // Only the lighter side leaves: the hole it flies from keeps the view.
+      if (!b.active || (2 * b.mass < this.systemNow().mass &&
+          this.unbound(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b))) continue;
       totalM += b.mass;
       x += b.posX * b.mass;
       y += b.posY * b.mass;
