@@ -87,8 +87,8 @@ export class HudController {
   private elPresetSelect!: HTMLSelectElement;
   /** The speed the user chose, while a slow device holds the scene below it. */
   private cappedFrom: number | null = null;
-  /** Counts the user's clicks and edits: a file read that one of them overtakes is dropped. */
-  private actions = 0;
+  /** Counts the user's scene and setting choices: a file read that one of them overtakes is dropped. */
+  private choices = 0;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
 
@@ -205,7 +205,11 @@ export class HudController {
     });
 
     this.root.addEventListener('input', () => this.paintRanges());
-    for (const type of ['click', 'input']) this.root.addEventListener(type, () => { this.actions++; }, { capture: true });
+    const choose = (event: Event, selector: string) => {
+      if ((event.target as Element).closest(selector)) this.choices++;
+    };
+    this.root.addEventListener('click', (e) => choose(e, '[data-scene], #btn-reset, #btn-defaults, #btn-preset-load'), { capture: true });
+    this.root.addEventListener('input', (e) => choose(e, '.control-row input, .toggle-row input, #ctl-timescale'), { capture: true });
 
     // Time controls
     this.elPauseBtn.addEventListener('click', () => this.setPaused(this.cb.onTogglePause()));
@@ -386,6 +390,8 @@ export class HudController {
     (this.q('#ctl-preset-import') as HTMLInputElement).addEventListener('change', (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (file) void this.importJson(file);
+      // The same file can be chosen again.
+      (e.target as HTMLInputElement).value = '';
     });
   }
 
@@ -729,6 +735,11 @@ export class HudController {
     this.engine.config.timeScale = end;
   }
 
+  /** The speed of the user or the scene, also while a slow device holds it down. */
+  get chosenSpeed(): number {
+    return this.cappedFrom ?? this.engine.config.timeScale;
+  }
+
   /** The cap belongs to the scene that lagged: the next one starts from the chosen speed. */
   liftSpeedCap(): void {
     if (this.cappedFrom !== null) this.engine.config.timeScale = this.cappedFrom;
@@ -815,6 +826,8 @@ export class HudController {
   }
 
   private applyPresetPayload(payload: UserPresetPayload): void {
+    // The preset's speed is the new choice: an older capped one must not come back over it.
+    this.cappedFrom = null;
     // Orbit speeds depend on G and the force law, so they go in before the load.
     Object.assign(this.engine.config, payload.physics);
     Object.assign(this.renderer.settings, payload.render, { horizonScale: 1, diskThickness: 1 });
@@ -863,10 +876,10 @@ export class HudController {
   }
 
   private async importJson(file: File): Promise<void> {
-    const chosenBefore = this.actions;
+    const chosenBefore = ++this.choices;
     try {
       const text = await file.text();
-      if (this.actions !== chosenBefore) return;
+      if (this.choices !== chosenBefore) return;
       const parsed = JSON.parse(text) as UserPresetPayload;
       if (parsed && parsed.sceneId && parsed.render && parsed.physics) {
         this.applyPresetPayload(parsed);

@@ -272,7 +272,8 @@ class EinHoleApp {
   /** Orbits of a pair take minutes at 0.35x. Speed up on the visible slider. */
   private speedUp(to: number): void {
     const { config } = this.engine;
-    if (config.timeScale >= to) return;
+    if (this.hud.chosenSpeed >= to) return;
+    this.hud.liftSpeedCap();
     const from = this.speedUpFrom?.to === config.timeScale ? this.speedUpFrom.from : config.timeScale;
     this.speedUpFrom = { from, to };
     config.timeScale = to;

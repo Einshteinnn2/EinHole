@@ -95,21 +95,32 @@ const move = (id: string, value: string) => page.evaluate(([i, v]) => {
   slider.dispatchEvent(new Event('input', { bubbles: true }));
 }, [id, value] as const);
 
+/** The user picks a preset file; `then` is clicked before the page has read it. */
+const importPreset = (physics: object, then?: string) => page.evaluate(([own, next]) => {
+  const config = (window as unknown as { engine: { config: object } }).engine.config;
+  const file = JSON.stringify({ sceneId: 'binary', particleCount: 2000, physics: { ...config, ...own }, render: {} });
+  const files = new DataTransfer();
+  files.items.add(new File([file], 'preset.json'));
+  const input = document.querySelector<HTMLInputElement>('#ctl-preset-import')!;
+  input.files = files.files;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  if (next) document.querySelector<HTMLElement>(next)!.click();
+}, [physics, then] as const);
+const scene = () => page.evaluate(() => document.querySelector<HTMLElement>('[data-scene][aria-pressed="true"]')!.dataset.scene);
+
+test('an imported file applies, also when a panel is closed meanwhile', async () => {
+  await click('[data-scene="gargantua"]');
+  await importPreset({ G: 2 }, '[data-open="menu"]');
+  await expect.poll(scene, { timeout: 30_000 }).toBe('binary');
+  expect((await speedNow()).G).toBe(2);
+  await click('#btn-defaults');
+}, 120_000);
+
 test('a scene chosen after an import wins over the file that is still being read', async () => {
   await click('[data-scene="gargantua"]');
-  await page.evaluate(() => {
-    const config = (window as unknown as { engine: { config: object } }).engine.config;
-    const file = JSON.stringify({ sceneId: 'binary', particleCount: 2000, physics: { ...config, G: 2 }, render: {} });
-    const files = new DataTransfer();
-    files.items.add(new File([file], 'preset.json'));
-    const input = document.querySelector<HTMLInputElement>('#ctl-preset-import')!;
-    input.files = files.files;
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    // A slow page handles the queued click before the file has been read.
-    document.querySelector<HTMLElement>('[data-scene="cloud"]')!.click();
-  });
+  await importPreset({ G: 2 }, '[data-scene="cloud"]');
   await page.waitForTimeout(1000);
-  expect(await page.evaluate(() => document.querySelector<HTMLElement>('[data-scene][aria-pressed="true"]')!.dataset.scene)).toBe('cloud');
+  expect(await scene()).toBe('cloud');
   expect((await speedNow()).G).toBe(1);
 }, 120_000);
 
@@ -122,6 +133,13 @@ test('a speed the slow device could not reach is still the chosen one in the nex
   await expect.poll(async () => (await speedNow()).timeScale, { timeout: 90_000, interval: 500 }).toBeLessThan(10);
   await click('[data-scene="cloud"]');
   expect((await speedNow()).timeScale).toBe(10);
+  // A preset loaded while the speed is held down brings its own speed, and keeps it.
+  await move('#ctl-timescale', '9');
+  await expect.poll(async () => (await speedNow()).timeScale, { timeout: 90_000, interval: 500 }).toBeLessThan(9);
+  await importPreset({ timeScale: 5 });
+  await expect.poll(scene, { timeout: 30_000 }).toBe('binary');
+  await click('[data-scene="cloud"]');
+  expect((await speedNow()).timeScale).toBe(5);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
 }, 180_000);
 
