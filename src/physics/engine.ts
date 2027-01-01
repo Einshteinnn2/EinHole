@@ -1015,7 +1015,8 @@ export class PhysicsEngine {
       const fraction = disrupted ? 1 : Math.min(1, overflow ** 2 * dt / dynamicalTime);
       // A lobe overflows through its inner point only; a torn star leaves both ways.
       const sides = !disrupted && tide.source.kind !== 'black_hole' ? [1] : [1, -1];
-      const mass = Math.fround(star.mass * fraction / (sides.length * pairs));
+      // A lobe never empties the star in one step: its recoil needs mass left behind.
+      const mass = Math.fround(star.mass * Math.min(fraction, sides.length === 1 ? 0.5 : 1) / (sides.length * pairs));
       if (mass <= 0) continue;
       // Keep the mirrored tips inside the wall. Reserve a Float32 rounding
       // margin when the star itself grazes the boundary.
