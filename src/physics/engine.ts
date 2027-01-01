@@ -80,6 +80,19 @@ function holePull(G: number, rs: number, r: number): number {
   return r < 3 * rs ? G / (4 * rs * rs * r) : G / (r * (r - rs) ** 2);
 }
 
+/** Blandford-Znajek jet power over the rest-mass inflow, for a disk that holds as much magnetic
+ *  flux as it can (Tchekhovskoy et al. 2010, eq. for P(Omega_H); 2011, flux phi = 50). */
+export function jetEfficiency(spin: number): number {
+  const a = Math.min(Math.abs(spin), 1);
+  const w = a / (2 * (1 + Math.sqrt(1 - a * a))); // horizon rotation, Omega_H r_g / c
+  // kappa = 0.05 (field shape, Tchekhovskoy 2010), phi = 50.
+  return 0.05 / (4 * Math.PI) * 50 ** 2 * w * w * (1 + 1.38 * w * w - 9.2 * w ** 4);
+}
+
+/** Seconds of scene time over which the inflow into a hole is averaged. Our choice: long against
+ *  the arrival of single parcels, short against the draining of a disk. */
+const INFLOW_TIME = 5;
+
 /** Roche lobe radius of a star with q = its mass / companion mass, per separation. */
 function rocheLobe(q: number): number {
   const k = Math.cbrt(q);
@@ -141,6 +154,8 @@ export class PhysicsEngine {
   private readonly holes: MassiveBody[] = [];
   private readonly tidal: number[] = [];
   private bulkElapsed = 0;
+  /** Per hole id: gas swallowed in this step, and the averaged inflow rate. */
+  private readonly inflow = new Map<number, { eaten: number; rate: number }>();
   private readonly gas: GasGravity;
   private readonly collisions: GasCollisions;
   // The reaction shares the exact same kick interval as the gas.
@@ -166,6 +181,7 @@ export class PhysicsEngine {
     this.bodies.length = 0;
     this.particles.clear();
     this.bulkElapsed = 0;
+    this.inflow.clear();
     this.tidal.length = 0;
     this.mergers = 0;
     this.lastMerger = null;
@@ -367,6 +383,7 @@ export class PhysicsEngine {
         if (!bh.active || bh.kind !== 'black_hole') continue;
         const d2 = (bh.posX - b.posX) ** 2 + (bh.posY - b.posY) ** 2 + (bh.posZ - b.posZ) ** 2;
         if (d2 <= bh.radius ** 2) {
+          // A body swallowed whole never became a gas flow: it feeds no jet.
           this.accrete(bh, b.mass, b.velX, b.velY, b.velZ);
           b.active = false;
           b.mass = 0;
@@ -403,6 +420,10 @@ export class PhysicsEngine {
       this.kickGas(halfDt * this.gasStride);
     }
 
+    for (const fed of this.inflow.values()) {
+      fed.rate += (fed.eaten - fed.rate * dt) / INFLOW_TIME;
+      fed.eaten = 0;
+    }
     this.simTime += dt;
     this.stepCount++;
   }
@@ -489,6 +510,13 @@ export class PhysicsEngine {
     keep.flareEnergy = 3;
     keep.diskOuterMul = Math.min(keep.diskOuterMul, 5);
     keep.absorbedCount += gone.absorbedCount;
+    // The remnant keeps the gas flows of both holes.
+    const lost = this.inflow.get(gone.id);
+    if (lost) {
+      const fed = this.inflow.get(keep.id);
+      if (fed) { fed.eaten += lost.eaten; fed.rate += lost.rate; } else this.inflow.set(keep.id, lost);
+      this.inflow.delete(gone.id);
+    }
     gone.active = false;
     gone.mass = 0;
     this.mergers++;
@@ -661,6 +689,21 @@ export class PhysicsEngine {
     this.absorbedTotal++;
   }
 
+  /** Gas falls into a hole: the hole gains it and its inflow, which powers the jet, counts it. */
+  private swallowGas(bh: MassiveBody, mass: number, vx: number, vy: number, vz: number): void {
+    this.accrete(bh, mass, vx, vy, vz);
+    let fed = this.inflow.get(bh.id);
+    if (!fed) this.inflow.set(bh.id, fed = { eaten: 0, rate: 0 });
+    fed.eaten += mass;
+  }
+
+  /** Jet power of a hole: its spin energy tapped by the gas that falls in now. No inflow, no jet. */
+  jetPower(holeId: number): number {
+    const bh = this.bodies.find((b) => b.id === holeId && b.active && b.kind === 'black_hole');
+    const rate = this.inflow.get(holeId)?.rate ?? 0;
+    return bh ? jetEfficiency(bh.spin) * rate * this.config.c ** 2 : 0;
+  }
+
   /**
    * Let debris older than maxAge fall into the nearest hole, conserving mass and
    * momentum. Ages are staggered so one stream does not vanish in one frame.
@@ -677,7 +720,8 @@ export class PhysicsEngine {
         if (d2 < best) { best = d2; nearest = bh; }
       }
       if (!nearest) return;
-      this.accrete(nearest, p.mass[i], p.velX[i], p.velY[i], p.velZ[i]);
+      // The model puts this mass into the hole, so it counts as infall like any other gas.
+      this.swallowGas(nearest, p.mass[i], p.velX[i], p.velY[i], p.velZ[i]);
       p.kill(i);
     }
   }
@@ -764,7 +808,7 @@ export class PhysicsEngine {
         const limit = bh.radius * absorptionRadiusMul;
         if (d2 <= limit * limit) {
           const pm = p.mass[i];
-          this.accrete(bh, pm, vx, vy, vz);
+          this.swallowGas(bh, pm, vx, vy, vz);
           swallowed = true;
           if (enableAccretionFeed && !(flags[i] & PARTICLE_FLAG_TIDAL)) {
             this.respawnInAccretionStream(i, bh);
