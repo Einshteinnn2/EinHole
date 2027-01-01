@@ -97,6 +97,7 @@ describe('a solid body', () => {
       // The planet's pixels: those the planet changes, without its outline, which is covered only in
       // part over one texel of the ray picture (up to 5 screen pixels).
       const changed = (i: number) => i >= 0 && i < none.length && differs(none, empty, i);
+      // The outline is covered only in part, over one texel of the ray picture.
       const isPlanet = (i: number) => [0, -20, 20, -20000, 20000].every((o) => changed(i + o));
       const body = [];
       for (let i = 0; i < none.length; i += 4) {

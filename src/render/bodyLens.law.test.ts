@@ -2,7 +2,8 @@
  * @law A mass bends the light of every body behind it: a ball behind a hole shows at the lens
  *      images, not where it stands. Two holes in one plane: theta - beta = sum of
  *      theta_E,i^2 / (theta - theta_i) (weak field, deflections add).
- * Source: https://doi.org/10.1086/164140 (Paczynski 1986)
+ * Source: https://doi.org/10.1086/164140 (Paczynski 1986: the point lens; two lenses in one plane
+ *      add their deflections, Schneider & Weiss 1986, A&A 164, 237).
  */
 import { describe, expect, it } from 'vitest';
 import { renderRows, type Uniforms } from './glsl.fixture.ts';
@@ -13,7 +14,8 @@ const D = 20000, L = 20000, RADIUS = 20; // camera and body from the holes, in r
 
 // Edges of the images of the ball, in radians from the line camera - hole.
 // One hole: Schwarzschild null orbit u'' + u = 1.5 rs u^2, integrated apart from the engine
-// (scipy DOP853, static camera), the ball at beta = theta_E. The weak-field formula is within 1%.
+// (scipy DOP853, rtol 1e-12, static camera at D, root search on the impact parameter for a ray
+// that reaches each edge of the ball at beta = theta_E). The weak-field formula is within 1%.
 const ONE_HOLE = { beta: 0.0070711, images: [[-0.004564, -0.00429], [0.011104, 0.011826]] };
 // Two holes of rs = 1 at x = +-100: the roots of the two-point lens equation at beta -+ R/(D+L).
 const TWO_HOLES = { beta: 0.004, images: [[-0.009949, -0.009654], [0.000689, 0.000878], [0.012759, 0.013277]] };

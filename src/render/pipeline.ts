@@ -39,6 +39,8 @@ import { SKY_ANISOTROPY } from './shaders/sky.glsl.ts';
 const BLOOM_MIP_LEVELS = 5;
 const MAX_RENDER_BHS = 4;
 const MAX_STARS_PLANETS = BODY_MAX;
+/** A click this close to the image of a body picks it. */
+const PICK_CSS_PX = 8;
 const GAS_SIZE = 96;
 // Reference mass of the original disk (25,000 parcels at 1e-4 each).
 const FULL_DISK_MASS = 2.5;
@@ -644,19 +646,33 @@ export class RelativisticRenderer {
     const x = Math.floor((ndc.x + 1) * 0.5 * target.width);
     const y = Math.floor((ndc.y + 1) * 0.5 * target.height);
     if (x < 0 || y < 0 || x >= target.width || y >= target.height) return Infinity;
+    // A finger is wider than a far body: the body seen nearest to the pointer counts.
+    const reach = Math.ceil(PICK_CSS_PX * target.width / Math.max(1, this.renderer.domElement.clientWidth));
+    const left = Math.max(0, x - reach), low = Math.max(0, y - reach);
+    const width = Math.min(target.width, x + reach + 1) - left;
+    const height = Math.min(target.height, y + reach + 1) - low;
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     const previous = this.renderer.getRenderTarget();
-    const pixel = new Float32Array(4);
+    const pixels = new Float32Array(4 * width * height);
     this.renderer.setRenderTarget(target);
     try {
       gl.readBuffer(gl.COLOR_ATTACHMENT1);
-      gl.readPixels(x, y, 1, 1, gl.RGBA, gl.FLOAT, pixel);
+      gl.readPixels(left, low, width, height, gl.RGBA, gl.FLOAT, pixels);
     } finally {
       gl.readBuffer(gl.COLOR_ATTACHMENT0);
       this.renderer.setRenderTarget(previous);
     }
-    this.tracedStarId = this.tracedIds[Math.round(pixel[2]) - 1] ?? null;
-    return this.tracedStarId === null ? Infinity : pixel[0];
+    let nearest = reach * reach + 1, distance = Infinity;
+    this.tracedStarId = null;
+    for (let i = 0; i < width * height; i++) {
+      const id = this.tracedIds[Math.round(pixels[4 * i + 2]) - 1];
+      const off = (left + i % width - x) ** 2 + (low + Math.floor(i / width) - y) ** 2;
+      if (id === undefined || off >= nearest) continue;
+      nearest = off;
+      distance = pixels[4 * i];
+      this.tracedStarId = id;
+    }
+    return distance;
   }
 
   setTrajectoryPreview(points: Float32Array | null): void {
