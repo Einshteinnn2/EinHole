@@ -19,7 +19,7 @@ const GEODESIC: [r: number, psiDegrees: number, impact: number][] = [
 /** Near and at alignment, where the formula fails and the point lens takes over. The point lens
  *  is first order in rs / b and is up to 8 % short here, so the bound is 9 %. */
 const ALIGNED: typeof GEODESIC = [[100, 178, 16.634], [100, 180, 14.891], [40, 180, 9.700]];
-/** A viewer 47 rs from the hole, as near as the scenes put the camera: angle on the sky, radians. */
+/** A viewer at a finite distance, 47 rs from the hole: angle on the sky, radians. */
 const NEAR = 47;
 const ANGLES: [r: number, psiDegrees: number, angle: number][] = [
   [6, 90, 0.138624], [6, 150, 0.107909], [10, 150, 0.145462], [20, 90, 0.418243], [20, 30, 0.323774],

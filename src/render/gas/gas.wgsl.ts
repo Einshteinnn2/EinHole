@@ -243,8 +243,8 @@ struct View {
 struct Out { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1) color: vec3f }
 
 // Where a parcel appears: the null geodesic past each hole (Poutanen 2020, A&A 640 A24,
-// eq. for cos alpha). It raises the far side of a disk over the shadow. Near alignment the
-// formula fails; there the weak-field point lens is the larger of the two, and is taken. Only
+// eq. for cos alpha). It raises the far side of a disk over the shadow. The formula fails near
+// alignment, so the weak-field point lens is a floor: the larger of the two is taken. Only
 // the excess over the straight line is applied, so a hole with no mass moves nothing.
 fn lensed(world: vec3f) -> vec3f {
   var result = world;
