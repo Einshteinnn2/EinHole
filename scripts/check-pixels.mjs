@@ -1,0 +1,222 @@
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium, devices } from 'playwright';
+import { build, preview } from 'vite';
+
+// Proves that this tree draws the same pixels as a base commit, on a fixed clock and seed.
+// Usage: node scripts/check-pixels.mjs <base-ref>
+const profiles = {
+  desktop: { viewport: { width: 320, height: 200 } },
+  phone: { ...devices['iPhone 15'], viewport: { width: 160, height: 260 }, deviceScaleFactor: 1 },
+};
+// The last step of the picture, dimmed by 2%: the smallest change of look that must be caught.
+const canary = { file: 'src/render/shaders/postprocess.glsl.ts', from: 'outColor = vec4(col, 1.0);', to: 'outColor = vec4(col * 0.98, 1.0);' };
+
+// A fixed clock and seed: the same code draws the same picture.
+function fixClockAndSeed() {
+  let seed = 1;
+  Math.random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  let now = 0, queue = [];
+  performance.now = () => now;
+  window.requestAnimationFrame = (callback) => queue.push(callback);
+  window.cancelAnimationFrame = () => {};
+  // The gas builds its pipelines in real time: note when the last one is ready.
+  if (window.GPUDevice) {
+    const create = GPUDevice.prototype.createRenderPipelineAsync;
+    let built = 0;
+    GPUDevice.prototype.createRenderPipelineAsync = async function (descriptor) {
+      const pipeline = await create.call(this, descriptor);
+      if (++built === 2) setTimeout(() => { window.gasReady = true; }, 0);
+      return pipeline;
+    };
+  }
+  window.step = async (frames) => {
+    for (let i = 0; i < frames; i++) {
+      now += 32;
+      const due = queue;
+      queue = [];
+      for (const callback of due) callback(now);
+      document.querySelector('canvas#viewport').getContext('webgl2').finish();
+      // Let the WebGPU gas, which draws on its own canvas, take its turn.
+      await new Promise((done) => setTimeout(done, 0));
+    }
+  };
+}
+
+async function open(browser, url, options, prefix, shots) {
+  const page = await browser.newPage(options);
+  page.setDefaultTimeout(600_000);
+  await page.addInitScript(fixClockAndSeed);
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await page.addStyleTag({ content: '#hud-root{visibility:hidden}' });
+  return {
+    page,
+    step: (frames) => page.evaluate((n) => window.step(n), frames),
+    // The whole page, not one canvas: the gas has a canvas of its own.
+    shot: async (label) => shots.set(`${prefix} ${label}`, await page.screenshot()),
+    click: (selector) => page.evaluate((s) => document.querySelector(s).click(), selector),
+    // Without a value the control goes to the other end of its range.
+    set: (selector, value) => page.evaluate(([s, v]) => {
+      const input = document.querySelector(s);
+      input.value = v ?? (Number(input.value) === Number(input.max) ? input.min : input.max);
+      for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true }));
+    }, [selector, value]),
+    wheel: () => page.locator('canvas#viewport').dispatchEvent('wheel', { deltaY: 0, bubbles: true, cancelable: true }),
+  };
+}
+
+async function scenes({ page, step, shot, click }, early) {
+  const ids = await page.evaluate(() => [...document.querySelectorAll('[data-scene]')].map((b) => b.dataset.scene));
+  for (const id of early ? ids.slice(0, 1) : ids) {
+    await click(`[data-scene="${id}"]`);
+    await step(20);
+    await shot(`${id} early`);
+    if (early) continue;
+    await step(60);
+    await shot(`${id} later`);
+  }
+  return ids;
+}
+
+async function actions({ page, step, shot, click, set, wheel }, first) {
+  await click(`[data-scene="${first}"]`);
+  // Bodies are drawn as meshes only when someone adds them.
+  for (const kind of ['planet', 'star']) {
+    await click(`[data-create="${kind}"]`);
+    const box = await page.locator('canvas#viewport').boundingBox();
+    await page.mouse.move(box.width * 0.35, box.height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(box.width * 0.35, box.height * 0.25, { steps: 3 });
+    await step(2);
+    await shot(`aim ${kind}`);
+    await page.mouse.up();
+    await step(5);
+    await shot(`thrown ${kind}`);
+  }
+  // The impulse tool draws a ring of its own under the pointer.
+  await click('[data-tool="impulse"]');
+  const { width, height } = await page.locator('canvas#viewport').boundingBox();
+  await page.mouse.move(width * 0.6, height * 0.4);
+  await page.mouse.down();
+  await step(2);
+  await shot('impulse');
+  await page.mouse.up();
+  await click('#btn-cancel-placement');
+  for (const count of ['50000', '2000']) {
+    await set('#ctl-pcount', count);
+    await step(5);
+    await shot(`parcels ${count}`);
+  }
+  // Every setting of the look away from its default at once.
+  for (const id of ['density', 'temp', 'doppler', 'bloom', 'nebula', 'stars', 'fov', 'detail']) await set(`#ctl-${id}`);
+  await step(5);
+  await shot('settings');
+  await page.keyboard.press('Space');
+  await wheel();
+  await step(160);
+  await shot('paused');
+  // A lost graphics context makes the app upload everything again.
+  await page.evaluate(async () => {
+    const canvas = document.querySelector('canvas#viewport');
+    const lose = canvas.getContext('webgl2').getExtension('WEBGL_lose_context');
+    const once = (type) => new Promise((done) => canvas.addEventListener(type, done, { once: true }));
+    const lost = once('webglcontextlost');
+    lose.loseContext();
+    await lost;
+    await new Promise((done) => setTimeout(done, 0));
+    const restored = once('webglcontextrestored');
+    lose.restoreContext();
+    await restored;
+  });
+  await wheel();
+  await step(5);
+  await shot('restored');
+}
+
+// Two holes move their disk gas to WebGPU. Few parcels keep the software adapter quick.
+async function gas({ page, step, shot, click, set }) {
+  await page.waitForFunction(() => window.gasReady, null, { polling: 100, timeout: 60_000 });
+  await set('#ctl-pcount', '2000');
+  await click('[data-scene="binary"]');
+  await step(12);
+  if (!await page.evaluate(() => document.querySelector('canvas#gas')?.style.display === 'block')) {
+    throw new Error('check-pixels did not draw the WebGPU gas');
+  }
+  await shot('gas');
+}
+
+async function shoot(browsers, root, work, canaryOnly) {
+  const outDir = join(work, `dist-${Math.random().toString(36).slice(2)}`);
+  await build({ root, logLevel: 'error', build: { outDir, emptyOutDir: true } });
+  const server = await preview({ root, logLevel: 'error', build: { outDir }, preview: { port: 0 } });
+  const url = server.resolvedUrls.local[0];
+  const shots = new Map();
+  try {
+    for (const [profile, options] of Object.entries(profiles)) {
+      const view = await open(browsers.webgl, url, options, profile, shots);
+      const ids = await scenes(view, canaryOnly);
+      if (!canaryOnly) await actions(view, ids[0]);
+      await view.page.close();
+    }
+    if (!canaryOnly) {
+      const view = await open(browsers.webgpu, url, profiles.desktop, 'desktop', shots);
+      await gas(view);
+      await view.page.close();
+    }
+  } finally {
+    await server.close();
+  }
+  return shots;
+}
+
+const differing = (a, b) => [...b.keys()].filter((key) => !a.get(key)?.equals(b.get(key)));
+
+export async function samePixels(base) {
+  const work = mkdtempSync(join(tmpdir(), 'einhole-pixels-'));
+  const before = join(work, 'base');
+  const mutated = join(work, 'canary');
+  const launch = (...args) => chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH,
+    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...args],
+  });
+  const browsers = {
+    webgl: await launch(),
+    webgpu: await launch('--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader',
+      '--use-webgpu-adapter=swiftshader'),
+  };
+  execFileSync('git', ['worktree', 'add', '--quiet', '--detach', before, base]);
+  try {
+    symlinkSync(resolve('node_modules'), join(before, 'node_modules'), 'junction');
+    const expected = await shoot(browsers, before, work);
+    const actual = await shoot(browsers, process.cwd(), work);
+    const changed = differing(expected, actual);
+    if (changed.length) {
+      console.error(`Pixels differ from ${base.slice(0, 7)}: ${changed.join(', ')}`);
+      return false;
+    }
+    // The comparison must see a small change of look, or its "same" means nothing.
+    for (const path of ['src', 'index.html', 'package.json', 'tsconfig.json', 'vite.config.ts']) {
+      cpSync(path, join(mutated, path), { recursive: true });
+    }
+    symlinkSync(resolve('node_modules'), join(mutated, 'node_modules'), 'junction');
+    const target = join(mutated, canary.file);
+    const source = readFileSync(target, 'utf8');
+    if (!source.includes(canary.from)) throw new Error(`check-pixels canary is stale: ${canary.file}`);
+    writeFileSync(target, source.replace(canary.from, canary.to));
+    const dimmed = await shoot(browsers, mutated, work, true);
+    if (differing(expected, dimmed).length !== dimmed.size) throw new Error('check-pixels missed a 2% change of look');
+    console.log(`Pixels: ${actual.size} images identical to ${base.slice(0, 7)}; a 2% dimming is caught.`);
+    return true;
+  } finally {
+    await Promise.all([browsers.webgl.close(), browsers.webgpu.close()]);
+    execFileSync('git', ['worktree', 'remove', '--force', before]);
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  process.exit(await samePixels(process.argv[2] ?? 'origin/main') ? 0 : 1);
+}
