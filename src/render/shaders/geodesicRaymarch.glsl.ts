@@ -17,8 +17,22 @@ void main() {
  *  - location 1: Horizon depth, capture flag integrated disk opacity and stellar visibility
  */
 /** How a photosphere shines, for the traced star and for a star drawn as a mesh. */
-export const STAR_LIGHT_GLSL = /* glsl */ `// Near white at the centre of a star at rest, short of clipping.
-const float STAR_EXPOSURE = 2.0;
+export const STAR_LIGHT_GLSL = /* glsl */ `// The surface has an exposure of its own, as through a camera's dark filter. The centre of a
+// star at rest is this much linear light on the screen (pixel 0.93), short of clipping.
+const float STAR_CENTRE = 0.85;
+// The inverse of the tone curve and exposure of the last pass (postprocess.glsl.ts), so the
+// screen shows the surface linearly: limb law and black body colour arrive unchanged.
+vec3 beforeDisplayCurve(vec3 y) {
+  vec3 p = 0.59 * y - 0.03, q = 2.51 - 2.43 * y;
+  return (p + sqrt(p * p + 0.56 * q * y)) / (2.0 * q * 1.08);
+}
+// Light beyond the centre of a star at rest (beaming, a hot side) bends into a shoulder that
+// keeps its hue and never clips.
+vec3 starSurface(vec3 light) {
+  float peak = max(light.r, max(light.g, light.b));
+  if (peak > STAR_CENTRE) light *= (STAR_CENTRE + 0.1 * (1.0 - exp((STAR_CENTRE - peak) / 0.1))) / peak;
+  return beforeDisplayCurve(light);
+}
 // The Sun's limb in red, green and blue: blue darkens faster, so the edge turns orange. The
 // quadratic coefficients follow procedural-planets (MIT) and are checked against Neckel & Labs.
 vec3 limbDarkening(float mu) {
@@ -344,6 +358,9 @@ float gravityDarkening(float cosTide, float stretch, float kelvin) {
   return pow(gravity, kelvin > 7000.0 ? 0.25 : 0.08);
 }
 
+float starPeak;  // brightest channel of the last surface point
+float starMark;  // light of the star surface in this pixel, for the glare
+
 vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
   vec3 material = inverseTide(pos - uStarPosRadius.xyz) / uStarPosRadius.w;
   vec3 normal = inverseTide(material);
@@ -365,14 +382,14 @@ vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
   float zone = gravityDarkening(dot(uStarAxisStretch.xyz, normalize(material)), uStarAxisStretch.w,
                                 uStarVelocityTemp.w);
   float temperature = uStarVelocityTemp.w * zone * g;
-  // Compress the peak of the beaming response before the shared ACES
-  // pass to retain the photosphere's structure during a close approach.
+  // Compress the peak of the beaming response to retain the photosphere's structure during a
+  // close approach. 1.3 / 1.4 at rest.
   float beam = g * g * g;
   float light = 1.3 * beam / (1.0 + 0.4 * beam);
-  // Exposed to near white at the centre, short of clipping: a source of light, whose limb law
-  // still shows and whose glare comes from the bloom pass. A cooler zone radiates as the fourth
-  // power less.
-  return blackbodyRGB(temperature) * (STAR_EXPOSURE * zone * zone * zone * zone * light * limb);
+  // A cooler zone radiates as the fourth power less. The glare comes from the bloom pass.
+  vec3 colour = starSurface(blackbodyRGB(temperature) * limb * (STAR_CENTRE * zone * zone * zone * zone * light * 1.4 / 1.3));
+  starPeak = max(colour.r, max(colour.g, colour.b));
+  return colour;
 }
 
 // Polar jets. Magnetic fields fling a share of the accreting plasma out at
@@ -488,6 +505,8 @@ void main() {
   starDir = rayDir;
   starFront = vec3(0.0);
   starClear = 1.0;
+  starPeak = 0.0;
+  starMark = 0.0;
 
   // A static observer measures the local direction. Convert it to spatial
   // derivatives with respect to the affine parameter at unit energy.
@@ -578,6 +597,7 @@ void main() {
     if (hitStar) {
       if (length(pos - uBhPosRs[0].xyz) > uBhPosRs[0].w && transmittance > 0.001) {
         accumLight += transmittance * photosphere(pos, v3, cameraLapse);
+        starMark = transmittance * starPeak;
         horizonDist = length(pos - uCamPos);
         starVisible = true;
       }
@@ -606,9 +626,12 @@ void main() {
     float cover = 1.0 - (starMiss - 1.0) / edgeWidth;
     // The covered part looks as a hit does: what lies in front, then the photosphere.
     accumLight = mix(accumLight, starFront + starClear * photosphere(starPoint, starDir, cameraLapse), cover);
+    starMark = cover * starClear * starPeak;
   }
   accumLight += jetLight(rayDir, horizonDist, transmittance);
+  // Alpha above 1 is the star surface's light in this pixel, for the glare (postprocess.glsl.ts).
   outColor = vec4(max(accumLight, vec3(0.0)), 1.0);
+  outColor.a += starMark;
   outDepth = vec4(horizonDist, captured ? 1.0 : 0.0, 1.0 - transmittance, starCover);
 }
 `;

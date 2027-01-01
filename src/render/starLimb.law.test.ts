@@ -72,6 +72,10 @@ describe('the traced star', () => {
     for (const [at, share] of [[-3, 1], [0, 0.5], [0.25, 0.25], [2, 0]]) {
       const depth = await pixelsOf(out - at, 1, 1);
       expect(depth[4 * pixel + 3]).toBeCloseTo(share, 1);
+      // The colour target holds that surface's light in alpha, for the glare. The probe has no
+      // sky or gas, so it is all the light of the pixel.
+      const colour = await pixelsOf(out - at, 1);
+      expect(colour[4 * pixel + 3] - 1).toBeCloseTo(Math.max(...colour.slice(4 * pixel, 4 * pixel + 3)), 2);
       // The hidden share lies at the star, not at infinity.
       if (share) expect(depth[4 * pixel]).toBeLessThan(D);
     }
@@ -165,7 +169,9 @@ describe('what a star hides', () => {
 /** The value on the screen of one linear colour: the real last pass at the default exposure. */
 async function shown(colours: number[][]) {
   const frag = ACES_COMPOSITE_FRAG.replace(/^#version.*\n/, '')
-    .replace('texture(uSceneHdr, uv).rgb', 'uColour');
+    .replace('texture(uSceneHdr, uv).rgb', 'uColour')
+    // Inside a disc much wider than a pixel the veil sees the same light as the pixel itself.
+    .replace('texture(uBloomHdr, uv).rgb', 'uColour');
   const pixels = await renderRows(frag.replace('void main', 'uniform vec3 uColour;\nvoid main'), colours.map((value) => (
     { width: 1, output: 0, uniforms: {
       uColour: { type: '3f' as const, value },
@@ -175,16 +181,17 @@ async function shown(colours: number[][]) {
 }
 
 describe('the star on the screen', () => {
-  // A source of light: near white in the middle without clipping, orange and darker at the edge.
-  it('is nearly white at the centre, not clipped, and falls to orange at the limb', async () => {
+  // The surface has its own exposure, as through a dark filter: the screen carries the limb law.
+  // The temperature alone sets the colour (black body table: vendian.org/mncharity/dir3/blackbody).
+  it('is bright and not clipped at the centre, and the limb is darker and redder', async () => {
     const linear = await pixelsOf(0, 1);
     const radius = -beyond(WIDTH / 2, 1);
     const at = (r: number) => [0, 1, 2].map((c) => linear[4 * Math.round(WIDTH / 2 + r * radius) + c]);
-    const [centre, limb] = await shown([at(0), at(0.99)]);
-    expect(centre.light).toBeGreaterThan(0.94);
+    const [centre, limb] = await shown([at(0), at(0.95)]);
+    expect(Math.max(centre.r, centre.g, centre.b)).toBeGreaterThan(0.9);
     expect(Math.max(centre.r, centre.g, centre.b)).toBeLessThan(0.99);
-    expect(limb.light / centre.light).toBeLessThan(0.93);
-    expect(limb.r - limb.b).toBeGreaterThan(0.08);
+    expect(limb.light / centre.light).toBeLessThan(0.85);
+    expect(limb.b / limb.r).toBeLessThan(0.95 * (centre.b / centre.r));
   }, 120_000);
 });
 
