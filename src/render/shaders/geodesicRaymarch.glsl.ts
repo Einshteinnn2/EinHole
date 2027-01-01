@@ -101,7 +101,6 @@ uniform float uDiskDensity;
 uniform float uDopplerStrength;
 uniform float uNebulaBrightness;
 uniform float uStarBrightness;
-uniform float uAudioCorona;
 uniform float uAudioTurbulence;
 ${SKY_GLSL}uniform sampler2D uNoise;  // tiling noise: coarse, medium, fine
 uniform vec4 uFlash[3];    // xyz = direction on the wall, w = intensity
@@ -320,15 +319,12 @@ void sampleAccretionDisk(
   float q = disk.x / r;
   // Flares heat the inner flow, leaving the cooler outskirts dim.
   float flare = disk.w * q * q;
-  float heat = pow(q, 0.62) * (0.80 + 0.45 * filament + 0.055 * flare + 0.1 * uAudioCorona);
+  float heat = pow(q, 0.62) * (0.80 + 0.45 * filament + 0.055 * flare);
   float kelvin = disk.z * uDiskTempScale * heat * g * 0.86;
   vec3 color = blackbodyRGB(kelvin);
   float beam = g * g * g;
   beam /= 1.0 + 0.22 * beam;
-  float light = 2.7 * q * sqrt(q) * beam * (0.55 + 1.2 * filament * filament + 0.14 * flare + 0.3 * uAudioCorona);
-  // The white-hot innermost ring.
-  float ring = (r - disk.x * 1.12) / (0.22 * rs);
-  light += 1.5 * beam * exp(-ring * ring) * (0.5 + filament);
+  float light = 2.7 * q * sqrt(q) * beam * (0.55 + 1.2 * filament * filament + 0.14 * flare);
   accumLight += transmittance * color * light * alpha;
   transmittance *= 1.0 - alpha;
 }
@@ -399,8 +395,8 @@ vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
 }
 
 // Polar jets. Magnetic fields fling a share of the accreting plasma out at
-// 0.9 c. The column is parabolic (width ~ z^0.57, as measured in M87), its
-// knots travel outward, and relativistic beaming brightens the near side.
+// 0.9 c. The column is parabolic (width ~ z^0.57, as measured in M87) and
+// relativistic beaming brightens the near side.
 // Integrated analytically at the closest approach of the view ray to the axis.
 vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
   vec3 light = vec3(0.0);
@@ -428,7 +424,6 @@ vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
     // The twisted field makes the column wander a little.
     float q = (lateral - 0.12 * width * sin(az * 0.55 - uTime * 0.7 + side * 1.7)) / width;
     if (abs(q) > 3.0) continue;
-    float knot = textureLod(uNoise, vec2(az * 0.035 - uTime * 0.2, 0.31 * float(i) + 0.19 * side), 0.0).r;
     float delta = 0.436 / (1.0 - 0.9 * dot(n * side, -rayDir));
     float beam = pow(delta, 1.2);
     beam /= 1.0 + 0.3 * beam;
@@ -436,7 +431,7 @@ vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
                  / ((0.5 * grow + 0.6) * max(sqrt(denom), 0.25));
     float fade = smoothstep(1.2, 5.0, az) * exp(-az / 24.0);
     vec3 color = mix(vec3(0.80, 0.90, 1.0), vec3(0.16, 0.36, 1.0), smoothstep(2.0, 20.0, az));
-    vec3 glow = color * column * fade * beam * (0.25 + 1.9 * smoothstep(0.42, 0.8, knot)) * uJet[i] * seen * 0.3;
+    vec3 glow = color * column * fade * beam * uJet[i] * seen * 0.3;
     // Gas in the disk plane dims what lies beyond it.
     float plane = abs(b) > 1e-4 ? -e / b : -1.0;
     if (plane > 0.0 && s > plane) glow *= mix(1.0, transmittance, 0.85);

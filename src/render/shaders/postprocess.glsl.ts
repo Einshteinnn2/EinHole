@@ -125,7 +125,6 @@ void main() {
   float veil = share * (1.0 - filtered);
   // No pixel is darker than the veil alone: a barely covered edge pixel would draw a dark ring.
   vec3 col = max(mix(hdr, bloom, veil), bloom * share) * uExposure;
-  col += vec3(0.55, 0.75, 1.0) * (wave * 0.07 + pow(uRipple.z, 24.0) * 0.25 * step(0.001, uRipple.z));
   col = acesFilm(col);
 
   // Subtle physical lens vignette
