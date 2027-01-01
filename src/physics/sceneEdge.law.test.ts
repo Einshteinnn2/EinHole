@@ -1,12 +1,13 @@
 /**
  * @law Nothing turns a body or gas without a force. Past the edge of the scene gravity still acts;
- *      only what has escape energy (v²/2 > GM/r) never comes back, and is dropped.
+ *      gas with escape energy (v²/2 > GM/r) never comes back, and is dropped. A body is
+ *      never dropped in view: it gives up its slot only when a new body needs one.
  * Source: https://doi.org/10.1017/CBO9781139174817 (Murray & Dermott 2000, chapter 2: the two-body
  *         energy v²/2 − GM/r decides between a closed orbit and escape).
  */
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from './engine.ts';
-import { SCENE_RADIUS } from './types.ts';
+import { MAX_MASSIVE_BODIES, SCENE_RADIUS } from './types.ts';
 
 const MASS = 25;
 /** Escape speed at the edge of the scene. */
@@ -38,11 +39,22 @@ describe('the edge of the scene', () => {
     expect(p.velY[0]).toBeCloseTo(expected, 5);
   });
 
-  it('drops what can never come back instead of turning it', () => {
+  it('drops gas that can never come back, and never a body the camera may be following', () => {
     const { engine, p, star } = atTheEdge(2 * ESCAPE);
-    expect(star.active).toBe(false);
+    expect(star.active).toBe(true);
+    expect(star.posX).toBeGreaterThan(SCENE_RADIUS);
     expect(p.aliveCount).toBe(0);
     expect(engine.absorbedTotal).toBe(0);
+  });
+
+  it('leaves the view with the scene, and gives a gone body its slot to a new one', () => {
+    const { engine, star } = atTheEdge(2 * ESCAPE);
+    expect(Math.hypot(...engine.getBarycenter())).toBeLessThan(0.1);
+    const next = () => engine.addBody({ ...star, name: 'next', posX: 20, velX: 0 });
+    while (engine.bodies.length < MAX_MASSIVE_BODIES) expect(next()).not.toBeNull();
+    expect(next()).not.toBeNull();
+    expect(engine.bodies.includes(star)).toBe(false);
+    expect(next()).toBeNull();
   });
 
   it('judges escape relative to the centre of mass, so a system drifting out stays whole', () => {
@@ -59,6 +71,25 @@ describe('the edge of the scene', () => {
     engine.initializeState();
     for (let i = 0; i < 60; i++) engine.step(engine.config.fixedDt);
     expect([hole.active, star.active, p.aliveCount]).toEqual([true, true, 1]);
+  });
+
+  it('keeps gas held by a star that is itself on a long orbit', () => {
+    const engine = new PhysicsEngine(), p = engine.particles;
+    const common = {
+      radius: 0.1, posY: 0, posZ: 0, velY: 0, velZ: 0, colorTemp: 6000,
+      diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 3, diskOuterMul: 8, spin: 0,
+    };
+    engine.addBody({ ...common, name: 'hole', kind: 'black_hole', mass: MASS, posX: 0, velX: 0 });
+    const star = engine.addBody({
+      ...common, name: 'star', kind: 'star', mass: 1, posX: SCENE_RADIUS - 1, velX: 0.9 * ESCAPE,
+    })!;
+    // Ahead of the star and faster than it, but slower than its escape speed one unit away.
+    p.setParticle(0, SCENE_RADIUS - 0.999, 0, 0, 0.9 * ESCAPE + 1.3, 0, 0, 3500, 1e-6);
+    p.posX[0] = SCENE_RADIUS + 0.001;
+    star.posX = SCENE_RADIUS - 1;
+    engine.initializeState();
+    for (let i = 0; i < 10; i++) engine.step(engine.config.fixedDt);
+    expect(p.aliveCount).toBe(1);
   });
 
   it('keeps a lone hole, which has nothing to escape from', () => {

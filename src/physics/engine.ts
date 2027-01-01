@@ -206,8 +206,14 @@ export class PhysicsEngine {
     }
   ): MassiveBody | null {
     if (!(Math.hypot(partial.posX, partial.posY, partial.posZ) <= SCENE_RADIUS)) return null;
-    const free = this.bodies.findIndex(b => !b.active);
-    if (free < 0 && this.bodies.length >= MAX_MASSIVE_BODIES) return null;
+    let free = this.bodies.findIndex(b => !b.active);
+    if (free < 0 && this.bodies.length >= MAX_MASSIVE_BODIES) {
+      // Only a body that left for good gives up its slot, and only when one is needed.
+      this.system.fresh = false;
+      free = this.bodies.findIndex(
+        b => this.leftForGood(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b));
+      if (free < 0) return null;
+    }
     const radius =
       partial.kind === 'black_hole'
         ? schwarzschildRadius(partial.mass, this.config.G, this.config.c)
@@ -369,11 +375,6 @@ export class PhysicsEngine {
       b.posY += b.velY * dt;
       b.posZ += b.velZ * dt;
 
-      if (this.leftForGood(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b.mass)) {
-        b.active = false;
-        b.mass = 0;
-        continue;
-      }
       if (b.flareEnergy > 0) {
         b.flareEnergy = Math.max(0, b.flareEnergy - dt * 0.65);
       }
@@ -655,30 +656,32 @@ export class PhysicsEngine {
     }
   }
 
+  /** Outside the scene and unbound: it never comes back. Nothing is ever turned back. */
+  private leftForGood(x: number, y: number, z: number, vx: number, vy: number, vz: number, own?: MassiveBody) {
+    return x * x + y * y + z * z >= SCENE_RADIUS ** 2 && this.unbound(x, y, z, vx, vy, vz, own);
+  }
+
   /**
-   * Outside the scene, moving away with escape energy about the centre of mass of
-   * everything in it: it never comes back, so it is dropped. Nothing is ever
-   * turned back: only forces change a velocity.
+   * Moving away with escape energy, both about the centre of mass of everything
+   * in the scene and relative to every body that could hold it.
    */
-  private leftForGood(x: number, y: number, z: number, vx: number, vy: number, vz: number, own = 0) {
-    if (x * x + y * y + z * z < SCENE_RADIUS ** 2) return false;
+  private unbound(x: number, y: number, z: number, vx: number, vy: number, vz: number, own?: MassiveBody) {
     const s = this.systemNow();
-    const rest = s.mass - own;
+    const m = own?.mass ?? 0;
+    const rest = s.mass - m;
     // A body that is the whole system has nothing to escape from.
     if (rest <= s.mass * 1e-9) return false;
     const dx = x - s.x, dy = y - s.y, dz = z - s.z;
     const ux = vx - s.vx, uy = vy - s.vy, uz = vz - s.vz;
     // Two bodies about their common centre: v²/2 > G (M − m)³ / (M² r).
-    const speed2 = ux * ux + uy * uy + uz * uz;
     const pull = this.config.G * rest ** 3 / (s.mass ** 2 * Math.hypot(dx, dy, dz));
-    if (dx * ux + dy * uy + dz * uz <= 0 || speed2 <= 2 * pull) return false;
-    // A body close by can hold what the system as a whole would lose.
-    let near = 0;
-    for (const o of this.bodies) {
+    if (dx * ux + dy * uy + dz * uz <= 0 || ux * ux + uy * uy + uz * uz <= 2 * pull) return false;
+    return !this.bodies.some((o) => {
+      if (!o.active || o === own) return false;
+      const wx = vx - o.velX, wy = vy - o.velY, wz = vz - o.velZ;
       const d = Math.hypot(x - o.posX, y - o.posY, z - o.posZ);
-      if (o.active && d > 0) near += o.mass / d;
-    }
-    return speed2 > 2 * this.config.G * near;
+      return (wx * wx + wy * wy + wz * wz) * d <= 2 * this.config.G * (o.mass + m);
+    });
   }
 
   /** Mass, centre and mean velocity of bodies and gas; summed only when something is outside. */
@@ -1600,9 +1603,11 @@ export class PhysicsEngine {
     let x = 0;
     let y = 0;
     let z = 0;
+    this.system.fresh = false;
     for (let i = 0; i < this.bodies.length; i++) {
       const b = this.bodies[i];
-      if (!b.active) continue;
+      // A body flying off for ever must not drag the view off the scene.
+      if (!b.active || this.unbound(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b)) continue;
       totalM += b.mass;
       x += b.posX * b.mass;
       y += b.posY * b.mass;
