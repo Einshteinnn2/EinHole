@@ -34,6 +34,16 @@ vec3 starSurface(vec3 light, vec3 limb) {
   if (peak > STAR_CENTRE) light *= (STAR_CENTRE + 0.1 * (1.0 - exp((STAR_CENTRE - peak) / 0.1))) / peak;
   return beforeDisplayCurve(light * limb);
 }
+// One law for a star surface, traced or drawn as a mesh. g is the ratio of the frequency seen to
+// the frequency sent (motion and gravity), zone the share of the temperature left by a tide.
+// The peak of the beaming response is compressed, so a close approach keeps the disc's shape;
+// a cooler zone radiates as the fourth power less. 1.3 / 1.4 at rest.
+vec3 starColour(float kelvin, float g, float zone, vec3 limb) {
+  float beam = g * g * g;
+  float light = 1.3 * beam / (1.0 + 0.4 * beam);
+  return starSurface(blackbodyRGB(kelvin * zone * g)
+                     * (STAR_CENTRE * zone * zone * zone * zone * light * 1.4 / 1.3), limb);
+}
 // The Sun's limb in red, green and blue: blue darkens faster, so the edge turns orange. The
 // quadratic coefficients follow procedural-planets (MIT) and are checked against Neckel & Labs.
 vec3 limbDarkening(float mu) {
@@ -380,13 +390,8 @@ vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
   // shallower, cooler layer seen at the edge.
   float zone = gravityDarkening(dot(uStarAxisStretch.xyz, normalize(material)), uStarAxisStretch.w,
                                 uStarVelocityTemp.w);
-  float temperature = uStarVelocityTemp.w * zone * g;
-  // Compress the peak of the beaming response to retain the photosphere's structure during a
-  // close approach. 1.3 / 1.4 at rest.
-  float beam = g * g * g;
-  float light = 1.3 * beam / (1.0 + 0.4 * beam);
-  // A cooler zone radiates as the fourth power less. The glare comes from the bloom pass.
-  vec3 colour = starSurface(blackbodyRGB(temperature) * (STAR_CENTRE * zone * zone * zone * zone * light * 1.4 / 1.3), limb);
+  // The glare comes from the bloom pass.
+  vec3 colour = starColour(uStarVelocityTemp.w, g, zone, limb);
   starPeak = max(colour.r, max(colour.g, colour.b));
   return colour;
 }

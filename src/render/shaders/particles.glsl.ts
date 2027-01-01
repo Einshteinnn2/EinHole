@@ -412,6 +412,9 @@ uniform vec2 uResolution;
 uniform vec3 uCamPos;
 uniform float uTempK;
 uniform float uIsStar;
+uniform vec3 uBeta;          // velocity of the star as a share of the speed of light
+uniform vec4 uHole;          // the hole of a one-hole scene: xyz and rs (0: none)
+uniform float uDopplerStrength;
 uniform sampler2D uMap;      // surface albedo of this planet
 uniform vec4 uLight[4];      // xyz = light source, w = its black body temperature (0 = off)
 uniform vec4 uLightPower;
@@ -456,7 +459,13 @@ void main() {
 
   if (uIsStar > 0.5) {
     // The law of the traced star, at rest: granules are far below a pixel, so no grain.
-    vec3 col = starSurface(blackbodyRGB(uTempK) * STAR_CENTRE, limbDarkening(ndotv));
+    // The shift of the traced star (geodesicRaymarch.glsl.ts), along a straight ray.
+    vec3 beta = uBeta / max(1.0, length(uBeta) / 0.95);
+    float shift = sqrt(1.0 - dot(beta, beta)) / (1.0 - dot(viewDir, beta));
+    float lapse = sqrt(max(0.0, 1.0 - uHole.w / max(length(vWorldPos - uHole.xyz), 1e-4)));
+    float cameraLapse = sqrt(max(1e-7, 1.0 - uHole.w / max(length(uCamPos - uHole.xyz), 1e-4)));
+    float g = mix(1.0, lapse * shift / cameraLapse, uDopplerStrength);
+    vec3 col = starColour(uTempK, g, 1.0, limbDarkening(ndotv));
     // Alpha is the surface's light, for the glare (postprocess.glsl.ts).
     outColor = vec4(col, max(col.r, max(col.g, col.b)));
   } else {

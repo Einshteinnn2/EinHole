@@ -213,7 +213,7 @@ describe('the star on the screen', () => {
 });
 
 /** A star that is drawn as a mesh, as every star is when there are two: its light at each mu. */
-async function meshStar(width: number) {
+async function meshStar(width: number, approach = 0) {
   const probe = BODY_FRAG.replace(/^#version.*\n/, '')
     .replace('in vec2 vUv;\nin vec3 vNormalWorld;', 'in vec2 vUv;\n#define vNormalWorld vec3(sqrt(1.0 - vUv.x * vUv.x), 0.0, vUv.x)')
     .replace('in vec3 vWorldPos;', 'const vec3 vWorldPos = vec3(0.0);')
@@ -222,6 +222,7 @@ async function meshStar(width: number) {
   const [pixels] = await renderRows(probe, [{ width, output: 0, uniforms: {
     uCamPos: { type: '3f', value: [0, 0, 20] }, uResolution: { type: '2f', value: [width, 1] },
     uIsStar: { type: '1f', value: [1] }, uTempK: { type: '1f', value: [5800] },
+    uBeta: { type: '3f', value: [0, 0, approach] }, uDopplerStrength: { type: '1f', value: [1] },
   } }]);
   return Array.from({ length: width }, (_, i) => [pixels[4 * i], pixels[4 * i + 1], pixels[4 * i + 2]]);
 }
@@ -238,5 +239,18 @@ describe('the second star', () => {
     expect(two.light).toBeCloseTo(one.light, 2);
     expect(twoRim.light).toBeCloseTo(oneRim.light, 2);
     expect(Math.max(two.r, two.g, two.b)).toBeLessThan(0.99);
+  }, 120_000);
+
+  // Which of two stars is traced changes when one is torn apart: the other must not jump.
+  it('dims and reddens with its speed as the traced star does', async () => {
+    const rest = await meshStar(64);
+    for (const approach of [-0.2, 0.2]) {
+      const [one, two, still] = await shown([
+        Array.from((await pixelsOf(0, 1, 0, GEODESIC_RAYMARCH_FRAG, approach)).slice(4 * WIDTH / 2, 4 * WIDTH / 2 + 3)),
+        (await meshStar(64, approach))[63], rest[63]]);
+      expect(two.light).toBeCloseTo(one.light, 2);
+      expect(two.b / two.r).toBeCloseTo(one.b / one.r, 2);
+      expect(Math.sign(two.light - still.light)).toBe(Math.sign(approach));
+    }
   }, 120_000);
 });
