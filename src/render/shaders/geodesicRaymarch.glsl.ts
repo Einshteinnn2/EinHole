@@ -17,8 +17,8 @@ void main() {
  *  - location 1: Horizon depth, capture flag integrated disk opacity and stellar visibility
  */
 /** How a photosphere shines, for the traced star and for a star drawn as a mesh. */
-export const STAR_LIGHT_GLSL = /* glsl */ `// The surface has an exposure of its own, as through a camera's dark filter. The centre of a
-// star at rest is this much linear light on the screen (pixel 0.93), short of clipping.
+export const STAR_LIGHT_GLSL = /* glsl */ `// The surface has an exposure of its own, as through a camera's dark filter. This much light
+// leaves the centre of a star at rest.
 const float STAR_CENTRE = 0.85;
 // The inverse of the tone curve and exposure of the last pass (postprocess.glsl.ts), so the
 // screen shows the surface linearly: limb law and black body colour arrive unchanged.
@@ -26,13 +26,37 @@ vec3 beforeDisplayCurve(vec3 y) {
   vec3 p = 0.59 * y - 0.03, q = 2.51 - 2.43 * y;
   return (p + sqrt(p * p + 0.56 * q * y)) / (2.0 * q * 1.08);
 }
-// Light beyond the centre of a star at rest (beaming, a hot side) bends into a shoulder that
-// keeps its hue and never clips. The shoulder is set by the light before the limb darkens it: an
-// over-lit disc would else press centre and limb to one value and lose its round shape.
+// A stellar surface is far brighter than all around it, so it sits high on the response of a
+// camera exposed for the scene: 1 - exp(-exposure). A star at rest is near white (0.91 on the
+// screen before the pixel gamma), a receding one is dimmer but not grey, an approaching one
+// brighter, and none clips. One curve for every star and scene. It takes the light before the
+// limb darkens it, so the disc keeps its round shape.
 vec3 starSurface(vec3 light, vec3 limb) {
   float peak = max(light.r, max(light.g, light.b));
-  if (peak > STAR_CENTRE) light *= (STAR_CENTRE + 0.1 * (1.0 - exp((STAR_CENTRE - peak) / 0.1))) / peak;
+  light *= 0.96 * (1.0 - exp(-3.0 * peak / STAR_CENTRE)) / max(peak, 1e-6);
   return beforeDisplayCurve(light * limb);
+}
+// A tide weakens gravity at the stretched tips and adds to it at the sides, and a surface is as
+// hot as its gravity lets it be (von Zeipel; Lucy below about 7000 K). The tide is read from the
+// engine's own stretch, cosTide is the angle from the tidal axis on the undeformed star.
+float gravityDarkening(float cosTide, float stretch, float kelvin) {
+  float gravity = 1.0 - 2.0 * (1.0 - 1.0 / stretch) * (1.5 * cosTide * cosTide - 0.5);
+  // The law fails toward break-up, where it overstates how dark the weak side is (Espinosa Lara &
+  // Rieutord 2011, doi 10.1051/0004-6361/201117252, for rotation). Below 0.3 it eases to a floor
+  // with no kink: a hard clamp drew a flat dark cap with a rim on the tip.
+  if (gravity < 0.3) gravity = 0.1 + 0.2 * exp((gravity - 0.3) / 0.2);
+  return pow(gravity, kelvin > 7000.0 ? 0.25 : 0.08);
+}
+
+// One law for a star surface, traced or drawn as a mesh. g is the ratio of the frequency seen to
+// the frequency sent (motion and gravity), zone the share of the temperature left by a tide.
+// The peak of the beaming response is compressed, so a close approach keeps the disc's shape;
+// a cooler zone radiates as the fourth power less. 1.3 / 1.4 at rest.
+vec3 starColour(float kelvin, float g, float zone, vec3 limb) {
+  float beam = g * g * g;
+  float light = 1.3 * beam / (1.0 + 0.4 * beam);
+  return starSurface(blackbodyRGB(kelvin * zone * g)
+                     * (STAR_CENTRE * zone * zone * zone * zone * light * 1.4 / 1.3), limb);
 }
 // The Sun's limb in red, green and blue: blue darkens faster, so the edge turns orange. The
 // quadratic coefficients follow procedural-planets (MIT) and are checked against Neckel & Labs.
@@ -345,18 +369,6 @@ float starIntersection(vec3 pos, vec3 segment) {
 }
 
 ${STAR_LIGHT_GLSL}
-// A tide weakens gravity at the stretched tips and adds to it at the sides, and a surface is as
-// hot as its gravity lets it be (von Zeipel; Lucy below about 7000 K). The tide is read from the
-// engine's own stretch, cosTide is the angle from the tidal axis on the undeformed star.
-float gravityDarkening(float cosTide, float stretch, float kelvin) {
-  float gravity = 1.0 - 2.0 * (1.0 - 1.0 / stretch) * (1.5 * cosTide * cosTide - 0.5);
-  // The law fails toward break-up, where it overstates how dark the weak side is (Espinosa Lara &
-  // Rieutord 2011, doi 10.1051/0004-6361/201117252, for rotation). Below 0.3 it eases to a floor
-  // with no kink: a hard clamp drew a flat dark cap with a rim on the tip.
-  if (gravity < 0.3) gravity = 0.1 + 0.2 * exp((gravity - 0.3) / 0.2);
-  return pow(gravity, kelvin > 7000.0 ? 0.25 : 0.08);
-}
-
 float starPeak;  // brightest channel of the last surface point
 float starMark;  // light of the star surface in this pixel, for the glare
 
@@ -380,13 +392,8 @@ vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
   // shallower, cooler layer seen at the edge.
   float zone = gravityDarkening(dot(uStarAxisStretch.xyz, normalize(material)), uStarAxisStretch.w,
                                 uStarVelocityTemp.w);
-  float temperature = uStarVelocityTemp.w * zone * g;
-  // Compress the peak of the beaming response to retain the photosphere's structure during a
-  // close approach. 1.3 / 1.4 at rest.
-  float beam = g * g * g;
-  float light = 1.3 * beam / (1.0 + 0.4 * beam);
-  // A cooler zone radiates as the fourth power less. The glare comes from the bloom pass.
-  vec3 colour = starSurface(blackbodyRGB(temperature) * (STAR_CENTRE * zone * zone * zone * zone * light * 1.4 / 1.3), limb);
+  // The glare comes from the bloom pass.
+  vec3 colour = starColour(uStarVelocityTemp.w, g, zone, limb);
   starPeak = max(colour.r, max(colour.g, colour.b));
   return colour;
 }
