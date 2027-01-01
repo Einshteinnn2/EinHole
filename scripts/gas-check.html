@@ -288,6 +288,67 @@
     canvas.remove();
     return { parcels: count, near: near.length, mean, worst, far };
   };
+  // Measured drift of one parcel over the α-disk rate, mean radius over the second orbit.
+  // With a pair, the companion is light and far, so that only the viscosity tells the cases apart.
+  async function drift(gas, alpha, aspect, pair) {
+    const M = 25, start = 8, period = 2 * Math.PI * Math.sqrt(start ** 3 / M);
+    const hole = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: M, rs: 0 };
+    const holes = pair ? [hole, { ...hole, mass: 0.001, x: 200 }] : [hole];
+    gas.load(new Float32Array([start, 0, 0, 1, 0, 0, Math.sqrt(M / start), 0]));
+    let radius = 0, reference = 0, samples = 0;
+    for (let k = 1; k / 30 < 2 * period; k++) {
+      gas.step(holes, 1 / 30, { newtonian: true, viscosity: alpha, pressure: 0 });
+      if (k / 30 < period) continue;
+      const d = await gas.read();
+      radius += Math.hypot(d[0], d[2]);
+      reference += (start ** 1.5 - 2.25 * alpha * aspect ** 2 * Math.sqrt(M) * (k / 30)) ** (2 / 3);
+      samples++;
+    }
+    return (start - radius / samples) / (start - reference / samples);
+  }
+  window.pairDrift = async () => drift(await GpuGas.create(), 0.25, 0.1, true);
+  // Pressure push on a small cloud beside one hole of a pair, over the thin-disk law
+  // P = cs²ρ with cs² = (H/r)² M/r, so a = −cs²∇ln ρ − ∇cs². A lone hole has cs² = 0.0625.
+  // Returns the two relative errors: of the push at rest, and of the added push where
+  // the cloud converges, which the disk temperature must not scale.
+  window.pairPressure = async () => {
+    const gas = await GpuGas.create(), M = 25, dt = 1 / 60;
+    const hole = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: M, rs: 0 };
+    const pairHoles = [hole, { ...hole, mass: 0.001, x: 200 }];
+    const cloud = (inward) => {
+      const data = new Float32Array(2000 * 8);
+      for (let i = 0; i < 2000; i++) {
+        const turn = i * 2.399963, out = 1.5 * Math.sqrt(i / 2000);
+        const x = out * Math.cos(turn), z = out * Math.sin(turn);
+        data.set([8 + x, 0, z, 1, -inward * x, 0, -inward * z, 0], i * 8);
+      }
+      return data;
+    };
+    async function push(holes, inward) {
+      const speeds = async (pressure) => {
+        gas.load(cloud(inward));
+        gas.step(holes, dt, { newtonian: true, viscosity: 0, pressure });
+        return gas.read();
+      };
+      const on = await speeds(1), off = await speeds(0);
+      return on.map((v, i) => v - off[i]);
+    }
+    const one = await push([hole], 0), pair = await push(pairHoles, 0);
+    const oneIn = await push([hole], 1), pairIn = await push(pairHoles, 1);
+    const at = cloud(0), sums = [0, 0, 0, 0];
+    for (let i = 0; i < at.length; i += 8) {
+      const r = Math.hypot(at[i], at[i + 2]), cs2 = 0.1 ** 2 * M / r;
+      for (const [k, axis] of [[4, 0], [6, 2]]) {
+        const law = cs2 / 0.0625 * one[i + k] + dt * cs2 * at[i + axis] / r ** 2;
+        const shock = oneIn[i + k] - one[i + k];
+        sums[0] += (pair[i + k] - law) ** 2;
+        sums[1] += law ** 2;
+        sums[2] += (pairIn[i + k] - pair[i + k] - shock) ** 2;
+        sums[3] += shock ** 2;
+      }
+    }
+    return [Math.sqrt(sums[0] / sums[1]), Math.sqrt(sums[2] / sums[3])];
+  };
   window.run = async () => {
     const gas = await GpuGas.create();
     if (!gas) return { error: 'no WebGPU' };
@@ -412,19 +473,9 @@
     // α-disk drift, as src/physics/viscosity.law.test.ts (doi:10.1146/annurev.aa.19.090181.001033):
     // dr/dt = −1.5 α (H/r)² √(M/r), H/r = 0.3, mean radius over the second orbit.
     out.drift = [];
-    for (const alpha of [0.1, 0.25]) {
-      const M = 25, start = 8, period = 2 * Math.PI * Math.sqrt(start ** 3 / M);
-      gas.load(new Float32Array([start, 0, 0, 1, 0, 0, Math.sqrt(M / start), 0]));
-      let radius = 0, reference = 0, samples = 0;
-      for (let k = 1; k / 30 < 2 * period; k++) {
-        gas.step([{ ...hole, mass: M, rs: 0 }], 1 / 30, { newtonian: true, viscosity: alpha, pressure: 0 });
-        if (k / 30 < period) continue;
-        const d = await gas.read();
-        radius += Math.hypot(d[0], d[2]);
-        reference += (start ** 1.5 - 2.25 * alpha * 0.09 * Math.sqrt(M) * (k / 30)) ** (2 / 3);
-        samples++;
-      }
-      out.drift.push((start - radius / samples) / (start - reference / samples));
+    // The same law in the disk of one hole of a pair, which is thinner (gasPairDisk.law.test.ts).
+    for (const [alpha, aspect, pair] of [[0.1, 0.3, false], [0.25, 0.3, false], [0.25, 0.1, true]]) {
+      out.drift.push(await drift(gas, alpha, aspect, pair));
     }
 
     // Gas steps of a long scene make no new GPU buffers or textures. Drawing is not counted here.

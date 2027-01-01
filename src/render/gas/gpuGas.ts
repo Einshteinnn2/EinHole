@@ -79,7 +79,7 @@ export class GpuGas {
     this.due = buffer(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     this.mass = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.field = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
-    this.potential = buffer(CELLS * 4, GPUBufferUsage.STORAGE);
+    this.potential = buffer(CELLS * 8, GPUBufferUsage.STORAGE);
     device.addEventListener('uncapturederror', (e) => (this.error ||= (e as GPUUncapturedErrorEvent).error.message));
     void device.lost.then((info) => (this.error ||= `device lost: ${info.message}`));
     this.context = canvas?.getContext('webgpu') ?? null;
