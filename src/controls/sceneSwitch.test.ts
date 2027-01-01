@@ -42,8 +42,6 @@ beforeAll(async () => {
     performance.now = () => document.querySelector('canvas#gas')?.style.visibility === 'hidden' ? (still ??= now()) : ((still = undefined), now());
   })`);
   await page.waitForFunction(() => 'engine' in window);
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
 }, 120_000);
 
 afterAll(async () => {
@@ -60,6 +58,9 @@ test('the gas of two holes does not stay over the paused cloud', async () => {
   await click('#btn-pause');
   await click('[data-scene="binary"]');
   await expect.poll(shown, { timeout: 60_000 }).toBe(true);
+  // Long frames from here on: the switch is under test, not the time the gas takes to start.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await click('[data-scene="cloud"]');
   await expect.poll(shown, { timeout: 15_000 }).toBe(false);
 }, 120_000);
