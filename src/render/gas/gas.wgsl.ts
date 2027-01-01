@@ -244,7 +244,8 @@ struct Out { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1) 
 
 // Where a parcel appears: the null geodesic past each hole (Poutanen 2020, A&A 640 A24,
 // eq. for cos alpha). It raises the far side of a disk over the shadow. Near alignment the
-// formula fails; there the weak-field point lens is the larger of the two, and is taken.
+// formula fails; there the weak-field point lens is the larger of the two, and is taken. Only
+// the excess over the straight line is applied, so a hole with no mass moves nothing.
 fn lensed(world: vec3f) -> vec3f {
   var result = world;
   for (var i = 0u; i < u32(view.camera.w); i++) {
@@ -265,8 +266,9 @@ fn lensed(world: vec3f) -> vec3f {
     let x = (1.0 - u) * y * (1.0 + u * u * y * y / 112.0
       - 2.7182818 * u * y / 100.0 * (log(1.0 - 0.5 * y) + 0.5 * y));
     let bent = r * sqrt(max(x * (2.0 - x), 0.0) / (1.0 - u));
-    // The bending is seen from the distance of the hole, the parcel from its own.
-    var image = beta + (bent - beta) * ds / dl;
+    // Only the excess over the straight line bends, seen from the distance of the hole: with
+    // no mass nothing moves, also past the clamp of y.
+    var image = beta + (bent - r * sqrt(y * (2.0 - y))) * ds / dl;
     let dls = ds - dl;
     if (dls > 0.0) {
       let einstein2 = 2.0 * rs * dls * ds / dl;

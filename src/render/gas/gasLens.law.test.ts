@@ -16,6 +16,14 @@ const GEODESIC: [r: number, psiDegrees: number, impact: number][] = [
   [6, 60, 5.339], [6, 90, 6.481], [6, 120, 6.357], [6, 150, 5.364], [6, 165, 4.775],
   [10, 90, 10.488], [10, 165, 6.339], [30, 165, 12.774],
 ];
+/** Near and at alignment, where the formula fails and the point lens takes over. The point lens
+ *  is first order in rs / b and is up to 8 % short here, so the bound is 9 %. */
+const ALIGNED: typeof GEODESIC = [[100, 178, 16.634], [100, 180, 14.891], [40, 180, 9.700]];
+/** A viewer 47 rs from the hole, as near as the scenes put the camera: angle on the sky, radians. */
+const NEAR = 47;
+const ANGLES: [r: number, psiDegrees: number, angle: number][] = [
+  [6, 90, 0.138624], [6, 150, 0.107909], [10, 150, 0.145462], [20, 90, 0.418243], [20, 30, 0.323774],
+];
 /** Far enough that a finite viewer distance changes nothing at this tolerance. */
 const VIEWER = 20_000;
 
@@ -39,19 +47,17 @@ test('a parcel of the gas layer appears where the geodesic says', async () => {
   try {
     const page = await browser.newPage();
     await page.goto(new URL('/scripts/gas-check.html', server.resolvedUrls!.local[0]).href);
-    const emitters = GEODESIC.flatMap(([r, psi]) => {
-      const a = (psi * Math.PI) / 180;
-      return [r * Math.sin(a), 0, r * Math.cos(a), 0];
-    });
-    const images = await page.evaluate(async ({ code, data, viewer }) => {
+    // The parcels of the cases, and where the shader shows them to a viewer on the z axis.
+    const show = (cases: typeof GEODESIC, viewer: number, second = [0, 0, 0, 0]) => page.evaluate(async ({ code, data, viewer, second }) => {
       const device = await (await navigator.gpu.requestAdapter())!.requestDevice();
       const pipeline = await device.createComputePipelineAsync({
         layout: 'auto', compute: { module: device.createShaderModule({ code }), entryPoint: 'main' },
       });
       // View: camera (position, hole count) after the matrix, then the hole (position, rs).
       const view = new Float32Array(16 + 4 + 16 + 8 + 32);
-      view.set([0, 0, viewer, 1], 16);
+      view.set([0, 0, viewer, second[3] ? 2 : 1], 16);
       view.set([0, 0, 0, 1], 20);
+      view.set(second, 24);
       const uniform = device.createBuffer({ size: view.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       device.queue.writeBuffer(uniform, 0, view);
       const size = data.length * 4;
@@ -71,13 +77,29 @@ test('a parcel of the gas layer appears where the geodesic says', async () => {
       device.queue.submit([encoder.finish()]);
       await read.mapAsync(GPUMapMode.READ);
       return Array.from(new Float32Array(read.getMappedRange()));
-    }, { code: probe, data: emitters, viewer: VIEWER });
-    const measured = GEODESIC.map((_, i) => {
+    }, {
+      code: probe, viewer, second,
+      data: cases.flatMap(([r, psi]) => {
+        const a = (psi * Math.PI) / 180;
+        // At 180 degrees a hair off the axis, so that the side of the image is defined.
+        return [Math.max(r * Math.sin(a), 0.001), 0, r * Math.cos(a), 0];
+      }),
+    }).then((images) => cases.map((_, i) => {
       const [x, y, z] = images.slice(i * 4, i * 4 + 3);
-      return (Math.hypot(x, y) / (VIEWER - z)) * VIEWER;
-    });
-    console.log(GEODESIC.map(([r, psi, b], i) => `r=${r} psi=${psi}: ${measured[i].toFixed(3)} law ${b}`).join('\n'));
-    GEODESIC.forEach(([, , b], i) => expect(Math.abs(measured[i] / b - 1)).toBeLessThan(0.02));
+      return Math.atan(Math.hypot(x, y) / (viewer - z));
+    }));
+    const hold = (cases: typeof GEODESIC, measured: number[], tolerance: number) => {
+      console.log(cases.map(([r, psi, law], i) => `r=${r} psi=${psi}: ${measured[i].toFixed(4)} law ${law}`).join('\n'));
+      cases.forEach(([, , law], i) => expect(Math.abs(measured[i] / law - 1)).toBeLessThan(tolerance));
+    };
+    const impact = (angles: number[]) => angles.map((a) => Math.tan(a) * VIEWER);
+    hold(GEODESIC, impact(await show(GEODESIC, VIEWER)), 0.02);
+    hold(ALIGNED, impact(await show(ALIGNED, VIEWER)), 0.09);
+    hold(ANGLES, await show(ANGLES, NEAR), 0.02);
+    // A second hole with almost no mass changes nothing, also for a parcel right behind it.
+    const alone = await show(ALIGNED, VIEWER);
+    const beside = await show(ALIGNED, VIEWER, [0, 0, 50, 1e-6]);
+    beside.forEach((a, i) => expect(Math.abs(a / alone[i] - 1)).toBeLessThan(0.01));
   } finally {
     await browser.close();
     await server.close();
