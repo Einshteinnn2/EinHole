@@ -21,7 +21,8 @@ export function seedGas(engine: PhysicsEngine, count: number, random: () => numb
   const out = new Float32Array(count * GAS_STRIDE);
   if (!parents.length || !holes.length) return out;
   for (let k = 0; k < count; k++) {
-    const i = parents[k % parents.length];
+    // Spread the children evenly over the parents: every disk keeps its share of the mass.
+    const i = parents[Math.floor((k * parents.length) / count)];
     let owner = holes[0], pull = 0;
     for (const h of holes) {
       const strength = h.mass / ((h.posX - p.posX[i]) ** 2 + (h.posY - p.posY[i]) ** 2 + (h.posZ - p.posZ[i]) ** 2);
