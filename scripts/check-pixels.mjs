@@ -104,7 +104,7 @@ async function actions({ page, step, shot, click, set, wheel }, first) {
   await step(2);
   await shot('impulse');
   await page.mouse.up();
-  await click('[data-tool="impulse"]');
+  await click('#btn-cancel-placement');
   for (const count of ['50000', '2000']) {
     await set('#ctl-pcount', count);
     await step(5);
