@@ -2,8 +2,11 @@
 :root {
   color-scheme: dark;
   /* One material: see-through glass that dims what is behind it. White behind it still leaves 4.5:1 for text. */
-  --surface: rgba(6, 9, 14, .28);
-  --glass: blur(6px) brightness(.48) saturate(1.2);
+  --surface: transparent;
+  /* Light enough to watch the scene through, without clipping: the disk keeps its colours. The text
+     carries its own dark outline, which keeps 4.5:1 even over pure white. */
+  --glass: blur(3px) saturate(1.1) brightness(.7);
+  --halo: rgba(0, 0, 0, .65);
   --line: rgba(214, 226, 244, .13);
   --line-strong: rgba(214, 226, 244, .3);
   --hover: rgba(214, 226, 244, .07);
@@ -41,7 +44,10 @@ html, body, #app {
 #viewport { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 #viewport:active { cursor: grabbing; }
 #app:has(.placement-active) #viewport { cursor: crosshair; }
-#hud-root { position: fixed; inset: 0; z-index: 10; pointer-events: none; text-shadow: 0 1px 2px rgba(0, 0, 0, .7); }
+#hud-root { position: fixed; inset: 0; z-index: 10; pointer-events: none; text-shadow: 0 1px 2px rgba(0, 0, 0, .7); -webkit-text-stroke: 3px var(--halo); paint-order: stroke fill; }
+/* Controls reset the shadow in the browser's own styles. Lines and icons get the same outline as text. */
+#hud-root :where(button, input, select, summary) { text-shadow: inherit; }
+#hud-root svg, .hud-sheet.more::after { filter: drop-shadow(0 0 1px var(--halo)) drop-shadow(0 0 2px var(--halo)); }
 #hud-root.hud-hidden > :not(.hud-reveal-pill) { display: none; }
 
 .btn, .mode-tab {
@@ -305,6 +311,7 @@ input[type='range'] {
 input[type='range']::-webkit-slider-runnable-track {
   height: 2px;
   background: linear-gradient(90deg, var(--accent) var(--fill, 0%), var(--line-strong) var(--fill, 0%));
+  box-shadow: 0 0 0 1px var(--halo);
 }
 input[type='range']::-webkit-slider-thumb {
   appearance: none;
@@ -315,7 +322,7 @@ input[type='range']::-webkit-slider-thumb {
   border-radius: 50%;
   background: #0a0e15;
 }
-input[type='range']::-moz-range-track { height: 2px; background: var(--line-strong); }
+input[type='range']::-moz-range-track { height: 2px; background: var(--line-strong); box-shadow: 0 0 0 1px var(--halo); }
 input[type='range']::-moz-range-progress { height: 2px; background: var(--accent); }
 input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 1.5px solid var(--accent); border-radius: 50%; background: #0a0e15; }
 
