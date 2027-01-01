@@ -1,10 +1,11 @@
 // Physics and the look of bodies change only with a law test that names its source.
+// A render change also passes when check-pixels.mjs finds every pixel unchanged.
 // It cannot tell whether the source is right or whether the touched test covers the change.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { lawGate } from './law-gate.mjs';
 
-const governed = /^src\/(physics|scenes|render)\//;
 const lawTest = /^src\/.+\.law\.test\.ts$/;
 const source = /^ \* Source: https:\/\/(doi\.org\/10\.\d{4,}\/\S+|arxiv\.org\/abs\/\S+)/m;
 
@@ -20,7 +21,7 @@ let base = git('merge-base', 'origin/main', 'HEAD');
 if (base === git('rev-parse', 'HEAD') && !git('status', '--porcelain')) base = git('rev-parse', 'HEAD^');
 
 const changed = [...list('diff', '--name-only', '--no-renames', base), ...list('ls-files', '--others', '--exclude-standard')];
-const physics = changed.filter((file) => governed.test(file) && !file.endsWith('.test.ts'));
 const laws = changed.filter((file) => lawTest.test(file) && existsSync(file));
-assert.ok(!physics.length || laws.length,
-  `Physics or look changed without a sourced *.law.test.ts in the same change: ${physics.join(', ')}`);
+const blocked = await lawGate(changed, laws, async () => (await import('./check-pixels.mjs')).samePixels(base));
+assert.ok(!blocked.length,
+  `Physics or look changed without a sourced *.law.test.ts in the same change: ${blocked.join(', ')}`);
