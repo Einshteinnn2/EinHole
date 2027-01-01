@@ -1,28 +1,16 @@
 /**
- * The sky: real star data baked once into a cube map, so the per-frame cost of
- * the background is a single texture fetch.
- * RGB = stars and galaxy, A = unresolved glow of the Milky Way.
+ * The sky: real star data, read for each ray straight from the two maps, so a star is as sharp as
+ * the data. A copy into a cube map first blurred it: the cube was coarser than the map.
  * Maps: NASA/Goddard Space Flight Center Scientific Visualization Studio,
  * Deep Star Maps 2020 (svs.gsfc.nasa.gov/4851). Gaia DR2: ESA/Gaia/DPAC.
  */
-export const SKY_BAKE_FRAG = /* glsl */ `// GLSL ES 3.00 (#version 300 es via THREE.GLSL3)
-precision highp float;
+// Toward the celestial poles a ray pixel spans many texels of longitude but few of
+// latitude. Without anisotropic filtering the long side picks the mip level and blurs both.
+export const SKY_ANISOTROPY = 16;
 
-uniform int uFace;
-uniform float uSize;
+export const SKY_GLSL = /* glsl */ `
 uniform sampler2D uStars;    // equirectangular, equatorial coordinates
 uniform sampler2D uMilkyWay;
-out vec4 outColor;
-
-vec3 faceDirection(vec2 pixel) {
-  vec2 c = pixel / uSize * 2.0 - 1.0;
-  if (uFace == 0) return normalize(vec3(1.0, -c.y, -c.x));
-  if (uFace == 1) return normalize(vec3(-1.0, -c.y, c.x));
-  if (uFace == 2) return normalize(vec3(c.x, 1.0, c.y));
-  if (uFace == 3) return normalize(vec3(c.x, -1.0, -c.y));
-  if (uFace == 4) return normalize(vec3(c.x, -c.y, 1.0));
-  return normalize(vec3(-c.x, -c.y, -1.0));
-}
 
 // World direction to map coordinates. The galactic centre lies just behind
 // the first view, the galactic plane tilted across it.
@@ -38,15 +26,14 @@ vec2 skyUv(vec3 dir) {
   return vec2(fract(0.5 - ra / 6.28318530718), 0.5 + asin(clamp(q.z, -1.0, 1.0)) / 3.14159265359);
 }
 
-void main() {
-  vec3 stars = vec3(0.0);
-  float glow = 0.0;
-  // Four taps a pixel, so faint stars do not flicker in and out.
-  for (int i = 0; i < 4; i++) {
-    vec2 uv = skyUv(faceDirection(gl_FragCoord.xy + vec2(float(i & 1), float(i >> 1)) * 0.5 - 0.25));
-    stars += textureLod(uStars, uv, 0.0).rgb;
-    glow += dot(textureLod(uMilkyWay, uv, 0.0).rgb, vec3(0.2126, 0.7152, 0.0722));
-  }
-  outColor = vec4(stars * 0.25, glow * 0.25);
+// RGB = stars and galaxy, A = unresolved glow of the Milky Way.
+vec4 skyTexel(vec3 dir) {
+  vec2 uv = skyUv(dir);
+  // The map wraps in longitude: a step across the seam is not a step across the whole sky.
+  vec2 dx = dFdx(uv), dy = dFdy(uv);
+  dx.x -= floor(dx.x + 0.5);
+  dy.x -= floor(dy.x + 0.5);
+  return vec4(textureGrad(uStars, uv, dx, dy).rgb,
+              dot(textureGrad(uMilkyWay, uv, dx, dy).rgb, vec3(0.2126, 0.7152, 0.0722)));
 }
 `;
