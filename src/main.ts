@@ -23,6 +23,8 @@ const DEBRIS_HEADROOM = 3000;
 class EinHoleApp {
   /** Parcels that thrown holes brought on top of the chosen count. */
   private thrownGas = 0;
+  /** The density setting at which this scene's gas has its own mass. The cloud takes none on load. */
+  private densityUnit = 1;
   private speedUpFrom: { from: number; to: number } | null = null;
   private readonly engine = new PhysicsEngine();
   private readonly renderer: RelativisticRenderer;
@@ -117,11 +119,6 @@ class EinHoleApp {
         onTogglePause: () => {
           this.setScenePaused(!this.paused);
           return this.paused;
-        },
-        onStepForward: () => {
-          this.setScenePaused(true);
-          this.hud.setPaused(true);
-          this.engine.step(this.engine.config.fixedDt);
         },
         onParticleCountChange: (count) => {
           this.particleCount = count;
@@ -240,6 +237,7 @@ class EinHoleApp {
     } else {
       this.applyRegime(id);
     }
+    this.densityUnit = id === 'cloud' ? this.renderer.settings.diskDensity : 1;
     if (id !== 'cloud') this.engine.scaleGasMass(this.renderer.settings.diskDensity);
     this.engine.initializeState();
     this.renderer.invalidateDiskGas();
@@ -282,7 +280,8 @@ class EinHoleApp {
   /** Every setting back to its default, on the running scene. */
   private resetSettings(): void {
     const { config } = this.engine;
-    this.engine.scaleGasMass(1 / this.renderer.settings.diskDensity);
+    this.engine.scaleGasMass(this.densityUnit / this.renderer.settings.diskDensity);
+    this.densityUnit = 1;
     Object.assign(this.renderer.settings, DEFAULT_RENDER_SETTINGS);
     this.renderer.setDetail(DEFAULT_RENDER_SETTINGS.detail);
     Object.assign(config, DEFAULT_PHYSICS_CONFIG, { timeScale: DEFAULT_TIME_SCALE, enableGravitationalWaves: true });
