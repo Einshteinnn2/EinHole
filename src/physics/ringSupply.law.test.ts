@@ -16,6 +16,12 @@
  *      the gas (Davis, Siess & Deschamps 2013, section 1; the stream: Lubow & Shu 1975). So gas
  *      comes back while the supply is on, also when nothing is swallowed. The rate, 0.5 % of the
  *      gas parcels per second, is our choice: the measured steady capture of the supplied scenes.
+ *      The ring follows the current separation: the cavity of a coupled disk shrinks with the
+ *      binary (Dittmann, Ryan & Miller 2023), and accretion declines only gradually, to about half,
+ *      near the merger (Farris et al. 2014, H/r = 0.1, alpha = 0.1). Our choice: a coupled disk
+ *      over the whole inspiral, with no decline. A pair that moved apart keeps the starting ring.
+ * Source: https://doi.org/10.3847/2041-8213/acd183
+ * Source: https://doi.org/10.1093/mnrasl/slu184
  * Source: https://doi.org/10.1046/j.1365-8711.2003.06241.x
  * Source: https://doi.org/10.1051/0004-6361/201220391
  * Source: https://doi.org/10.1086/153614
@@ -59,9 +65,9 @@ describe('Gas supply of the common ring', () => {
     expect(Math.sign(x * vz - z * vx)).toBe(turn);
   });
 
-  // The ring does not follow an inspiral: its gas is left behind
-  // (decoupling, https://doi.org/10.1086/429618). 5 separations for gas that left is our choice.
-  it('supplies again only gas past 5 starting separations, also when the pair has come closer', () => {
+  // The cavity of a coupled disk shrinks with the binary, so the returned gas follows the pair.
+  // Gas that left is the gas past 5 starting separations, our choice.
+  it('returns gas 1.5 current separations out after the pair has come closer', () => {
     const { engine, one, two, a, mean } = binary();
     const p = engine.particles;
     const put = (r: number) => {
@@ -70,12 +76,28 @@ describe('Gas supply of the common ring', () => {
       engine.update(1 / 60);
       return Math.hypot(p.posX[0] - mean('posX'), p.posZ[0] - mean('posZ')) / a;
     };
+    const cx = mean('posX'), cz = mean('posZ');
     for (const body of [one, two]) {
-      body.posX = mean('posX') + (body.posX - mean('posX')) / 3;
-      body.posZ = mean('posZ') + (body.posZ - mean('posZ')) / 3;
+      body.posX = cx + (body.posX - cx) / 3;
+      body.posZ = cz + (body.posZ - cz) / 3;
     }
     expect(put(3 * a)).toBeCloseTo(3, 1);
-    expect(put(6 * a)).toBeCloseTo(1.5, 1);
+    expect(put(6 * a)).toBeCloseTo(0.5, 1); // 1.5 × a third of the separation;
+  });
+
+  // A wider pair must not get its gas back past the escape radius, where it would be remade forever.
+  it('returns gas no farther out than 1.5 starting separations when the pair has moved apart', () => {
+    const { engine, one, two, a, mean } = binary();
+    const p = engine.particles;
+    const cx = mean('posX'), cz = mean('posZ');
+    for (const body of [one, two]) {
+      body.posX = cx + (body.posX - cx) * 4;
+      body.posZ = cz + (body.posZ - cz) * 4;
+    }
+    p.posX[0] = mean('posX') + 6 * a; p.posY[0] = 0; p.posZ[0] = mean('posZ');
+    p.velX[0] = 0; p.velY[0] = 0; p.velZ[0] = 0;
+    engine.update(1 / 60);
+    expect(Math.hypot(p.posX[0] - mean('posX'), p.posZ[0] - mean('posZ')) / a).toBeCloseTo(1.5, 1);
   });
 
   it('keeps supplied gas weightless: no pull on a hole, also after the gas is copied', () => {
