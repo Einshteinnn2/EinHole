@@ -2,6 +2,7 @@ import {
   DEFAULT_PHYSICS_CONFIG,
   DEFAULT_PARTICLE_COUNT,
   DISK_ASPECT,
+  PAIR_DISK_ASPECT,
   RING_ESCAPE_RADIUS,
   RING_SUPPLY_RADIUS,
   MAX_MASSIVE_BODIES,
@@ -14,6 +15,7 @@ import {
   DEBRIS_LIFE,
 } from './types.ts';
 import { GasGravity } from './gasGravity.ts';
+import { mainSequenceTemperature } from './mainSequence.ts';
 import { GasCollisions, DENSITY_CELL, mergeDebris } from './collisions.ts';
 import type {
   ImpulseParams,
@@ -27,6 +29,7 @@ import {
   PARTICLE_FLAG_ALIVE,
   PARTICLE_FLAG_TIDAL,
   ParticlePool,
+  SUPPLIED_GAS,
 } from './particlePool.ts';
 
 /**
@@ -53,6 +56,8 @@ export function createSeededRng(seed: number): () => number {
 const CONTACT_STRETCH = (10.686 / 6.902) ** (2 / 3);
 /** Mirrored parcel pairs a fully disrupted star breaks into. */
 const DISRUPTION_PAIRS = 1200;
+/** Gas parcels each star sheds in a merger. Our choice: enough to show the tails. */
+const COLLISION_PARCELS = 300;
 
 /** Simulated seconds in which colliding parcels lose most relative motion. */
 const COLLISION_TIME = 0.8;
@@ -89,8 +94,6 @@ export function jetEfficiency(spin: number): number {
   return 0.05 / (4 * Math.PI) * 50 ** 2 * w * w * (1 + 1.38 * w * w - 9.2 * w ** 4);
 }
 
-/** Donor mark of supplied gas (ring or stream): no body gave it, and it has no weight. */
-const SUPPLIED_GAS = -1;
 /** Share of the pool the gas disks may fill. The rest, 6000 of 50,000, holds old merged debris
  *  (up to about 3000) and one whole torn star (2 × DISRUPTION_PAIRS). */
 export const DISK_ROOM = 0.88;
@@ -502,6 +505,10 @@ export class PhysicsEngine {
     for (let i = 0; i < bodies.length; i++) {
       for (let j = i + 1; j < bodies.length; j++) {
         const a = bodies[i], b = bodies[j];
+        if (a.active && b.active && a.kind === 'star' && b.kind === 'star') {
+          this.collideStars(a, b);
+          continue;
+        }
         if (!a.active || !b.active || a.kind !== 'black_hole' || b.kind !== 'black_hole') continue;
         const x = a.posX - b.posX, y = a.posY - b.posY, z = a.posZ - b.posZ;
         const r = Math.hypot(x, y, z);
@@ -561,6 +568,106 @@ export class PhysicsEngine {
     // The ring belonged to the pair that is gone.
     this.ringSupply = 0;
     this.lastMerger = { time: this.simTime, x: keep.posX, y: keep.posY, z: keep.posZ, hole: keep.id };
+  }
+
+  /**
+   * Two stars that touch merge when the pass loses enough orbit energy in the stars: periastron
+   * inside the capture radius of Lai, Rasio & Shapiro 1993 as given by Rose et al. (eq. 1,
+   * arXiv 2511.01811), or an orbit that is already bound. The remnant sheds the mass share of
+   * Lombardi et al. 2002 (eq. 1, doi 10.1086/339060), with the radii of an n = 3 polytrope. The
+   * shed gas starts just outside the remnant, on the far side of each star. Ejected means unbound:
+   * it moves out at the escape speed and keeps the sideways motion of its star, which winds the
+   * tails. The remnant takes what is left of mass centre, momentum and angular momentum (as its
+   * rotation). Our choices: the cap shape, and a remnant radius that keeps the volume.
+   * Not modelled: capture without contact, the mass lost in a pass that does not capture, and
+   * gas that later falls back onto the remnant changing its rotation.
+   */
+  private collideStars(a: MassiveBody, b: MassiveBody): void {
+    const x = b.posX - a.posX, y = b.posY - a.posY, z = b.posZ - a.posZ;
+    const r = Math.hypot(x, y, z), touch = a.radius + b.radius;
+    if (r > touch) return;
+    const vx = b.velX - a.velX, vy = b.velY - a.velY, vz = b.velZ - a.velZ;
+    const mu = this.config.G * (a.mass + b.mass);
+    // The softened potential of the pair force, so the energy stays the same through the pass.
+    const energy = (vx * vx + vy * vy + vz * vz) / 2 - mu / Math.hypot(r, this.config.softening);
+    const h2 = (y * vz - z * vy) ** 2 + (z * vx - x * vz) ** 2 + (x * vy - y * vx) ** 2;
+    const periastron = h2 / (mu * (1 + Math.sqrt(Math.max(0, 1 + (2 * energy * h2) / mu ** 2))));
+    if (energy > 0) {
+      // u = speed at infinity over escape speed at contact. The fit is for equal stars; unequal
+      // ones use the mean mass (our choice). A mass unit is a solar mass.
+      const u = Math.sqrt((energy * touch) / mu);
+      const capture = 0.95 * ((a.mass + b.mass) / 10) ** 0.064 * (0.112 / u) ** (0.18 + Math.sqrt(u / 5.65));
+      if (periastron > capture * touch) return;
+    }
+    const total = a.mass + b.mass;
+    const share = 0.157 * (a.mass * b.mass / total ** 2) * (0.4652 * touch) / (0.2833 * touch + 1.8 * periastron);
+
+    const p = this.particles;
+    const at = (axis: 'posX' | 'posY' | 'posZ' | 'velX' | 'velY' | 'velZ') => (a[axis] * a.mass + b[axis] * b.mass) / total;
+    const com = [at('posX'), at('posY'), at('posZ')], cv = [at('velX'), at('velY'), at('velZ')];
+    const reduced = (a.mass * b.mass) / total;
+    const orbit = [reduced * (y * vz - z * vy), reduced * (z * vx - x * vz), reduced * (x * vy - y * vx)];
+    const radius = Math.cbrt(a.radius ** 3 + b.radius ** 3);
+    const n = r > 0 ? [x / r, y / r, z / r] : [1, 0, 0];
+    const flat = Math.hypot(n[0], n[2]);
+    const u = flat > 0 ? [n[2] / flat, 0, -n[0] / flat] : [1, 0, 0];
+    const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+    // What the shed gas takes, about the centre of mass and in its frame.
+    let shed = 0;
+    const moment = [0, 0, 0], momentum = [0, 0, 0], turned = [0, 0, 0];
+    const count = Math.max(0, Math.min(COLLISION_PARCELS, Math.floor((p.capacity - p.aliveCount) / 2)));
+    for (const star of [a, b]) {
+      const side = star === a ? -1 : 1;
+      const mass = count ? (share * star.mass) / count : 0;
+      const own = [star.velX - cv[0], star.velY - cv[1], star.velZ - cv[2]];
+      let emitted = 0;
+      for (let k = 0; k < count; k++) {
+        const slot = p.acquireSlot(p.capacity);
+        if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
+        // A uniform cap of half angle 60 degrees around the star's side.
+        const cos = 1 - 0.5 * ((k + 0.5) / count), sin = Math.sqrt(1 - cos * cos), turn = k * 2.399963;
+        const dir = [0, 1, 2].map((i) => side * cos * n[i] + sin * (Math.cos(turn) * u[i] + Math.sin(turn) * v[i]));
+        const d = 1.02 * radius;
+        const q = dir.map((c) => c * d);
+        const out = Math.sqrt((2 * mu) / d), along = own[0] * dir[0] + own[1] * dir[1] + own[2] * dir[2];
+        const w = [0, 1, 2].map((i) => out * dir[i] + own[i] - along * dir[i]);
+        for (let i = 0; i < 3; i++) {
+          const j = (i + 1) % 3, l = (i + 2) % 3;
+          moment[i] += mass * q[i];
+          momentum[i] += mass * w[i];
+          turned[i] += mass * (q[j] * w[l] - q[l] * w[j]);
+        }
+        p.setParticle(slot, com[0] + q[0], com[1] + q[1], com[2] + q[2], cv[0] + w[0], cv[1] + w[1], cv[2] + w[2],
+          star.colorTemp, mass, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
+        p.donor[slot] = 0;
+        this.tidal.push(slot);
+        emitted++;
+      }
+      shed += mass * emitted;
+      star.mass -= mass * emitted;
+    }
+
+    const [keep, gone] = a.mass >= b.mass ? [a, b] : [b, a];
+    const M = total - shed;
+    const offset = moment.map((m) => -m / M), drift = momentum.map((m) => -m / M);
+    const spin = [0, 1, 2].map((i) => {
+      const j = (i + 1) % 3, l = (i + 2) % 3;
+      return orbit[i] - turned[i] - M * (offset[j] * drift[l] - offset[l] * drift[j]) +
+        (a.angularMomentum?.[i] ?? 0) + (b.angularMomentum?.[i] ?? 0);
+    }) as [number, number, number];
+    keep.posX = com[0] + offset[0];
+    keep.posY = com[1] + offset[1];
+    keep.posZ = com[2] + offset[2];
+    keep.velX = cv[0] + drift[0];
+    keep.velY = cv[1] + drift[1];
+    keep.velZ = cv[2] + drift[2];
+    keep.radius = radius;
+    keep.mass = M;
+    keep.angularMomentum = spin;
+    keep.colorTemp = mainSequenceTemperature(M);
+    gone.active = false;
+    gone.mass = 0;
+    this.energyInitialized = false;
   }
 
   private computeMassiveAccelerations(): void {
@@ -984,7 +1091,8 @@ export class PhysicsEngine {
     const radial = (vx * rx + vy * ry + vz * rz) / (r * r);
     const tx = vx - radial * rx, ty = vy - radial * ry, tz = vz - radial * rz;
     // dl/dt = l v_r / (2r) for a Keplerian orbit.
-    const k = Math.min(0.02, (0.75 * this.config.viscosityAlpha * DISK_ASPECT ** 2 * Math.hypot(tx, ty, tz) * dt) / r);
+    const aspect = holes.length > 1 ? PAIR_DISK_ASPECT : DISK_ASPECT;
+    const k = Math.min(0.02, (0.75 * this.config.viscosityAlpha * aspect ** 2 * Math.hypot(tx, ty, tz) * dt) / r);
     p.velX[i] -= k * tx;
     p.velY[i] -= k * ty;
     p.velZ[i] -= k * tz;
@@ -995,7 +1103,8 @@ export class PhysicsEngine {
     bh.velZ += share * tz;
   }
 
-  /** Change the total gas mass. Self-gravity and capture follow from it. */
+  /** Change the total gas mass. Self-gravity and capture follow from it, except for test gas
+   *  (the external supply and the gas of a pair scene), where only the jet and flares follow. */
   scaleGasMass(factor: number): void {
     const { count, mass } = this.particles;
     if (!(factor > 0) || factor === 1) return;
