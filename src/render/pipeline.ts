@@ -25,13 +25,13 @@ import {
   KAWASE_DOWN_FRAG,
   KAWASE_UP_FRAG,
 } from './shaders/postprocess.glsl.ts';
-import { SKY_BAKE_FRAG } from './shaders/sky.glsl.ts';
 import starsUrl from './sky/stars.webp';
 import milkyWayUrl from './sky/milkyway.webp';
 import marsUrl from './planets/mars.webp';
 import jupiterUrl from './planets/jupiter.webp';
 import { createNoiseTexture } from './noiseTexture.ts';
-import { GasLayer } from './gas/gasLayer.ts';
+import { GAS_READY, GasLayer } from './gas/gasLayer.ts';
+import { SKY_ANISOTROPY } from './shaders/sky.glsl.ts';
 
 const BLOOM_MIP_LEVELS = 5;
 const MAX_RENDER_BHS = 4;
@@ -102,7 +102,6 @@ export class RelativisticRenderer {
   private readonly kawaseUpMaterial: THREE.RawShaderMaterial;
   private readonly acesMaterial: THREE.RawShaderMaterial;
 
-  private skyTarget!: THREE.WebGLCubeRenderTarget;
   private readonly skyMaps = [starsUrl, milkyWayUrl].map((url) => this.loadSkyMap(url));
   private readonly noiseTexture = createNoiseTexture();
   private readonly flashes = [0, 1, 2].map(() => ({ uniform: new THREE.Vector4(0, 1, 0, 0), born: 0, life: 0 }));
@@ -227,7 +226,8 @@ export class RelativisticRenderer {
         uStarBrightness: { value: this.settings.starBrightness },
         uAudioCorona: { value: 0 },
         uAudioTurbulence: { value: 0 },
-        uSky: { value: null },
+        uStars: { value: this.skyMaps[0] },
+        uMilkyWay: { value: this.skyMaps[1] },
         uNoise: { value: this.noiseTexture },
         uFlash: { value: this.flashes.map((f) => f.uniform) },
         uJet: { value: this.jetPower },
@@ -237,7 +237,6 @@ export class RelativisticRenderer {
     this.quadMesh = new THREE.Mesh(quadGeo, this.pass1Material);
     this.quadMesh.frustumCulled = false;
     this.quadScene.add(this.quadMesh);
-    this.bakeSky();
 
     this.blitMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -447,7 +446,6 @@ export class RelativisticRenderer {
     };
     this.onContextRestoredBound = () => {
       this.contextLost = false;
-      this.bakeSky();
       this.allocateRenderTargets(this.width, this.height);
     };
     this.gasLayer = new GasLayer(canvas);
@@ -477,53 +475,14 @@ export class RelativisticRenderer {
     ripple.set(centre.x * 0.5 + 0.5, centre.y * 0.5 + 0.5, 1 - age / RIPPLE_SECONDS, this.camera.aspect);
   }
 
-  /** A star map; the sky stays black until it arrives, then bakes again. */
+  /** A star map; the sky stays black until it arrives, then a paused scene draws again. */
   private loadSkyMap(url: string): THREE.Texture {
-    const map = new THREE.TextureLoader().load(url, () => this.bakeSky(),
+    const map = new THREE.TextureLoader().load(url, () => window.dispatchEvent(new Event(GAS_READY)),
       undefined, () => console.error(`Sky map failed to load: ${url}`));
     map.colorSpace = THREE.SRGBColorSpace;
     map.wrapS = THREE.RepeatWrapping;
-    map.generateMipmaps = false;
-    map.minFilter = THREE.LinearFilter;
+    map.anisotropy = SKY_ANISOTROPY; // three.js lowers it to the limit of the card
     return map;
-  }
-
-  /** Render the sky cube once from the star maps. */
-  private bakeSky(): void {
-    this.skyTarget?.dispose();
-    const size = 1024;
-    this.skyTarget = new THREE.WebGLCubeRenderTarget(size, {
-      type: THREE.HalfFloatType,
-      generateMipmaps: true,
-      minFilter: THREE.LinearMipmapLinearFilter,
-      magFilter: THREE.LinearFilter,
-      depthBuffer: false,
-    });
-    const bake = new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: FULLSCREEN_VERT,
-      fragmentShader: SKY_BAKE_FRAG,
-      depthTest: false,
-      depthWrite: false,
-      uniforms: {
-        uFace: { value: 0 }, uSize: { value: size },
-        uStars: { value: this.skyMaps[0] }, uMilkyWay: { value: this.skyMaps[1] },
-      },
-    });
-    const previous = this.quadMesh.material;
-    this.quadMesh.material = bake;
-    for (let face = 0; face < 6; face++) {
-      bake.uniforms.uFace.value = face;
-      this.renderer.setRenderTarget(this.skyTarget, face);
-      this.renderer.render(this.quadScene, this.quadCamera);
-    }
-    this.renderer.setRenderTarget(null);
-    this.quadMesh.material = previous;
-    bake.dispose();
-    this.pass1Material.uniforms.uSky.value = this.skyTarget.texture;
-    // The maps (40 MB on the card) are read only here. Three uploads them again
-    // if a lost context asks for a new bake.
-    if (this.skyMaps.every((map) => map.image)) this.skyMaps.forEach((map) => map.dispose());
   }
 
   /** Lights that ignite, swell and die at random places on the wall. */
@@ -1139,7 +1098,6 @@ export class RelativisticRenderer {
     this.quadMesh.geometry.dispose();
     this.pass1Material.dispose();
     this.diskGas.dispose();
-    this.skyTarget.dispose();
     this.skyMaps.forEach((map) => map.dispose());
     this.noiseTexture.dispose();
     this.planetMaps.forEach((map) => map.dispose());
