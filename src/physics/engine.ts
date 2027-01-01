@@ -45,6 +45,8 @@ export function createSeededRng(seed: number): () => number {
  *   pseudo-Newtonian potential near black holes (exact outside 3 R_s, force held constant inside,
  *   capture at 1.05 R_s).
  */
+/** Length/width of an n = 3/2 star at Roche contact (Antonetti & Goodman 2022, Table 1, q = 1e-4). */
+const CONTACT_STRETCH = (10.686 / 6.902) ** (2 / 3);
 /** Mirrored parcel pairs a fully disrupted star breaks into. */
 const DISRUPTION_PAIRS = 1200;
 /** Seconds for the separation of touching horizons to fall by a factor e. */
@@ -991,7 +993,8 @@ export class PhysicsEngine {
       field = {
         source: bh,
         x: dx / distance, y: dy / distance, z: dz / distance,
-        stretch: 1 / Math.max(0.4, 1 - gradient / restoring),
+        // A whole star is at most as long as at Roche contact; past that it sheds and breaks up.
+        stretch: Math.min(CONTACT_STRETCH, 1 / Math.max(0.4, 1 - gradient / restoring)),
         distance,
         roche,
         gradient,
