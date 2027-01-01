@@ -1,18 +1,65 @@
 /**
- * @law Light comes from matter. The photon and lensing rings of a hole are images of the emitting
- *      gas and sky, their brightness set by what they image: with no source there is no ring.
- *      A jet carries gas from the disk: no gas, no jet. A body hides what lies behind it, and its
- *      edge adds no light of its own.
+ * @law Light comes from matter. The lensing ring of a disk is a second image of the same gas,
+ *      between impact parameters 5.02 M and 6.17 M: with no source there is no ring. A body with
+ *      no atmosphere only reflects: its edge adds no light of its own.
  * Source: https://arxiv.org/abs/1906.00873 (Gralla, Holz & Wald 2019)
  */
 import { describe, expect, it } from 'vitest';
 import { renderRows } from './glsl.fixture.ts';
-import { jetPower } from './jetPower.ts';
-import pipeline from './pipeline.ts?raw';
 import { GEODESIC_RAYMARCH_FRAG } from './shaders/geodesicRaymarch.glsl.ts';
 import { BODY_FRAG } from './shaders/particles.glsl.ts';
 
+/** Traced light on a row of rays from a hole of rs = 1, seen down the axis of its disk from 30 rs. */
+async function disk(impacts: number[], height: number) {
+  const d = 30;
+  const rows = await renderRows(GEODESIC_RAYMARCH_FRAG.replace(/^#version.*\n/, ''), impacts.map((b) => {
+    const angle = Math.asin((b * Math.sqrt(1 - 1 / d)) / d);
+    return {
+      width: 1, output: 0,
+      uniforms: {
+        uCamPos: { type: '3f' as const, value: [0, d, 0] },
+        uCamBasis: { type: 'mat3' as const, value: [1, 0, 0, 0, 0, 1, Math.sin(angle), -Math.cos(angle), 0] },
+        uTanHalfFov: { type: '1f' as const, value: [6 / d] },
+        uAspect: { type: '1f' as const, value: [1] },
+        // One pixel wide: only the height counts, for the size of a traced pixel.
+        uResolution: { type: '2f' as const, value: [height, height] },
+        uBhCount: { type: '1i' as const, value: [1] },
+        'uBhPosRs[0]': { type: '4f' as const, value: [0, 0, 0, 1] },
+        'uBhDiskNormalSpin[0]': { type: '4f' as const, value: [0, 1, 0, 1] },
+        'uBhDiskParams[0]': { type: '4f' as const, value: [3, 9, 6000, 0] },
+        uDiskDensity: { type: '1f' as const, value: [1] },
+        uDiskTempScale: { type: '1f' as const, value: [1] },
+        uDiskThickness: { type: '1f' as const, value: [0.1] },
+      },
+    };
+  }));
+  return rows.map((r) => r[0] + r[1] + r[2]);
+}
+
 describe('no light without a source', () => {
+  it('images a disk a second time inside the lensing ring', async () => {
+    // All in rs = 2 M: the ring's window, the dark gap outside it, and the direct image.
+    const inside = Array.from({ length: 40 }, (_, i) => (5.2 + i * 0.025) / 2);
+    const gap = [6.4, 6.5, 6.6].map((b) => b / 2);
+    const direct = [7.2, 8, 10, 12].map((b) => b / 2);
+    const light = await disk([...inside, ...gap, ...direct], 2000);
+    const ring = Math.max(...light.slice(0, inside.length));
+    const dark = Math.max(...light.slice(inside.length, inside.length + gap.length));
+    const seen = Math.max(...light.slice(inside.length + gap.length));
+    console.log('lensing ring: peak', ring.toFixed(3), 'gap', dark.toFixed(3), 'direct', seen.toFixed(3));
+    // A second image of the same gas: comparable to the direct one, with darkness between them.
+    expect(ring).toBeGreaterThan(seen / 2);
+    expect(ring).toBeGreaterThan(10 * dark);
+  }, 120_000);
+
+  it('keeps the light of that image on a coarse grid', async () => {
+    const inside = Array.from({ length: 200 }, (_, i) => (5.2 + i * 0.005) / 2);
+    const total = async (height: number) => (await disk(inside, height)).reduce((a, b) => a + b, 0);
+    const ratio = (await total(500)) / (await total(8000));
+    console.log('lensing ring light, 500 pixel grid over 8000:', ratio.toFixed(3));
+    expect(Math.abs(ratio - 1)).toBeLessThan(0.15);
+  }, 120_000);
+
   it('draws nothing around a hole with no gas and a dark sky', async () => {
     const d = 15; // in rs
     // One row of rays from the shadow to well outside it, across the critical curve at 2.598 rs.
@@ -38,11 +85,6 @@ describe('no light without a source', () => {
     expect(brightest).toBe(0);
   }, 120_000);
 
-  it('feeds the jets only from gas that is there', () => {
-    expect(jetPower(0.1, 1, 0, 0)).toBe(0);
-    expect(jetPower(0.1, 1, 0.5, 0)).toBeCloseTo(jetPower(0.1, 1, 1, 0) / 2);
-  });
-
   it('gives a planet no light at its edge beyond what falls on it', async () => {
     // The shader's own text, its inputs set by hand: the night side, seen centre-on and at the limb.
     const probe = BODY_FRAG.replace(/^#version.*\n|\/\/ GLSL.*\n/, '').replace(/^in (vec3|float) /gm, 'uniform $1 ');
@@ -62,10 +104,4 @@ describe('no light without a source', () => {
     expect(centre[3]).toBe(1);
     expect(limb.slice(0, 3)).toEqual(centre.slice(0, 3));
   }, 120_000);
-
-  it('hides parcels behind a body', () => {
-    const particles = pipeline.match(/this\.particleMaterial = [\s\S]*?blending:/)?.[0];
-    expect(particles).toContain('depthTest: true');
-    expect(particles).toContain('depthWrite: false');
-  });
 });

@@ -19,7 +19,6 @@ import {
   PARTICLES_FRAG,
   PARTICLES_VERT,
 } from './shaders/particles.glsl.ts';
-import { jetPower } from './jetPower.ts';
 import {
   ACES_COMPOSITE_FRAG,
   BLIT_COPY_FRAG,
@@ -859,9 +858,8 @@ export class RelativisticRenderer {
           this.ringdown.setComponent(bhCount, merger && merger.hole === b.id
             ? 0.3 * ringdown(b.radius, engine.config.c, engine.simTime - merger.time) : 0);
           // Jet power follows the accretion that feeds it.
-          // Only one hole measures the gas left in its disk.
-          this.jetPower[bhCount] = jetPower(engine.config.viscosityAlpha, this.settings.diskDensity,
-            holes === 1 ? this.diskMassFactor : 1, b.flareEnergy);
+          this.jetPower[bhCount] = (0.3 + 1.8 * engine.config.viscosityAlpha) * this.settings.diskDensity
+            + 0.5 * b.flareEnergy;
           bhCount++;
         }
       } else if (bodyMeshIdx < MAX_STARS_PLANETS) {

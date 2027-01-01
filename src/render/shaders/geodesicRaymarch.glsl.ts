@@ -400,7 +400,7 @@ void main() {
     return;
   }
 
-  // The centre ray runs last: its end state gives the sky, the ring and the depth.
+  // The centre ray runs last: its end state gives the sky and the depth.
   vec3 lightSum = vec3(0.0);
   for (int sampleIdx = samples - 1; sampleIdx >= 0; --sampleIdx) {
   // Five rays evenly across the pixel, -2/5 .. 2/5; index 0 is the centre one.
