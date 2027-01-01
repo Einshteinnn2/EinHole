@@ -28,6 +28,8 @@ import {
 import { SKY_BAKE_FRAG } from './shaders/sky.glsl.ts';
 import starsUrl from './sky/stars.webp';
 import milkyWayUrl from './sky/milkyway.webp';
+import marsUrl from './planets/mars.webp';
+import jupiterUrl from './planets/jupiter.webp';
 import { createNoiseTexture } from './noiseTexture.ts';
 import { GasLayer } from './gas/gasLayer.ts';
 
@@ -114,6 +116,11 @@ export class RelativisticRenderer {
   private gasThickness = 0;
   private gasDensity = 0;
   private diskMassFactor = 0;
+  /** What lights the planets: position and temperature of up to four disks and stars. */
+  private readonly lights = Array.from({ length: 4 }, () => new THREE.Vector4());
+  private readonly lightPower = new THREE.Vector4();
+  private planetMaps: THREE.Texture[] = [];
+  private lightCount = 0;
   private readonly bhGM = new Float32Array(MAX_RENDER_BHS);
   private readonly jetPower = [0, 0, 0, 0];
   private readonly ringdown = new THREE.Vector4();
@@ -308,6 +315,13 @@ export class RelativisticRenderer {
 
     // Pre-allocated pool of spheres for stars and planets (black holes are NEVER meshes!)
     const sphereGeo = new THREE.SphereGeometry(1, 32, 24);
+    // A rocky and a gas surface.
+    this.planetMaps = [marsUrl, jupiterUrl].map((url) => {
+      const map = new THREE.TextureLoader().load(url, undefined, undefined,
+        () => console.error(`Planet map failed to load: ${url}`));
+      map.colorSpace = THREE.SRGBColorSpace;
+      return map;
+    });
     for (let i = 0; i < MAX_STARS_PLANETS; i++) {
       const mat = new THREE.RawShaderMaterial({
         glslVersion: THREE.GLSL3,
@@ -315,7 +329,16 @@ export class RelativisticRenderer {
         fragmentShader: BODY_FRAG,
         depthTest: true,
         depthWrite: true,
+        // The edge coverage blends colour and leaves the target's alpha alone.
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.SrcAlphaFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
+        blendSrcAlpha: THREE.ZeroFactor,
+        blendDstAlpha: THREE.OneFactor,
         uniforms: {
+          uMap: { value: this.planetMaps[0] },
+          uLight: { value: this.lights },
+          uLightPower: { value: this.lightPower },
           uHorizonDepth: { value: null },
           uResolution: { value: new THREE.Vector2(1, 1) },
           uCamPos: { value: new THREE.Vector3() },
@@ -696,6 +719,14 @@ export class RelativisticRenderer {
 
   // Map the simulated gas to the same disk coordinates as sampleAccretionDisk.
   // Accumulate mass rather than counts so particle resolution can change.
+  private addLight(b: { posX: number; posY: number; posZ: number }, kelvin: number, power: number): void {
+    const i = this.lightCount;
+    if (i >= this.lights.length || power <= 0) return;
+    this.lights[i].set(b.posX, b.posY, b.posZ, kelvin);
+    this.lightPower.setComponent(i, power);
+    this.lightCount++;
+  }
+
   private updateDiskGas(engine: PhysicsEngine): void {
     const time = engine.simTime;
     const radius = this.bhDiskParams[0].y;
@@ -797,6 +828,8 @@ export class RelativisticRenderer {
     let bodyMeshIdx = 0;
     let starMeshIdx = -1;
     let starCount = 0;
+    this.lightCount = 0;
+    for (const light of this.lights) light.w = 0;
     const p1u = this.pass1Material.uniforms;
     let holes = 0;
     for (const b of engine.bodies) if (b.active && b.kind === 'black_hole') holes++;
@@ -833,6 +866,9 @@ export class RelativisticRenderer {
             b.colorTemp,
             b.flareEnergy
           );
+          // The mid disk is about half as hot as its inner-edge setting.
+          this.addLight(b, b.colorTemp * this.settings.diskTemperature * 0.5,
+            holes > 1 ? Math.min(1, this.settings.diskDensity) : Math.min(1, this.settings.diskDensity * this.diskMassFactor));
           // A freshly merged hole swings until it settles.
           const merger = engine.lastMerger;
           this.ringdown.setComponent(bhCount, merger && merger.hole === b.id
@@ -856,10 +892,13 @@ export class RelativisticRenderer {
         mat.uniforms.uResolution.value.set(fullW, fullH);
         mat.uniforms.uCamPos.value.copy(this.camera.position);
         mat.uniforms.uTempK.value = b.colorTemp;
+        // Cool planets are rocky, warmer ones are gas.
+        mat.uniforms.uMap.value = this.planetMaps[b.colorTemp < 3050 ? 0 : 1];
         mat.uniforms.uIsStar.value = b.kind === 'star' ? 1.0 : 0.0;
         mat.uniforms.uTime.value = elapsedSec;
         if (b.kind === 'star') {
           starCount++;
+          this.addLight(b, b.colorTemp, 0.8);
           starMeshIdx = bodyMeshIdx;
           p1u.uStarPosRadius.value.set(mesh.position.x, mesh.position.y, mesh.position.z, b.radius);
           p1u.uStarAxisStretch.value.copy(mat.uniforms.uTide.value);
