@@ -57,7 +57,7 @@ export interface PhysicsConfig {
   usePaczynskiWiita: boolean;
   /** Absorption threshold in multiples of R_s (default 2: the marginally bound orbit) */
   absorptionRadiusMul: number;
-  /** Supply new gas from an external reservoir after non-tidal capture */
+  /** External gas supply: replaces swallowed gas and returns drained gas at the donor's rate */
   enableAccretionFeed: boolean;
   /** Enable tidal stripping of stars passing inside the Roche limit of a black hole */
   enableTidalDisruption: boolean;
@@ -131,6 +131,8 @@ export const MAX_MASSIVE_BODIES = 16;
 export const DEBRIS_LIFE = 22;
 /** Aspect ratio H/r of a hot, thick accretion flow. */
 export const DISK_ASPECT = 0.3;
+/** Donor's transfer per second, as a share of the gas parcels; our choice (ringSupply.law.test.ts). */
+export const DONOR_RATE = 0.005;
 /** Where the common ring of two holes hands gas to gravity, in separations. Our choice, not from a
  *  paper: the project's own calculation (ringSupply.law.test.ts) shows it feeds the holes. */
 export const RING_SUPPLY_RADIUS = 1.5;

@@ -51,6 +51,8 @@ try {
   assert.equal(out.outsideMb.n, 400, 'capture: gas outside 2 r_s was swallowed');
   assert.equal(out.fed.n, 400, 'feed on: swallowed gas did not come back');
   assert(out.fed.r > 7.4 && out.fed.r < 15.4, 'feed on: gas is not at the disk edge');
+  // 0.5 % of 400 parcels per second for 10 s (src/physics/ringSupply.law.test.ts).
+  assert(out.donor.n >= 18 && out.donor.n <= 21, `feed on again: ${out.donor.n} parcels returned, not about 20`);
   assert(Math.abs(out.fedLater.r / out.fed.r - 1) < 0.03, 'feed on: supplied gas is not on circular orbits');
   // The disk sliders reach the picture of this gas (arXiv:1502.03808 for the Doppler factor).
   const total = ([r, g, b]) => r + g + b;

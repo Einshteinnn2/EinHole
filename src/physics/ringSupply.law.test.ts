@@ -183,6 +183,22 @@ describe('Gas supply of the common ring', () => {
     expect(p.mass[0]).toBeLessThan(2 * mean);
   });
 
+  it('returns disk parcels after a complete drain, also after the gas mass was changed', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', COUNT);
+    engine.config.enableAccretionFeed = true;
+    engine.config.enableTidalDisruption = false;
+    const p = engine.particles;
+    const mean = p.mass.slice(0, p.count).reduce((a, b) => a + b, 0) / p.count;
+    engine.scaleGasMass(3);
+    for (let i = p.count - 1; i >= 0; i--) p.kill(i);
+    // What a slot held before says nothing about a disk parcel.
+    p.mass[0] = 1e-9;
+    for (let i = 0; i < 30; i++) engine.update(1 / 30);
+    expect(p.aliveCount).toBeGreaterThan(0);
+    expect(p.mass[0] / (3 * mean)).toBeCloseTo(1, 5);
+  });
+
   it('stops with the external supply switch: swallowed gas does not come back', () => {
     const { engine, one } = binary();
     engine.config.enableAccretionFeed = false;

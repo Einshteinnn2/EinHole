@@ -1,4 +1,5 @@
 /// <reference types="@webgpu/types" />
+import { DONOR_RATE } from '../../physics/types.ts';
 import { CELLS, CLEAR, DEPOSIT, DRAW, FIELD, MOVE, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
 import { FEWEST, FULL, GAS_STRIDE } from './seed.ts';
 
@@ -45,6 +46,8 @@ export class GpuGas {
   private parcels: GPUBuffer | null = null;
   private groups: GPUBindGroup[] = [];
   private steps = 0;
+  private readonly due: GPUBuffer;
+  private donorDue = 0;
   private drawGroup: GPUBindGroup | null = null;
   private light: GPUTexture | null = null;
   private lightGroup: GPUBindGroup | null = null;
@@ -60,6 +63,7 @@ export class GpuGas {
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
     this.params = buffer(240, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.view = buffer(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.due = buffer(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     this.mass = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.field = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.potential = buffer(CELLS * 4, GPUBufferUsage.STORAGE);
@@ -125,7 +129,7 @@ export class GpuGas {
         bind(deposit, this.mass, this.parcels, this.params),
         bind(field, this.mass, this.field, this.params),
         bind(potential, this.field, this.potential),
-        bind(move, this.potential, this.parcels, this.params),
+        bind(move, this.potential, this.parcels, this.params, this.due),
       ];
       this.drawGroup = bind(this.draw, this.parcels, this.view, this.field);
     }
@@ -154,6 +158,11 @@ export class GpuGas {
     f[58] = model.ringSupply ?? 0;
     u[57] = this.steps++;
     this.device.queue.writeBuffer(this.params, 0, data);
+    // The donor's rate, whole parcels at a time (ringSupply.law.test.ts).
+    this.donorDue = model.feed && holes.length ? this.donorDue + DONOR_RATE * this.count * dt : 0;
+    const returned = Math.floor(this.donorDue);
+    this.donorDue -= returned;
+    this.device.queue.writeBuffer(this.due, 0, new Int32Array([returned]));
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
     const items = [CELLS * 4, this.count, CELLS, CELLS, this.count];

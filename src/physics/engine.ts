@@ -9,6 +9,7 @@ import {
   SCENE_RADIUS,
   circularOrbitalSpeed,
   schwarzschildRadius,
+  DONOR_RATE,
 } from './types.ts';
 import { GasGravity } from './gasGravity.ts';
 import { GasCollisions } from './collisions.ts';
@@ -86,10 +87,8 @@ export function jetEfficiency(spin: number): number {
   return 0.05 / (4 * Math.PI) * 50 ** 2 * w * w * (1 + 1.38 * w * w - 9.2 * w ** 4);
 }
 
-/** Donor mark of gas that the ring supply made: no body gave it. */
+/** Donor mark of supplied gas (ring or stream): no body gave it, and it has no weight. */
 const SUPPLIED_GAS = -1;
-/** Donor's transfer per second, as a share of the gas parcels (ringSupply.law.test.ts). */
-const DONOR_RATE = 0.005;
 /** Share of the pool the gas disks may fill: the rest is room for torn star gas. */
 export const DISK_ROOM = 0.96;
 
@@ -178,6 +177,8 @@ export class PhysicsEngine {
   /** Mass injected by the external accretion supply since scene reset. */
   suppliedMass = 0;
   private donorDue = 0;
+  /** Mass of one disk parcel, set by the scene's gas; the donor returns parcels of this mass. */
+  private diskParcelMass = 0;
   /** Two holes inside a common ring: their separation when the scene made it, 0 without a ring.
    *  Swallowed and flung-out gas comes back at the ring's inner side. A scene sets this. */
   ringSupply = 0;
@@ -202,6 +203,8 @@ export class PhysicsEngine {
     this.stepCount = 0;
     this.absorbedTotal = 0;
     this.suppliedMass = 0;
+    this.donorDue = 0;
+    this.diskParcelMass = 0;
     this.ringSupply = 0;
     this.accumulator = 0;
     this.initialEnergy = 0;
@@ -273,6 +276,14 @@ export class PhysicsEngine {
     this.flushBulkDrift();
     // Gas added, moved or reweighted by the user was not compressed: measure its density afresh.
     this.particles.density.fill(-1);
+    if (!this.diskParcelMass) {
+      const p = this.particles;
+      let sum = 0, disk = 0;
+      for (let i = 0; i < p.count; i++) {
+        if (p.flags[i] === PARTICLE_FLAG_ALIVE) { sum += p.mass[i]; disk++; }
+      }
+      this.diskParcelMass = disk ? sum / disk : 0;
+    }
     this.tidal.length = 0;
     for (let i = 0; i < this.particles.count; i++) {
       if (this.particles.flags[i] & PARTICLE_FLAG_TIDAL) this.tidal.push(i);
@@ -937,7 +948,7 @@ export class PhysicsEngine {
     const p = this.particles, holes = this.holes;
     const full = Math.min(this.targetParticleCount, Math.floor(DISK_ROOM * p.capacity));
     const missing = full - p.aliveCount;
-    if (!this.config.enableAccretionFeed || !holes.length || missing <= 0) {
+    if (!this.config.enableAccretionFeed || !holes.length || missing <= 0 || !this.diskParcelMass) {
       this.donorDue = 0;
       return;
     }
@@ -945,16 +956,10 @@ export class PhysicsEngine {
     const ring = this.ringSupply && holes.length === 2;
     const heaviest = holes.reduce((a, b) => (b.mass > a.mass ? b : a));
     if (this.donorDue < 1) return;
-    // A returned parcel weighs what a disk parcel weighs now; torn star gas is not counted.
-    let sum = 0, disk = 0;
-    for (let i = 0; i < p.count; i++) {
-      if (p.flags[i] === PARTICLE_FLAG_ALIVE) { sum += p.mass[i]; disk++; }
-    }
-    const mass = disk ? sum / disk : p.mass[0];
     for (; this.donorDue >= 1; this.donorDue--) {
       const slot = p.acquireSlot(p.capacity);
       if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
-      p.setParticle(slot, 0, 0, 0, 0, 0, 0, 0, mass);
+      p.setParticle(slot, 0, 0, 0, 0, 0, 0, 0, this.diskParcelMass);
       if (ring) this.respawnInRing(slot, holes[0], holes[1]);
       else this.respawnInAccretionStream(slot, heaviest);
     }
@@ -991,6 +996,7 @@ export class PhysicsEngine {
     const { count, mass } = this.particles;
     if (!(factor > 0) || factor === 1) return;
     for (let i = 0; i < count; i++) mass[i] *= factor;
+    this.diskParcelMass *= factor;
     // New masses are not a compression: the next pass measures the density afresh.
     this.particles.density.fill(-1);
   }
@@ -1004,6 +1010,8 @@ export class PhysicsEngine {
     this.flushBulkDrift();
     const p = this.particles;
     const goal = Math.max(1, Math.min(p.capacity, Math.floor(target)));
+    // The same gas in more parcels: each one lighter.
+    this.diskParcelMass *= this.targetParticleCount / goal;
     this.targetParticleCount = goal;
     const gas: number[] = [];
     for (let i = 0; i < p.count; i++) {
