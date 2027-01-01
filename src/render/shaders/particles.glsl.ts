@@ -60,7 +60,7 @@ float parcelDepth(float mass, float pxPerUnit, float size, float stretch) {
 void main() {
   vShift = 1.0;
   vDepth = 0.0;
-  vDonorKelvin = aDonor * uTempScale;
+  vDonorKelvin = aDonor; // like the star itself, not scaled by the gas setting
   vHalo = uHalo;
   vStreak = vec2(1.0, 0.0);
   vAge = aGas.z;
@@ -323,8 +323,8 @@ void parcel() {
     // 10.1088/0004-637X/714/1/155). It is opaque, so it shines by the law of the star surface,
     // as many times fainter than its star as the black body says, and never brighter.
     float g = pow(vShift, 1.0 / 3.0);
-    float start = vDonorKelvin > 0.0 ? vDonorKelvin : vTemp / g;
-    float kelvin = mix(start, min(start, 5000.0), clamp(vAge / 9.0, 0.0, 1.0));
+    float start = vDonorKelvin > 0.0 ? vDonorKelvin : min(vTemp / g, 5000.0);
+    float kelvin = mix(start, min(start, 5000.0), clamp(vAge / 9.0, 0.0, 1.0)); // 9 s: by eye
     float share = vDonorKelvin > 0.0 ? min(1.0, planckShare(kelvin, vDonorKelvin)) : 1.0;
     vec3 source = starColour(kelvin, g, 1.0, vec3(share));
     outColor = debrisLight(tau, source);

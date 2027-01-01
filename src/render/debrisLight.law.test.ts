@@ -82,6 +82,22 @@ void main() { outColor = vec4(starColour(uTempK, 1.0, 1.0, vec3(1.0)), 1.0); }`;
     }
   }, 120_000);
 
+  // Gas with no donor star (a Roche stream, a torn planet): the engine's heat must not paint it white.
+  it('shows donorless torn gas no hotter than recombining hydrogen', async () => {
+    const probe = PARTICLES_FRAG.replace(/^(flat )?in /gm, 'uniform ').replace(/gl_PointCoord/g, 'vec2(0.5)');
+    const seen = async (heated: number) => (await renderRows(probe, [{
+      width: 1, output: 0,
+      uniforms: {
+        ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', 12), ...one('vTemp', heated), ...one('vAge', 0),
+        ...one('vShift', 1), ...one('uOpacity', 1), ...one('uDebrisLife', 22), ...one('vDonorKelvin', 0),
+        vStreak: { type: '2f' as const, value: [1, 0] },
+        uResolution: { type: '2f' as const, value: [1, 1] },
+      },
+    }]))[0];
+    const hot = await seen(22000), recombining = await seen(5000);
+    hot.forEach((c, i) => expect(c).toBeCloseTo(recombining[i], 3));
+  }, 120_000);
+
   it('spreads kappa times mass over the footprint, whatever the sprite size and stretch', async () => {
     const n = 64;
     const probe = `precision highp float;

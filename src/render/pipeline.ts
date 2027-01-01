@@ -962,7 +962,11 @@ export class RelativisticRenderer {
     // Draw every parcel where it is at this frame, not at its last physics sample.
     const lag = engine.frameLag;
     const gasLag = engine.gasLag;
-    for (const b of engine.bodies) if (b.kind === 'star') this.donorKelvin.set(b.id, b.colorTemp);
+    // A new scene reuses ids, so a body that is no star takes its id's old mark away.
+    for (const b of engine.bodies) {
+      if (b.kind === 'star') this.donorKelvin.set(b.id, b.colorTemp);
+      else this.donorKelvin.delete(b.id);
+    }
     const donorDst = this.particleDonorAttr.array;
     let massSum = 0;
     for (let i = 0; i < count; i++) {
