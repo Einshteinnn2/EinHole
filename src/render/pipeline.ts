@@ -883,7 +883,12 @@ export class RelativisticRenderer {
         const mat = this.bodyMaterials[bodyMeshIdx];
         mesh.visible = true;
         mesh.position.set(b.posX + engine.frameLag * b.velX, b.posY + engine.frameLag * b.velY, b.posZ + engine.frameLag * b.velZ);
-        mesh.scale.setScalar(Math.max(0.15, b.radius));
+        // A planet a few pixels wide reads as a star. Draw it at least 9 CSS pixels in
+        // radius, and never more than 2.5 times its size.
+        const size = Math.max(0.15, b.radius);
+        const readable = b.kind === 'planet' ? this.camera.position.distanceTo(mesh.position)
+          * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 18 / this.height : 0;
+        mesh.scale.setScalar(Math.max(size, Math.min(readable, 2.5 * size)));
         const tide = engine.tidalField(b);
         // Shader-stretched stars can overlap the viewport beyond the original sphere.
         mesh.frustumCulled = !tide;
@@ -898,7 +903,7 @@ export class RelativisticRenderer {
         mat.uniforms.uTime.value = elapsedSec;
         if (b.kind === 'star') {
           starCount++;
-          this.addLight(b, b.colorTemp, 0.8);
+          this.addLight(b, b.colorTemp, 0.6);
           starMeshIdx = bodyMeshIdx;
           p1u.uStarPosRadius.value.set(mesh.position.x, mesh.position.y, mesh.position.z, b.radius);
           p1u.uStarAxisStretch.value.copy(mat.uniforms.uTide.value);

@@ -452,7 +452,7 @@ void main() {
     // Coverage of the edge pixel smooths the outline of a small disk.
     float edge = sqrt(max(1.0 - ndotv * ndotv, 0.0));
     float alpha = clamp((1.0 - edge) / max(fwidth(edge), 1e-5), 0.0, 1.0);
-    outColor = vec4(texture(uMap, vUv).rgb * light * 2.4, alpha);
+    outColor = vec4(texture(uMap, vUv).rgb * light * 1.25, alpha);
   }
 }
 `;
