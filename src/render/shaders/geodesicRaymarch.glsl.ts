@@ -349,35 +349,6 @@ vec3 jetLight(vec3 rayDir, float horizonDist, float transmittance) {
   return light;
 }
 
-// Light that circled the hole before leaving: a thin, very hot ring just
-// outside the critical impact parameter 3 sqrt(3) Rs / 2.
-vec3 photonRing(vec3 rayDir) {
-  vec3 light = vec3(0.0);
-  for (int i = 0; i < 4; i++) {
-    if (i >= uBhCount) break;
-    vec3 toHole = uBhPosRs[i].xyz - uCamPos;
-    float dist = length(toHole);
-    vec3 radial = toHole / dist;
-    float rs = uBhPosRs[i].w;
-    if (dot(rayDir, radial) <= 0.0 || dist <= 1.5 * rs) continue;
-    float critical = 2.598 * rs * sqrt(1.0 - rs / dist) / dist;
-    float x = (length(cross(radial, rayDir)) / critical - 1.025) / 0.018;
-    // The ring is thinner than a traced pixel, above all when the grid is scaled
-    // down. Average it over the pixel (Gaussian, half a pixel): same total light,
-    // same place, no beads.
-    float pixel = 2.0 * uTanHalfFov / uResolution.y / critical / 0.018;
-    float width = sqrt(1.0 + 0.5 * pixel * pixel);
-    x /= width;
-    if (abs(x) > 4.0) continue;
-    vec3 outward = normalize(rayDir - radial * dot(rayDir, radial));
-    float spinDir = uBhDiskNormalSpin[i].w >= 0.0 ? 1.0 : -1.0;
-    float approach = dot(cross(uBhDiskNormalSpin[i].xyz, outward) * spinDir, -radial);
-    light += blackbodyRGB(uBhDiskParams[i].z * uDiskTempScale * 1.5)
-           * exp(-x * x) * max(0.15, 1.0 + 1.2 * approach * uDopplerStrength) * min(uDiskDensity, 1.0) * 1.3 / width;
-  }
-  return light;
-}
-
 void main() {
   // Construct primary world-space ray from camera
   vec2 ndc = vUv * 2.0 - 1.0;
@@ -552,8 +523,6 @@ void main() {
                 * (1.1 * exp(-max(starMiss - 1.0, 0.0) * 2.4 * rays) * max(step(1.0, starMiss), uStarGone)
                    + 0.10 / (1.0 + starMiss * starMiss * 0.3)) * (1.0 - uStarGone);
   }
-  // One hole: the pixel average already holds the part of a pixel that is shadow.
-  if (!captured || (uBhCount == 1 && !starVisible)) accumLight += transmittance * photonRing(rayDir);
   accumLight += jetLight(rayDir, horizonDist, transmittance);
   outColor = vec4(max(accumLight, vec3(0.0)), 1.0);
   outDepth = vec4(horizonDist, captured ? 1.0 : 0.0, 1.0 - transmittance, starVisible ? 1.0 : 0.0);
