@@ -2,8 +2,10 @@
 :root {
   color-scheme: dark;
   /* One material: see-through glass that dims what is behind it. White behind it still leaves 4.5:1 for text. */
-  --surface: rgba(6, 9, 14, .28);
-  --glass: blur(6px) brightness(.48) saturate(1.2);
+  --surface: transparent;
+  /* The first brightness() clips at white and the second scales: the scene behind a panel keeps three
+     quarters of its light, and nothing behind it gets lighter than 35 %, so the text keeps 4.5:1. */
+  --glass: blur(3px) saturate(1.1) brightness(2.2) brightness(.35);
   --line: rgba(214, 226, 244, .13);
   --line-strong: rgba(214, 226, 244, .3);
   --hover: rgba(214, 226, 244, .07);
