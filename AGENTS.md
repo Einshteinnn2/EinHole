@@ -45,7 +45,7 @@ task → gate → PR → review + CI → squash → Firebase → live check
    | Library or platform API | Context7, not memory | link |
 
 3. **Gate.** Run `npm run gate`. If it is red, fix the code. Never relax a check.
-4. **PR.** Target `main`. [Verify demo](.github/workflows/demo.yml) runs the gate.
+4. **PR.** Target `main`. [Verify demo](.github/workflows/demo.yml) runs the same checks in parallel.
 5. **Review.** Run `code-review` on the diff. If unavailable, use an independent
    reviewer agent. Fix real findings and recheck the final diff.
 6. **Merge.** Green `Verify demo` on the last commit and clean review: squash

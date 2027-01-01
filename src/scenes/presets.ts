@@ -502,10 +502,11 @@ export function addDiskAround(engine: PhysicsEngine, hole: MassiveBody, random: 
   // Older gas must reach the present before new gas joins it.
   engine.flushBulkDrift();
   const slots: number[] = [];
-  for (let i = 0; i < p.count && slots.length < wanted; i++) {
-    if (!(p.flags[i] & PARTICLE_FLAG_ALIVE)) slots.push(i);
+  while (slots.length < wanted && p.aliveCount + slots.length < p.capacity) {
+    const slot = p.acquireSlot(p.capacity);
+    if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
+    slots.push(slot);
   }
-  while (slots.length < wanted && p.count < p.capacity) slots.push(p.acquireSlot(p.capacity));
   if (!slots.length) return 0;
   populateDiskParticles(engine, 0, slots.length,
     { x: hole.posX, y: hole.posY, z: hole.posZ, vx: hole.velX, vy: hole.velY, vz: hole.velZ, mass: hole.mass, isBH: true },

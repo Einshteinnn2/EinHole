@@ -3,11 +3,13 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { chromium, devices } from 'playwright';
 import { preview } from 'vite';
 
-// Usage: node scripts/smoke-demo.mjs [URL]. Without a URL it serves dist/ itself.
-const server = process.argv[2]
+// Usage: node scripts/smoke-demo.mjs [URL] [--only=desktop|phone]. Without a URL it serves dist/ itself.
+const only = process.argv.find((arg) => arg.startsWith('--only='))?.slice('--only='.length);
+const target = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
+const server = target
   ? null
   : await preview({ logLevel: 'error' });
-const url = process.argv[2] ?? server.resolvedUrls.local[0];
+const url = target ?? server.resolvedUrls.local[0];
 // Controls and errors do not depend on pixel density, and software WebGL pays for every pixel.
 // Layout is in CSS pixels, so it stays as on the device. SMOKE_SCALE=3 gives sharp shots.
 const deviceScaleFactor = Number(process.env.SMOKE_SCALE) || 0.5;
@@ -24,7 +26,9 @@ const browser = await chromium.launch({
 
 const errors = [];
 try {
+  assert(!only || profiles[only], `Unknown profile ${only}`);
   for (const [name, options] of Object.entries(profiles)) {
+    if (only && name !== only) continue;
     const page = await browser.newPage(options);
     page.setDefaultTimeout(30_000);
     page.on('pageerror', (error) => errors.push(error.message));
@@ -260,6 +264,35 @@ try {
       await page.keyboard.press('ArrowRight');
       assert(await time() > sought, `${name}: the keyboard did not seek`);
       await page.locator('#sheet-tracks [data-close-sheet]').click();
+
+      // An open panel lets the scene through: a bright orange backdrop keeps its light and its colour. The
+      // text stays readable on it by its own dark outline.
+      await page.locator('#hud-root [data-open="settings"]').first().click();
+      await still('[data-sheet="settings"]');
+      const edge = await page.locator('[data-sheet="settings"]').boundingBox();
+      await page.evaluate(() => {
+        const flat = document.createElement('div');
+        flat.id = 'backdrop';
+        flat.style.cssText = 'position:fixed;inset:0;background:rgb(255,180,100)';
+        document.querySelector('#hud-root').before(flat);
+      });
+      // The whole page: a clipped screenshot leaves the backdrop filter out.
+      const shot = await page.screenshot({ scale: 'css', timeout: 120_000 });
+      const [red, green, blue] = await page.evaluate(async ([data, x, y]) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${data}`;
+        await image.decode();
+        const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+        context.drawImage(image, 0, 0);
+        return Array.from(context.getImageData(x, y, 1, 1).data);
+      }, [shot.toString('base64'), Math.round(edge.x + 4), Math.round(edge.y + edge.height / 2)]);
+      assert(red > 160 && red < 200 && green / red > 0.6 && green / red < 0.75 && blue / red < 0.45,
+        `${name}: orange (255,180,100) shows as (${red},${green},${blue}) through the panel`);
+      const outline = await page.locator('[data-sheet="settings"] .sheet-body, [data-sheet="settings"] .panel-body').first()
+        .evaluate((el) => [getComputedStyle(el).webkitTextStrokeWidth, getComputedStyle(el).paintOrder]);
+      assert(parseFloat(outline[0]) >= 3 && outline[1].startsWith('stroke'), `${name}: the text has no outline (${outline})`);
+      await page.evaluate(() => document.querySelector('#backdrop').remove());
+      await page.locator('[data-sheet="settings"] [data-close-sheet]').click();
 
       // No open panel hides the black hole, and the open volume covers no close button.
       const size = page.viewportSize();

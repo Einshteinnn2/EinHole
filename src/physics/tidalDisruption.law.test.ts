@@ -4,6 +4,7 @@
  *      at r_t: ±G M R / r_t².
  *      "Half" holds for R ≪ r_t. For a uniform sphere with one velocity the escaping part is
  *      exactly the volume farther from the hole than the centre: 1/2 + 3R/(16 r_t).
+ *      Mass is conserved: what the star loses is debris, what falls back is hole mass.
  * Source: https://doi.org/10.1038/333523a0 (Rees 1988: r_t, half bound and half unbound)
  * Source: https://doi.org/10.1093/mnras/stt1270 (Stone, Sari & Loeb 2013: energy spread frozen at r_t)
  * Source: https://doi.org/10.1007/s11214-021-00818-7 (Rossi et al. 2021: review of both)
@@ -44,7 +45,7 @@ function disrupt(mStar: number, mHole: number) {
     low = Math.min(low, binding);
     high = Math.max(high, binding);
   }
-  return { destroyed: !star.active, at, unbound: unbound / mass, spread: (high - low) / 2 / ((mHole * radius) / rt ** 2) };
+  return { engine, bh, star, destroyed: !star.active, at, unbound: unbound / mass, spread: (high - low) / 2 / ((mHole * radius) / rt ** 2) };
 }
 
 describe('tidal disruption', () => {
@@ -59,5 +60,20 @@ describe('tidal disruption', () => {
     // A sphere of radius R at distance r_t: the exact potential difference across
     // it is G M R / (r_t² - R²), 7% above the linear estimate at R = r_t / 4.
     expect(Math.abs(spread - 1)).toBeLessThan(0.1);
+  }, 60_000);
+
+  it('debris that fell back moves its mass to the hole and frees its slots', () => {
+    const { engine, bh } = disrupt(1, 64);
+    const p = engine.particles;
+    const debris = p.count;
+    const before = bh.mass;
+    let gas = 0;
+    for (let i = 0; i < p.count; i++) if (p.flags[i] & 1) gas += p.mass[i];
+    engine.retireDebris(0);
+    expect(Math.abs(bh.mass - before - gas) / gas).toBeLessThan(1e-6);
+    expect(p.aliveCount).toBe(0);
+    // No dead slot stays in the range that physics and drawing walk.
+    expect(p.count).toBe(0);
+    expect(debris).toBeGreaterThan(0);
   }, 60_000);
 });
