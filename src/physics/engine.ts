@@ -10,9 +10,11 @@ import {
   circularOrbitalSpeed,
   schwarzschildRadius,
   DONOR_RATE,
+  DEBRIS_BUDGET,
+  DEBRIS_LIFE,
 } from './types.ts';
 import { GasGravity } from './gasGravity.ts';
-import { GasCollisions, DENSITY_CELL } from './collisions.ts';
+import { GasCollisions, DENSITY_CELL, mergeDebris } from './collisions.ts';
 import type {
   ImpulseParams,
   MassiveBody,
@@ -89,8 +91,9 @@ export function jetEfficiency(spin: number): number {
 
 /** Donor mark of supplied gas (ring or stream): no body gave it, and it has no weight. */
 const SUPPLIED_GAS = -1;
-/** Share of the pool the gas disks may fill: the rest is room for torn star gas. */
-export const DISK_ROOM = 0.96;
+/** Share of the pool the gas disks may fill. The rest, 6000 of 50,000, holds old merged debris
+ *  (up to about 3000) and one whole torn star (2 × DISRUPTION_PAIRS). */
+export const DISK_ROOM = 0.88;
 
 /** Seconds of scene time over which the inflow into a hole is averaged. Our choice: long against
  *  the arrival of single parcels, short against the draining of a disk. */
@@ -379,6 +382,16 @@ export class PhysicsEngine {
     this.system.fresh = false;
     if (!this.energyInitialized) {
       this.initializeState();
+    }
+    // Once a second: old torn gas is merged, not removed, so its number stays low.
+    if (this.stepCount % 120 === 0) {
+      mergeDebris(this.particles, DEBRIS_LIFE, DEBRIS_BUDGET);
+      // A merged-away parcel leaves the tidal list, or its slot would move twice when reused.
+      let kept = 0;
+      for (const i of this.tidal) {
+        if (this.particles.flags[i] & PARTICLE_FLAG_TIDAL) this.tidal[kept++] = i;
+      }
+      this.tidal.length = kept;
     }
 
     const halfDt = 0.5 * dt;
@@ -797,27 +810,6 @@ export class PhysicsEngine {
     return 1.5 * viscosityAlpha * DISK_ASPECT ** 2 * flux / inner;
   }
 
-  /**
-   * Let debris older than maxAge fall into the nearest hole, conserving mass and
-   * momentum. Ages are staggered so one stream does not vanish in one frame.
-   */
-  retireDebris(maxAge: number): void {
-    const p = this.particles;
-    for (const i of this.tidal) {
-      if (!(p.flags[i] & PARTICLE_FLAG_TIDAL) || p.age[i] < maxAge * (1 + 0.3 * ((i * 0.618) % 1))) continue;
-      let nearest: MassiveBody | null = null;
-      let best = Infinity;
-      for (const bh of this.bodies) {
-        if (!bh.active || bh.kind !== 'black_hole') continue;
-        const d2 = (p.posX[i] - bh.posX) ** 2 + (p.posY[i] - bh.posY) ** 2 + (p.posZ[i] - bh.posZ) ** 2;
-        if (d2 < best) { best = d2; nearest = bh; }
-      }
-      if (!nearest) return;
-      // The model puts this mass into the hole, so it counts as infall like any other gas.
-      this.swallowGas(nearest, p.mass[i], p.velX[i], p.velY[i], p.velZ[i]);
-      p.kill(i);
-    }
-  }
 
   /** Finish pending inertial motion before an input changes the state. */
   flushBulkDrift(): void {
@@ -954,7 +946,8 @@ export class PhysicsEngine {
   private supplyFromDonor(dt: number): void {
     const p = this.particles, holes = this.holes;
     const full = Math.min(this.targetParticleCount, Math.floor(DISK_ROOM * p.capacity));
-    const missing = full - p.aliveCount;
+    // Torn gas is not disk gas: it must not stand in for what the donor still owes the disk.
+    const missing = full - (p.aliveCount - this.tidal.length);
     if (!this.config.enableAccretionFeed || !holes.length || missing <= 0 || !this.diskParcelMass) {
       this.donorDue = 0;
       return;

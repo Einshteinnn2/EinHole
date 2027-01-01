@@ -58,9 +58,8 @@ describe('jet power', () => {
   it('counts tidal debris that the engine drops into the hole', () => {
     const { engine, bh } = hole(0.88);
     const p = engine.particles, { fixedDt } = engine.config;
-    p.setParticle(0, 30, 0, 0, 0, 0, 0, 5000, 1e-3, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
+    p.setParticle(0, bh.radius, 0, 0, 0, 0, 0, 5000, 1e-3, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
     engine.initializeState();
-    engine.retireDebris(-1);
     engine.step(fixedDt);
     expect(engine.jetPower(bh.id)).toBeGreaterThan(0);
   });
