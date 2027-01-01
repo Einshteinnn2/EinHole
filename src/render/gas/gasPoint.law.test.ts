@@ -11,7 +11,7 @@ import { GpuGas } from './gpuGas.ts';
 import { GAS_STRIDE } from './seed.ts';
 
 /** A card that only keeps the view uniform. */
-async function card(scale?: number) {
+async function card(scale?: number, clientWidth = 390, clientHeight = 844) {
   let view = new Float32Array();
   let vertices = 0;
   const noop = () => {};
@@ -34,7 +34,7 @@ async function card(scale?: number) {
     getPreferredCanvasFormat: () => 'bgra8unorm',
   } });
   const canvas = {
-    width: 0, height: 0, clientWidth: 390, clientHeight: 844,
+    width: 0, height: 0, clientWidth, clientHeight,
     getContext: () => ({ configure: noop, getCurrentTexture: () => ({ createView: noop }) }),
   };
   const gas = (await GpuGas.create(canvas as unknown as HTMLCanvasElement, scale))!;
@@ -65,8 +65,10 @@ describe('drawn point and the number of parcels', () => {
   });
 
   it('a smaller drawing buffer keeps the point on the screen and fills a quarter of the pixels', async () => {
-    const full = (await card())(100_000), half = (await card(0.5))(100_000);
-    expect(half.pixels).toEqual([195, 422]);
+    const full = (await card(1, 1920, 870))(100_000), half = (await card(0.5, 1920, 870))(100_000);
+    expect(half.pixels).toEqual([960, 435]);
+    // A phone keeps every pixel: there the stretch was seen (blind comparison, 2027-01-01).
+    expect((await card(0.5))(100_000).pixels).toEqual([390, 844]);
     // Size on the screen and light of one parcel do not depend on the buffer.
     expect([half.size, half.light]).toEqual([full.size, full.light]);
     // One quad from four corners, not two triangles from six.

@@ -42,6 +42,9 @@ const SUBSTEP = 0.02;
 const MODES = { directional: 0, attract: 1, repel: 2, swirl: 3 } as const;
 
 /** The gas medium on the graphics card. Physics in gas.wgsl.ts. */
+/** CSS pixels from which the gas buffer may be smaller than the canvas on the screen. */
+const SHRINK_FROM = 1_000_000;
+
 export class GpuGas {
   /** First GPU error or device loss. The caller then drops the GPU gas. */
   error: string | null = null;
@@ -226,7 +229,9 @@ export class GpuGas {
     const canvas = this.canvas;
     if (!canvas || !this.context || !this.drawGroup) return;
     const shownWidth = Math.max(1, canvas.clientWidth), shownHeight = Math.max(1, canvas.clientHeight);
-    const width = Math.ceil(shownWidth * this.scale), height = Math.ceil(shownHeight * this.scale);
+    // A small screen has few pixels to fill, and there the stretch is seen as grain.
+    const scale = shownWidth * shownHeight >= SHRINK_FROM ? this.scale : 1;
+    const width = Math.ceil(shownWidth * scale), height = Math.ceil(shownHeight * scale);
     if (!this.light || canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
