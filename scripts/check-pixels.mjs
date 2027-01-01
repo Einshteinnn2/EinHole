@@ -96,6 +96,15 @@ async function actions({ page, step, shot, click, set, wheel }, first) {
     await step(5);
     await shot(`thrown ${kind}`);
   }
+  // The impulse tool draws a ring of its own under the pointer.
+  await click('[data-tool="impulse"]');
+  const { width, height } = await page.locator('canvas#viewport').boundingBox();
+  await page.mouse.move(width * 0.6, height * 0.4);
+  await page.mouse.down();
+  await step(2);
+  await shot('impulse');
+  await page.mouse.up();
+  await click('[data-tool="inspect"]');
   for (const count of ['50000', '2000']) {
     await set('#ctl-pcount', count);
     await step(5);

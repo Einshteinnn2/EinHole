@@ -1,6 +1,6 @@
 // Which changed files still need a sourced law test.
 const governed = /^src\/(physics|scenes|render)\//;
-// A screenshot can prove these unchanged. It cannot see the WebGPU gas.
+// Screenshots can prove these unchanged. They shoot the WebGPU gas only once, so gas/ stays blocked.
 const onScreen = /^src\/render\/(?!gas\/)(?!.*\.fixture\.ts$)/;
 // A change of the comparison, the build or the dependencies cannot be judged by them.
 const judge = /^(scripts\/|vite\.config\.|package(-lock)?\.json$)/;
