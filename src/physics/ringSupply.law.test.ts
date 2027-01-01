@@ -2,7 +2,8 @@
  * @law Gas from the inner side of a circumbinary disk enters the cavity by gravity alone.
  *      Test particles start on circles about the centre of mass with the Keplerian speed of the
  *      total mass (D'Orazio, Haiman & MacFadyen 2013, section 3.1.1). The start radius, 1.5
- *      separations, is our choice: at 2 separations no particle reaches a hole in one period.
+ *      separations, is our choice and not from that paper. It rests on the project's own
+ *      calculation: at 2 separations no particle reaches a hole in one period.
  *      Reference, restricted three-body problem outside the engine, mass ratio 2:3, 4000
  *      particles: 49 % come within 0.3 separations of a hole in one binary period.
  *      Tolerance 0.2: the engine holes use the Paczynski-Wiita force and move inward.
@@ -48,7 +49,7 @@ describe('Gas supply of the common ring', () => {
   });
 
   // The ring does not follow an inspiral: its gas is left behind
-  // (decoupling, https://doi.org/10.1086/427618). 5 separations for gas that left is our choice.
+  // (decoupling, https://doi.org/10.1086/429618). 5 separations for gas that left is our choice.
   it('supplies again only gas past 5 starting separations, also when the pair has come closer', () => {
     const { engine, one, two, a, mean } = binary();
     const p = engine.particles;
@@ -103,6 +104,15 @@ describe('Gas supply of the common ring', () => {
     expect(one.absorbedCount).toBeGreaterThan(eaten);
     expect(engine.jetPower(one.id)).toBeGreaterThan(1.5 * power);
     expect(one.mass).toBe(mass);
+  });
+
+  it('ends with the pair: a hole added after the merger gets no ring', () => {
+    const { engine, one, two } = binary();
+    two.posX = one.posX + 0.1; two.posY = one.posY; two.posZ = one.posZ;
+    two.velX = one.velX; two.velY = one.velY; two.velZ = one.velZ;
+    engine.update(1 / 60);
+    expect(engine.mergers).toBe(1);
+    expect(engine.ringSupply).toBe(0);
   });
 
   it('lets about half of that gas reach a hole within one binary period', () => {

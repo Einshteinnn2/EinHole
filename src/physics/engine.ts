@@ -540,6 +540,8 @@ export class PhysicsEngine {
     gone.active = false;
     gone.mass = 0;
     this.mergers++;
+    // The ring belonged to the pair that is gone.
+    this.ringSupply = 0;
     this.lastMerger = { time: this.simTime, x: keep.posX, y: keep.posY, z: keep.posZ, hole: keep.id };
   }
 
