@@ -17,7 +17,7 @@ import { DEFAULT_RENDER_SETTINGS } from './types.ts';
 const D = 15, WIDTH = 1024, TAN = 6 / D;
 
 /** One row through the middle of a star of radius 1 seen from D, stretched along the row. */
-async function pixelsOf(shift: number, stretch: number, output = 0, frag = GEODESIC_RAYMARCH_FRAG) {
+async function pixelsOf(shift: number, stretch: number, output = 0, frag = GEODESIC_RAYMARCH_FRAG, approach = 0) {
   const [pixels] = await renderRows(frag.replace(/^#version.*\n/, ''), [{
     width: WIDTH, output,
     uniforms: {
@@ -33,14 +33,17 @@ async function pixelsOf(shift: number, stretch: number, output = 0, frag = GEODE
       // The shift is in pixels along the row.
       uStarPosRadius: { type: '4f', value: [shift * TAN * D * 2 / WIDTH, 0, 0, 1] },
       uStarAxisStretch: { type: '4f', value: [1, 0, 0, stretch] },
-      uStarVelocityTemp: { type: '4f', value: [0, 0, 0, 5800] },
+      // Toward the camera, as a share of the speed of light: the light is beamed and blueshifted.
+      uStarVelocityTemp: { type: '4f', value: [0, 0, -approach, 5800] },
+      uLightSpeed: { type: '1f', value: [1] },
+      uDopplerStrength: { type: '1f', value: [1] },
     },
   }]);
   return pixels;
 }
 
-async function row(shift: number, stretch: number, frag?: string) {
-  const pixels = await pixelsOf(shift, stretch, 0, frag);
+async function row(shift: number, stretch: number, frag?: string, approach?: number) {
+  const pixels = await pixelsOf(shift, stretch, 0, frag, approach);
   return Array.from({ length: WIDTH }, (_, i) => pixels[4 * i] + pixels[4 * i + 1] + pixels[4 * i + 2]);
 }
 
@@ -78,6 +81,20 @@ describe('the traced star', () => {
       expect(colour[4 * pixel + 3] - 1).toBeCloseTo(Math.max(...colour.slice(4 * pixel, 4 * pixel + 3)), 2);
       // The hidden share lies at the star, not at infinity.
       if (share) expect(depth[4 * pixel]).toBeLessThan(D);
+    }
+  }, 120_000);
+
+  it('keeps its limb darkening when beaming lifts the light past the exposure of the screen', async () => {
+    // At mu 0.5 the measured law (test below) leaves 0.84, 0.81 and 0.73 of the centre.
+    for (const approach of [0, 0.3]) {
+      const pixels = await pixelsOf(0, 1, 0, GEODESIC_RAYMARCH_FRAG, approach);
+      const centre = WIDTH / 2, half = centre + Math.round(Math.sqrt(0.75) / Math.sqrt(D * D - 1) / TAN * WIDTH / 2);
+      // Linear light after the tone curve of the last pass, which the surface was inverted from.
+      const shown = (i: number) => {
+        const x = pixels[4 * i + 2] * 1.08;
+        return Math.min(1, (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
+      };
+      expect(shown(half) / shown(centre)).toBeLessThan(0.85);
     }
   }, 120_000);
 

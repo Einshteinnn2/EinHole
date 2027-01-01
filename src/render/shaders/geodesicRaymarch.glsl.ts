@@ -27,11 +27,12 @@ vec3 beforeDisplayCurve(vec3 y) {
   return (p + sqrt(p * p + 0.56 * q * y)) / (2.0 * q * 1.08);
 }
 // Light beyond the centre of a star at rest (beaming, a hot side) bends into a shoulder that
-// keeps its hue and never clips.
-vec3 starSurface(vec3 light) {
+// keeps its hue and never clips. The shoulder is set by the light before the limb darkens it: an
+// over-lit disc would else press centre and limb to one value and lose its round shape.
+vec3 starSurface(vec3 light, vec3 limb) {
   float peak = max(light.r, max(light.g, light.b));
   if (peak > STAR_CENTRE) light *= (STAR_CENTRE + 0.1 * (1.0 - exp((STAR_CENTRE - peak) / 0.1))) / peak;
-  return beforeDisplayCurve(light);
+  return beforeDisplayCurve(light * limb);
 }
 // The Sun's limb in red, green and blue: blue darkens faster, so the edge turns orange. The
 // quadratic coefficients follow procedural-planets (MIT) and are checked against Neckel & Labs.
@@ -385,7 +386,7 @@ vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
   float beam = g * g * g;
   float light = 1.3 * beam / (1.0 + 0.4 * beam);
   // A cooler zone radiates as the fourth power less. The glare comes from the bloom pass.
-  vec3 colour = starSurface(blackbodyRGB(temperature) * limb * (STAR_CENTRE * zone * zone * zone * zone * light * 1.4 / 1.3));
+  vec3 colour = starSurface(blackbodyRGB(temperature) * (STAR_CENTRE * zone * zone * zone * zone * light * 1.4 / 1.3), limb);
   starPeak = max(colour.r, max(colour.g, colour.b));
   return colour;
 }
