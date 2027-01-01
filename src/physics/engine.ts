@@ -197,7 +197,11 @@ export class PhysicsEngine {
     this.collisions = new GasCollisions(particleCapacity);
   }
 
+  /** Impulses not yet given to the gas on the graphics card; the gas layer takes them. */
+  readonly impulses: ImpulseParams[] = [];
+
   reset(seed = 42): void {
+    this.impulses.length = 0;
     this.bodies.length = 0;
     this.particles.clear();
     this.bulkElapsed = 0;
@@ -1365,6 +1369,8 @@ export class PhysicsEngine {
    * Apply a localized kinetic/gravitational impulse to particles within a radius.
    */
   applyImpulse(params: ImpulseParams): number {
+    // The gas on the graphics card takes the same push (gasImpulse.law.test.ts).
+    if (this.impulses.push({ ...params }) > 64) this.impulses.shift();
     this.flushBulkDrift();
     const p = this.particles;
     const count = p.count;

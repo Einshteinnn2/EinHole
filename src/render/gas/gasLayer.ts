@@ -81,6 +81,8 @@ export class GasLayer {
     const holes = engine.bodies.filter((b) => b.active && b.kind === 'black_hole');
     // A scene without holes keeps no gas from the scene before; the speed verdict stays.
     if (!holes.length) this.seeded.clear();
+    // Taken every frame: gas seeded later starts from CPU parcels, which have them already.
+    const pushes = engine.impulses.splice(0);
     // The card is busy with the timed parcels: nothing of the scene goes to it now.
     if (this.speed === 'measuring') return false;
     // Drawn time: the holes are shown ahead of the last physics step.
@@ -95,6 +97,7 @@ export class GasLayer {
         const data = seedGas(engine, Math.min(this.cap, 4 * engine.targetParticleCount), Math.random);
         if (data.some((x) => x !== 0)) {
           gas.load(data);
+          pushes.length = 0;
           holes.forEach((h) => this.seeded.add(h));
         } else {
           // No disk parcels to start from yet: look again in a second.
@@ -112,6 +115,7 @@ export class GasLayer {
     this.canvas.style.display = 'block';
     const { holes: states, solids, model } = gasForces(engine);
     const advance = (dt: number) => {
+      for (const push of pushes.splice(0)) gas.impulse(push);
       gas.step(states, dt, model, solids);
       gas.render(view, drawnHoles);
     };
