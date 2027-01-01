@@ -5,7 +5,6 @@ import {
   MAX_MASSIVE_BODIES,
   MAX_PARTICLES,
   SCENE_RADIUS,
-  RETURN_TARGET_RADIUS,
   circularOrbitalSpeed,
   schwarzschildRadius,
 } from './types.ts';
@@ -367,11 +366,10 @@ export class PhysicsEngine {
       b.posY += b.velY * dt;
       b.posZ += b.velZ * dt;
 
-      const r2 = b.posX ** 2 + b.posY ** 2 + b.posZ ** 2;
-      if (r2 >= SCENE_RADIUS ** 2) {
-        const hit = this.returnInward(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, dt);
-        b.posX = hit.x; b.posY = hit.y; b.posZ = hit.z;
-        b.velX = hit.vx; b.velY = hit.vy; b.velZ = hit.vz;
+      if (this.leftForGood(b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ, b)) {
+        b.active = false;
+        b.mass = 0;
+        continue;
       }
       if (b.flareEnergy > 0) {
         b.flareEnergy = Math.max(0, b.flareEnergy - dt * 0.65);
@@ -654,31 +652,17 @@ export class PhysicsEngine {
     }
   }
 
-  /** Boundary impulse only. Aim at a uniformly sampled point in an inner ball. */
-  private returnInward(x: number, y: number, z: number, vx: number, vy: number, vz: number, dt: number) {
-    const speed = Math.hypot(vx, vy, vz);
-    const dot = x * vx + y * vy + z * vz;
-    if (dot <= 0 || !speed) return { x, y, z, vx, vy, vz };
-    const excess = x * x + y * y + z * z - SCENE_RADIUS ** 2;
-    const root = Math.sqrt(Math.max(0, dot * dot - speed * speed * excess));
-    const remaining = Math.min(dt, excess / (dot + root));
-    x -= remaining * vx;
-    y -= remaining * vy;
-    z -= remaining * vz;
-    const r = RETURN_TARGET_RADIUS * Math.cbrt(this.rng());
-    const azimuth = 2 * Math.PI * this.rng();
-    const latitude = 2 * this.rng() - 1;
-    const planar = r * Math.sqrt(1 - latitude * latitude);
-    const dx = planar * Math.cos(azimuth) - x;
-    const dy = r * latitude - y;
-    const dz = planar * Math.sin(azimuth) - z;
-    const scale = speed / Math.hypot(dx, dy, dz);
-    vx = dx * scale;
-    vy = dy * scale;
-    vz = dz * scale;
-    // Limit extreme overshoot to the inward leg of the chord.
-    const t = Math.min(remaining, 0.9 * SCENE_RADIUS / speed);
-    return { x: x + t * vx, y: y + t * vy, z: z + t * vz, vx, vy, vz };
+  /**
+   * Outside the scene and with escape energy: it never comes back, so it is
+   * dropped. Nothing is ever turned back: only forces change a velocity.
+   */
+  private leftForGood(x: number, y: number, z: number, vx: number, vy: number, vz: number, self?: MassiveBody) {
+    if (x * x + y * y + z * z < SCENE_RADIUS ** 2) return false;
+    let pull = 0;
+    for (const b of this.bodies) {
+      if (b.active && b !== self) pull += b.mass / Math.hypot(x - b.posX, y - b.posY, z - b.posZ);
+    }
+    return vx * vx + vy * vy + vz * vz > 2 * this.config.G * pull;
   }
 
   /** Mass and momentum of a parcel pass to the body that it falls on. */
@@ -775,14 +759,9 @@ export class PhysicsEngine {
     for (let i = 0; i < count; i++) {
       if (!(flags[i] & PARTICLE_FLAG_ALIVE) || flags[i] & PARTICLE_FLAG_TIDAL) continue;
       const x = posX[i] + dt * velX[i], y = posY[i] + dt * velY[i], z = posZ[i] + dt * velZ[i];
-      if (x * x + y * y + z * z >= SCENE_RADIUS ** 2) {
-        const hit = this.returnInward(x, y, z, velX[i], velY[i], velZ[i], dt);
-        posX[i] = hit.x; posY[i] = hit.y; posZ[i] = hit.z;
-        velX[i] = hit.vx; velY[i] = hit.vy; velZ[i] = hit.vz;
-      } else {
-        posX[i] = x; posY[i] = y; posZ[i] = z;
-      }
+      posX[i] = x; posY[i] = y; posZ[i] = z;
       age[i] += dt;
+      if (this.leftForGood(x, y, z, velX[i], velY[i], velZ[i])) this.particles.kill(i);
     }
     this.bulkElapsed = 0;
   }
@@ -827,16 +806,14 @@ export class PhysicsEngine {
       let x = posX[i] + drift * vx;
       let y = posY[i] + drift * vy;
       let z = posZ[i] + drift * vz;
-      const r2 = x * x + y * y + z * z;
-      if (r2 >= SCENE_RADIUS * SCENE_RADIUS) {
-        const hit = this.returnInward(x, y, z, vx, vy, vz, drift);
-        x = hit.x; y = hit.y; z = hit.z;
-        vx = velX[i] = hit.vx; vy = velY[i] = hit.vy; vz = velZ[i] = hit.vz;
-      }
       posX[i] = x;
       posY[i] = y;
       posZ[i] = z;
       p.age[i] += drift;
+      if (this.leftForGood(x, y, z, vx, vy, vz)) {
+        p.kill(i);
+        continue;
+      }
       let proximity = 0;
       let owner: MassiveBody | null = null;
       let pull = 0;
