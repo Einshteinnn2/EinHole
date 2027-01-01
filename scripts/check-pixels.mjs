@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -179,7 +179,7 @@ export async function samePixels(base) {
   const before = join(work, 'base');
   const mutated = join(work, 'canary');
   const launch = (...args) => chromium.launch({
-    executablePath: process.env.CHROMIUM_PATH,
+    executablePath: process.env.CHROMIUM_PATH || undefined,
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...args],
   });
   const browsers = {
@@ -193,6 +193,15 @@ export async function samePixels(base) {
     const expected = await shoot(browsers, before, work);
     const actual = await shoot(browsers, process.cwd(), work);
     const changed = differing(expected, actual);
+    const again = await shoot(browsers, before, work);
+    console.log(`TEMP base against itself: ${differing(expected, again).join(', ') || 'identical'}`);
+    console.log(`TEMP head against base: ${changed.join(', ') || 'identical'}`);
+    mkdirSync('shots/pixels', { recursive: true });
+    for (const key of new Set([...changed, ...differing(expected, again)])) {
+      for (const [name, set] of Object.entries({ base: expected, again, head: actual })) {
+        writeFileSync(`shots/pixels/${key.replaceAll(' ', '_')}-${name}.png`, set.get(key));
+      }
+    }
     if (changed.length) {
       console.error(`Pixels differ from ${base.slice(0, 7)}: ${changed.join(', ')}`);
       return false;
