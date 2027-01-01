@@ -348,15 +348,9 @@ describe('Gargantua close passage', () => {
       expect(p.flags[i] & PARTICLE_FLAG_TIDAL).toBeTruthy();
       const sign = i === 0 ? 1 : -1;
       const tip = sign * star.radius;
-      // On the tip along the tidal axis; across it, inside the nozzle √2 × R × overflow.
-      const offset = [p.posX[i] - star.posX, p.posY[i] - star.posY, p.posZ[i] - star.posZ];
-      const along = offset[0] * tide.x + offset[1] * tide.y + offset[2] * tide.z;
-      expect(along).toBeCloseTo(tip, 5);
-      const across = Math.hypot(offset[0] - along * tide.x, offset[1] - along * tide.y, offset[2] - along * tide.z);
-      expect(across).toBeLessThanOrEqual(Math.SQRT2 * star.radius * (1 - tide.distance / tide.roche) + 1e-5);
-    }
-    for (const [axis, centre] of [[p.posX, star.posX], [p.posY, star.posY], [p.posZ, star.posZ]] as const) {
-      expect(axis[0] + axis[1] - 2 * centre).toBeCloseTo(0, 5);
+      expect(p.posX[i] - star.posX).toBeCloseTo(tip * tide.x, 5);
+      expect(p.posY[i] - star.posY).toBeCloseTo(tip * tide.y, 5);
+      expect(p.posZ[i] - star.posZ).toBeCloseTo(tip * tide.z, 5);
     }
 
     // Frozen-in: each tip leaves with the velocity of the star, not with a kick.
