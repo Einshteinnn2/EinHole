@@ -778,6 +778,26 @@ describe('black holes act on each other and on the gas', () => {
     expect(Math.min(...steps)).toBeGreaterThan(0.5 * Math.max(...steps));
   }, 60_000);
 
+  it('reuses a dead slot before it grows and trims dead slots at the end', () => {
+    const p = new ParticlePool(64);
+    const born = () => {
+      const i = p.acquireSlot(p.capacity);
+      p.setParticle(i, 0, 0, 0, 0, 0, 0, 3000, 1);
+      return i;
+    };
+    for (let k = 0; k < 10; k++) born();
+    p.kill(3);
+    p.kill(7);
+    expect([born(), born(), born()]).toEqual([3, 7, 10]);
+    for (const i of [8, 9, 10]) p.kill(i);
+    expect(p.count).toBe(8);
+    // Two slots taken before either is filled must differ.
+    p.kill(1);
+    const a = p.acquireSlot(p.capacity);
+    const b = p.acquireSlot(p.capacity);
+    expect(a).not.toBe(b);
+  });
+
   it('colliding parcels keep momentum and spin but lose random motion and heat up', () => {
     const p = new ParticlePool(64);
     const rng = createSeededRng(5);
@@ -878,6 +898,18 @@ describe('black holes act on each other and on the gas', () => {
     const [vx, vy, vz] = engine.launchVelocity(a.posX - 4, a.posY, a.posZ, 0, 0, 0, 3);
     const v = circularOrbitalSpeed(a.mass + 3, 4, engine.config.G, engine.config.c, false, true);
     expect(Math.hypot(vx - a.velX, vy - a.velY, vz - a.velZ)).toBeCloseTo(v, 6);
+  });
+
+  it('a disk added after parcels died takes each free slot once', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', 6000);
+    const p = engine.particles;
+    for (let i = 0; i < 100; i++) p.kill(i);
+    const before = p.aliveCount;
+    const hole = { ...engine.bodies[0], name: 'b', mass: 12, radius: 1, posX: -30 };
+    const added = addDiskAround(engine, engine.addBody(hole)!, createSeededRng(3));
+    expect(added).toBeGreaterThan(100);
+    expect(p.aliveCount).toBe(before + added);
   });
 
   it('a clicked hole swings around on an ellipse and pulls gas off the first disk', () => {

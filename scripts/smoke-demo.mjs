@@ -3,11 +3,13 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { chromium, devices } from 'playwright';
 import { preview } from 'vite';
 
-// Usage: node scripts/smoke-demo.mjs [URL]. Without a URL it serves dist/ itself.
-const server = process.argv[2]
+// Usage: node scripts/smoke-demo.mjs [URL] [--only=desktop|phone]. Without a URL it serves dist/ itself.
+const only = process.argv.find((arg) => arg.startsWith('--only='))?.slice('--only='.length);
+const target = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
+const server = target
   ? null
   : await preview({ logLevel: 'error' });
-const url = process.argv[2] ?? server.resolvedUrls.local[0];
+const url = target ?? server.resolvedUrls.local[0];
 // Controls and errors do not depend on pixel density, and software WebGL pays for every pixel.
 // Layout is in CSS pixels, so it stays as on the device. SMOKE_SCALE=3 gives sharp shots.
 const deviceScaleFactor = Number(process.env.SMOKE_SCALE) || 0.5;
@@ -24,7 +26,9 @@ const browser = await chromium.launch({
 
 const errors = [];
 try {
+  assert(!only || profiles[only], `Unknown profile ${only}`);
   for (const [name, options] of Object.entries(profiles)) {
+    if (only && name !== only) continue;
     const page = await browser.newPage(options);
     page.setDefaultTimeout(30_000);
     page.on('pageerror', (error) => errors.push(error.message));
@@ -342,6 +346,19 @@ try {
       if (phone) assert.deepEqual(await page.locator('.hud-actions button, .hud-timebar button, .dock-button')
         .evaluateAll((all) => all.map((b) => b.getBoundingClientRect()).filter((r) => r.width < 44 || r.height < 44).length), 0);
     }
+
+    // A new star keeps the hole in view: both are on screen some seconds later.
+    await page.locator('[data-open="create"]').click();
+    await page.locator('[data-create="star"]').click();
+    const view = page.viewportSize();
+    // Far to the side: a camera that followed the star would push the hole off screen.
+    await page.mouse.move(view.width * 0.04, view.height * 0.6);
+    await page.mouse.down();
+    await page.mouse.move(view.width * 0.04, view.height * 0.52, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(6000);
+    assert.equal(await page.evaluate(() => document.querySelector('canvas[data-framed]')?.dataset.framed), 'true',
+      'The new star and the hole are not both on screen');
 
     // A new body does not cover the scene with its numbers.
     await page.locator('[data-open="create"]').click();
