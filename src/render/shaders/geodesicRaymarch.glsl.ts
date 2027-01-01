@@ -349,19 +349,17 @@ vec3 photosphere(vec3 pos, vec3 rayDir, float cameraLapse) {
   beta /= max(1.0, length(beta) / 0.95);
   float shift = sqrt(1.0 - dot(beta, beta)) / (1.0 + dot(localDir, beta));
   float g = mix(1.0, lapse * shift / cameraLapse, uDopplerStrength);
-  // Anchor granules to the undeformed stellar surface so the pattern
-  // stretches with the gas. A shallower, cooler layer is seen at the limb.
-  float granules = fbm3D(material * 8.0 + vec3(uTime * 0.18)) - 0.47;
+  // A shallower, cooler layer is seen at the limb. Granules are far below a pixel: no grain.
   float zone = gravityDarkening(dot(uStarAxisStretch.xyz, normalize(material)), uStarAxisStretch.w,
                                 uStarVelocityTemp.w);
-  float temperature = uStarVelocityTemp.w * zone * g * (0.79 + 0.21 * mu + 0.19 * granules);
+  float temperature = uStarVelocityTemp.w * zone * g * (0.79 + 0.21 * mu);
   // Compress the peak of the beaming response before the shared ACES
   // pass to retain the photosphere's structure during a close approach.
   float beam = g * g * g;
   float light = 1.3 * beam / (1.0 + 0.4 * beam);
-  // A photosphere outshines gas as hot as itself. Well above display white, the camera's bloom
-  // turns the disc into a light source. A cooler zone radiates as the fourth power less.
-  return blackbodyRGB(temperature) * (1.6 * zone * zone * zone * zone * light * limb * exp2(2.6 * granules));
+  // Exposed below display white, else the screen clips the disc flat and the limb law is not seen.
+  // A cooler zone radiates as the fourth power less.
+  return blackbodyRGB(temperature) * (0.9 * zone * zone * zone * zone * light * limb);
 }
 
 // Polar jets. Magnetic fields fling a share of the accreting plasma out at
@@ -587,6 +585,10 @@ void main() {
   // How fast the miss distance grows per pixel there: a stretched star is blunt at the flanks, sharp at the tips.
   vec3 edgeNormal = normalize(inverseTide(inverseTide(starPoint - uStarPosRadius.xyz)));
   float edgeWidth = pixelAngle * length(starPoint - uCamPos) * length(inverseTide(edgeNormal)) / uStarPosRadius.w;
+  // Share of this pixel that the star fills, half at the silhouette: light drawn later,
+  // behind the star, is hidden by that share and not by whole pixels.
+  float starCover = traceStar ? clamp(0.5 - (starMiss - 1.0) / edgeWidth, 0.0, 1.0) : 0.0;
+  if (starCover > 0.0 && !starVisible) horizonDist = min(horizonDist, length(starPoint - uCamPos));
   if (traceStar && !starVisible && starMiss > 1.0 && starMiss < 1.0 + edgeWidth) {
     float cover = 1.0 - (starMiss - 1.0) / edgeWidth;
     // The covered part looks as a hit does: what lies in front, then the photosphere.
@@ -594,6 +596,6 @@ void main() {
   }
   accumLight += jetLight(rayDir, horizonDist, transmittance);
   outColor = vec4(max(accumLight, vec3(0.0)), 1.0);
-  outDepth = vec4(horizonDist, captured ? 1.0 : 0.0, 1.0 - transmittance, starVisible ? 1.0 : 0.0);
+  outDepth = vec4(horizonDist, captured ? 1.0 : 0.0, 1.0 - transmittance, starCover);
 }
 `;

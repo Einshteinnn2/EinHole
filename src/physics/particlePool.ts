@@ -35,6 +35,9 @@ export class ParticlePool {
   /** Bitmask flags: bit 0 = alive, bit 1 = tidal stream */
   readonly flags: Uint8Array;
 
+  /** Id of the star a tidal parcel left; only that star no longer pulls it. */
+  readonly donor: Int32Array;
+
   private recycleCursor = 0;
   /** No dead slot lies below this index. */
   private firstDead = 0;
@@ -59,6 +62,7 @@ export class ParticlePool {
     this.mass = new Float32Array(capacity);
     this.age = new Float32Array(capacity);
     this.flags = new Uint8Array(capacity);
+    this.donor = new Int32Array(capacity);
   }
 
   clear(): void {
@@ -97,6 +101,7 @@ export class ParticlePool {
     this.accZ[index] = 0;
 
     this.temp[index] = temp;
+    this.donor[index] = 0;
     this.mass[index] = mass;
     this.age[index] = 0;
     this.flags[index] = flags;
