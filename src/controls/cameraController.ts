@@ -67,6 +67,8 @@ export class CameraController {
   private readonly onContextMenuBound: (e: MouseEvent) => void;
   private readonly activeTouches = new Map<number, { x: number; y: number }>();
   private pinchDistance = 0;
+  /** Finger distance when the second finger landed. */
+  private pinchStart = 0;
   private pinchAngle = 0;
   /** Turn of the whole view, set by a two-finger twist or Shift-drag. */
   private twist = 0;
@@ -247,6 +249,7 @@ export class CameraController {
       if (this.activeTouches.size === 2) {
         const points = [...this.activeTouches.values()];
         this.pinchDistance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+        this.pinchStart = this.pinchDistance;
         this.pinchAngle = Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
         this.isDragging = false;
       }
@@ -270,7 +273,8 @@ export class CameraController {
         const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
         if (this.pinchDistance > 0 && (this.mode === 'orbit' || this.mode === 'cinematic')) {
           this.desiredRadius = THREE.MathUtils.clamp(this.desiredRadius * this.pinchDistance / Math.max(distance, 1), 4.5, SCENE_RADIUS + this.target.length());
-          this.zoomedByHand = true;
+          // A twist or a tilt moves the fingers too, but barely apart.
+          if (Math.abs(distance / this.pinchStart - 1) > 0.1) this.zoomedByHand = true;
         }
         this.pinchDistance = distance;
         // Twist turns the picture, moving both fingers tilts the orbit.

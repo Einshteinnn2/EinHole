@@ -47,6 +47,8 @@ class EinHoleApp {
   private focusedBody: MassiveBody | null = null;
   /** The body the user just made: framed together with the hole. */
   private newcomer: MassiveBody | null = null;
+  /** The body whose settings the panel shows. */
+  private selected: MassiveBody | null = null;
   private paused = false;
   private readonly frameGate = new FrameGate();
   private ownFrames = 0;
@@ -83,6 +85,7 @@ class EinHoleApp {
       (body) => {
         this.newcomer = null;
         this.focusedBody = body;
+        this.selected = body;
         this.hud.setSelectedBody(body);
       },
       (spawned) => {
@@ -96,6 +99,7 @@ class EinHoleApp {
         this.speedUp(SPAWN_TIME_SCALE);
         this.frameNewcomer(spawned);
         // Selected for the settings, without its panel over the scene.
+        this.selected = spawned;
         this.hud.setSelectedBody(spawned, false);
       }
     );
@@ -243,6 +247,7 @@ class EinHoleApp {
     this.nextIsPlanet = true;
     if (!ownSpeed && (id === 'binary' || id === 'tidal_collision')) this.speedUp(PAIR_TIME_SCALE);
     this.hud.syncPhysicsControls();
+    this.selected = null;
     this.hud.setSelectedBody(null);
     this.cameraCtrl.setView(info.defaultCameraPos, info.defaultCameraTarget);
   }
@@ -340,8 +345,10 @@ class EinHoleApp {
     }
 
     // Track focused body or system barycenter smoothly
-    if (this.focusedBody && !this.focusedBody.active) {
-      this.focusedBody = null;
+    if (this.focusedBody && !this.focusedBody.active) this.focusedBody = null;
+    // A swallowed or torn body leaves the panel too: its mass slider must not move the hole.
+    if (this.selected && !this.selected.active) {
+      this.selected = null;
       this.hud.setSelectedBody(null);
     }
     if (this.focusedBody) {
@@ -358,13 +365,10 @@ class EinHoleApp {
     this.cameraCtrl.update(frameDt, !this.paused);
     if (this.newcomer && !this.newcomer.active) this.newcomer = null;
     if (this.newcomer) {
-      const body = this.newcomer;
-      const anchor: [number, number, number] = this.focusedBody
-        ? [this.focusedBody.posX, this.focusedBody.posY, this.focusedBody.posZ]
-        : this.engine.getBarycenter();
-      // The smoke test reads this: both the new body and its anchor on screen.
+      // Every hole and the new body; the smoke test reads the result.
+      const shown = this.engine.bodies.filter((b) => b === this.newcomer || (b.active && b.kind === 'black_hole'));
       this.renderer.renderer.domElement.dataset.framed =
-        String(this.cameraCtrl.keepInView([anchor, [body.posX, body.posY, body.posZ]], frameDt));
+        String(this.cameraCtrl.keepInView(shown.map((b) => [b.posX, b.posY, b.posZ]), frameDt));
     } else {
       delete this.renderer.renderer.domElement.dataset.framed;
     }
