@@ -28,6 +28,8 @@ export class ParticlePool {
 
   /** Effective radiative temperature in Kelvin (2000 .. 25000) */
   readonly temp: Float32Array;
+  /** Stripped gas: where it sat on its star, in star radii (xyz), and that radius. */
+  readonly release: Float32Array;
   /** Small test-particle mass (used for momentum conservation on BH capture) */
   readonly mass: Float32Array;
   /** Particle lifetime in simulation seconds */
@@ -54,6 +56,7 @@ export class ParticlePool {
     this.accZ = new Float32Array(capacity);
 
     this.temp = new Float32Array(capacity);
+    this.release = new Float32Array(4 * capacity);
     this.mass = new Float32Array(capacity);
     this.age = new Float32Array(capacity);
     this.flags = new Uint8Array(capacity);
@@ -81,6 +84,7 @@ export class ParticlePool {
     const wasAlive = (this.flags[index] & PARTICLE_FLAG_ALIVE) !== 0;
     const isAlive = (flags & PARTICLE_FLAG_ALIVE) !== 0;
 
+    this.release.fill(0, 4 * index, 4 * index + 4);
     this.posX[index] = px;
     this.posY[index] = py;
     this.posZ[index] = pz;

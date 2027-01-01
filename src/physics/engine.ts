@@ -1006,6 +1006,8 @@ export class PhysicsEngine {
             mass,
             PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL
           );
+          const s = sign / star.radius;
+          p.release.set([s * sx, s * sy, s * sz, star.radius], 4 * (sign === 1 ? near : far));
         }
       }
       if (emitted === pairs && disrupted) {

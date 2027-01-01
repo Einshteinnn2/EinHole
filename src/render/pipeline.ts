@@ -12,6 +12,7 @@ import {
   FULLSCREEN_VERT,
   GEODESIC_RAYMARCH_FRAG,
 } from './shaders/geodesicRaymarch.glsl.ts';
+import { ReleasedGas } from './releasedGas.ts';
 import {
   BODY_FRAG,
   BODY_VERT,
@@ -44,6 +45,8 @@ const RIPPLE_SECONDS = 3.5;
 export class RelativisticRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera: THREE.PerspectiveCamera;
+  private lastStar: { radius: number; temp: number } | null = null;
+  private readonly releases = new ReleasedGas();
   readonly settings: RenderSettings;
 
   drsScale = 1.0;
@@ -78,6 +81,8 @@ export class RelativisticRenderer {
   private readonly particlePosAttr: THREE.BufferAttribute;
   private readonly particleGasAttr: THREE.BufferAttribute;
   private readonly particleFlagAttr: THREE.BufferAttribute;
+  private readonly particleSurfaceAttr = new THREE.BufferAttribute(new Float32Array(3 * MAX_PARTICLES), 3);
+  private readonly particleHeatAttr = new THREE.BufferAttribute(new Float32Array(2 * MAX_PARTICLES), 2);
   private readonly particleMaterial: THREE.RawShaderMaterial;
   private readonly particlePoints: THREE.Points;
   /** Same parcels drawn wide and faint: streams and bridges read as gas. */
@@ -204,6 +209,7 @@ export class RelativisticRenderer {
         uStarPosRadius: { value: new THREE.Vector4(0, 0, 0, 0) },
         uStarAxisStretch: { value: new THREE.Vector4(0, 0, 0, 1) },
         uStarVelocityTemp: { value: new THREE.Vector4() },
+        uStarGone: { value: 0 },
         uBhCount: { value: 0 },
         uBhPosRs: { value: this.bhPosRs },
         uRingdown: { value: this.ringdown },
@@ -260,6 +266,10 @@ export class RelativisticRenderer {
     this.particleGeometry.setAttribute('aVelocity', this.particleVelAttr);
     this.particleGeometry.setAttribute('aGas', this.particleGasAttr);
     this.particleGeometry.setAttribute('aFlags', this.particleFlagAttr);
+    this.particleSurfaceAttr.setUsage(THREE.DynamicDrawUsage);
+    this.particleHeatAttr.setUsage(THREE.DynamicDrawUsage);
+    this.particleGeometry.setAttribute('aSurface', this.particleSurfaceAttr);
+    this.particleGeometry.setAttribute('aHeat', this.particleHeatAttr);
 
     this.particleMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -292,6 +302,8 @@ export class RelativisticRenderer {
         uDiskSlab: { value: new THREE.Vector4() },
         uDiskSheet: { value: new THREE.Vector2(1, 0) },
         uHalo: { value: 0 },
+        uGrainTime: { value: 0 },
+        uStarTemp: { value: 0 },
       },
     });
     // Uniform objects are shared, so one update feeds both passes.
@@ -637,11 +649,24 @@ export class RelativisticRenderer {
     }
   }
 
+  // The light the star's surface scattered does not stop in one frame: it follows
+  // the freshly released gas and fades as that gas cools.
+  private traceReleasedStar(cloud: ReturnType<ReleasedGas['measure']>): boolean {
+    if (!this.lastStar || !cloud || cloud.heat < 0.05) return false;
+    const u = this.pass1Material.uniforms;
+    u.uStarPosRadius.value.set(cloud.x, cloud.y, cloud.z, this.lastStar.radius);
+    u.uStarAxisStretch.value.set(0, 0, 0, 1);
+    u.uStarVelocityTemp.value.set(0, 0, 0, this.lastStar.temp);
+    u.uStarGone.value = Math.min(1, Math.max(1e-3, 1 - cloud.heat));
+    return true;
+  }
+
   // Only inspect clicks need readback. The renderer's pinned Three.js
   // version cannot select an MRT attachment in readRenderTargetPixels.
   // null = mesh mode, Infinity = no visible stellar surface at this pixel.
   tracedStarDistance(ndc: THREE.Vector2): number | null {
-    if (this.contextLost || this.pass1Material.uniforms.uStarPosRadius.value.w <= 0) return null;
+    if (this.contextLost || this.pass1Material.uniforms.uStarPosRadius.value.w <= 0
+      || this.pass1Material.uniforms.uStarGone.value > 0) return null;
     const target = this.pass1Mrt;
     const x = Math.floor((ndc.x + 1) * 0.5 * target.width);
     const y = Math.floor((ndc.y + 1) * 0.5 * target.height);
@@ -847,7 +872,10 @@ export class RelativisticRenderer {
         const tide = engine.tidalField(b);
         // Shader-stretched stars can overlap the viewport beyond the original sphere.
         mesh.frustumCulled = !tide;
-        mat.uniforms.uTide.value.set(tide?.x ?? 0, tide?.y ?? 0, tide?.z ?? 0, tide?.stretch ?? 1);
+        // Frozen-in: the star holds its hydrostatic shape until the tidal radius and
+        // is stretched only after it, so the gas shows the stretch (Steinberg et al.
+        // 2019, arXiv:1903.03898; the debris is released as this same sphere).
+        mat.uniforms.uTide.value.set(tide?.x ?? 0, tide?.y ?? 0, tide?.z ?? 0, 1);
         mat.uniforms.uHorizonDepth.value = this.pass1Mrt.textures[1];
         mat.uniforms.uResolution.value.set(fullW, fullH);
         mat.uniforms.uCamPos.value.copy(this.camera.position);
@@ -858,6 +886,10 @@ export class RelativisticRenderer {
           starCount++;
           starMeshIdx = bodyMeshIdx;
           p1u.uStarPosRadius.value.set(mesh.position.x, mesh.position.y, mesh.position.z, b.radius);
+          p1u.uStarGone.value = 0;
+          this.particleMaterial.uniforms.uGrainTime.value = elapsedSec;
+          this.particleMaterial.uniforms.uStarTemp.value = b.colorTemp;
+          this.lastStar = { radius: b.radius, temp: b.colorTemp };
           p1u.uStarAxisStretch.value.copy(mat.uniforms.uTide.value);
           p1u.uStarVelocityTemp.value.set(b.velX, b.velY, b.velZ, b.colorTemp);
         }
@@ -871,9 +903,10 @@ export class RelativisticRenderer {
 
     // === PASS 1: Multi-BH RK4 Geodesic Ray-Marcher -> MRT (Color RGBA16F + Depth) ===
     // Trace the same star along bent rays instead of drawing an extra mesh.
+    const cloud = this.releases.measure(engine.particles);
     if (bhCount === 1 && starCount === 1) {
       this.bodyMeshes[starMeshIdx].visible = false;
-    } else {
+    } else if (bhCount !== 1 || starCount > 1 || !this.traceReleasedStar(cloud)) {
       p1u.uStarPosRadius.value.w = 0;
     }
     p1u.uResolution.value.set(this.pass1Mrt.width, this.pass1Mrt.height);
@@ -936,6 +969,11 @@ export class RelativisticRenderer {
       if (pFlags[i]) massSum += p.mass[i];
       gasDst[i3 + 2] = p.age[i];
       flagDst[i] = pFlags[i];
+      if (pFlags[i] & PARTICLE_FLAG_TIDAL) {
+        this.particleSurfaceAttr.array.set(p.release.subarray(4 * i, 4 * i + 3), 3 * i);
+        this.particleHeatAttr.array[2 * i] = p.release[4 * i + 3];
+        this.particleHeatAttr.array[2 * i + 1] = this.releases.heat(p.age[i]);
+      }
       this.particleVelocity[i3] = p.velX[i];
       this.particleVelocity[i3 + 1] = p.velY[i];
       this.particleVelocity[i3 + 2] = p.velZ[i];
@@ -946,6 +984,8 @@ export class RelativisticRenderer {
     this.particlePosAttr.needsUpdate = true;
     this.particleGasAttr.needsUpdate = true;
     this.particleFlagAttr.needsUpdate = true;
+    this.particleSurfaceAttr.needsUpdate = true;
+    this.particleHeatAttr.needsUpdate = true;
 
     const p2u = this.particleMaterial.uniforms;
     p2u.uCamPos.value.copy(this.camera.position);
