@@ -116,8 +116,9 @@ try {
       slider.value = slider.max;
       slider.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const young = await inOneScene(100);
-    const old = await inOneScene(300);
+    // The first window holds what a scene allocates once; growth after it is a leak.
+    const young = await inOneScene(400);
+    const old = await inOneScene(400);
     for (const [key, extra] of Object.entries({ heapMB: 2, nodes: 20, listeners: 0 })) {
       if (old[key] > young[key] + extra) failures.push(`${name}: ${key} grew from ${young[key]} to ${old[key]} in one long scene`);
     }
