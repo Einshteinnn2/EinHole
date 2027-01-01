@@ -261,31 +261,32 @@ try {
       assert(await time() > sought, `${name}: the keyboard did not seek`);
       await page.locator('#sheet-tracks [data-close-sheet]').click();
 
-      // An open panel lets the scene through and stays dark enough for its text. Judged on a flat backdrop:
-      // dim gray must stay visible, white must not pass (#e2e8f2 text needs a backdrop of 92 or less).
+      // An open panel lets the scene through: a bright orange backdrop keeps its light and its colour. The
+      // text stays readable on it by its own dark outline.
       await page.locator('#hud-root [data-open="settings"]').first().click();
       await still('[data-sheet="settings"]');
       const edge = await page.locator('[data-sheet="settings"]').boundingBox();
-      for (const [gray, low, high] of [[60, 40, 52], [255, 75, 92]]) {
-        await page.evaluate((level) => {
-          document.querySelector('#backdrop')?.remove();
-          const flat = document.createElement('div');
-          flat.id = 'backdrop';
-          flat.style.cssText = `position:fixed;inset:0;background:rgb(${level},${level},${level})`;
-          document.querySelector('#hud-root').before(flat);
-        }, gray);
-        // The whole page: a clipped screenshot leaves the backdrop filter out.
-        const shot = await page.screenshot({ scale: 'css', timeout: 120_000 });
-        const seen = await page.evaluate(async ([data, x, y]) => {
-          const image = new Image();
-          image.src = `data:image/png;base64,${data}`;
-          await image.decode();
-          const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
-          context.drawImage(image, 0, 0);
-          return context.getImageData(x, y, 1, 1).data[1];
-        }, [shot.toString('base64'), Math.round(edge.x + 4), Math.round(edge.y + edge.height / 2)]);
-        assert(seen >= low && seen <= high, `${name}: a backdrop of ${gray} shows as ${seen} through the panel`);
-      }
+      await page.evaluate(() => {
+        const flat = document.createElement('div');
+        flat.id = 'backdrop';
+        flat.style.cssText = 'position:fixed;inset:0;background:rgb(255,180,100)';
+        document.querySelector('#hud-root').before(flat);
+      });
+      // The whole page: a clipped screenshot leaves the backdrop filter out.
+      const shot = await page.screenshot({ scale: 'css', timeout: 120_000 });
+      const [red, green, blue] = await page.evaluate(async ([data, x, y]) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${data}`;
+        await image.decode();
+        const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+        context.drawImage(image, 0, 0);
+        return Array.from(context.getImageData(x, y, 1, 1).data);
+      }, [shot.toString('base64'), Math.round(edge.x + 4), Math.round(edge.y + edge.height / 2)]);
+      assert(red > 160 && red < 200 && green / red > 0.6 && green / red < 0.75 && blue / red < 0.45,
+        `${name}: orange (255,180,100) shows as (${red},${green},${blue}) through the panel`);
+      const outline = await page.locator('[data-sheet="settings"] .sheet-body, [data-sheet="settings"] .panel-body').first()
+        .evaluate((el) => [getComputedStyle(el).webkitTextStrokeWidth, getComputedStyle(el).paintOrder]);
+      assert(parseFloat(outline[0]) >= 3 && outline[1].startsWith('stroke'), `${name}: the text has no outline (${outline})`);
       await page.evaluate(() => document.querySelector('#backdrop').remove());
       await page.locator('[data-sheet="settings"] [data-close-sheet]').click();
 
