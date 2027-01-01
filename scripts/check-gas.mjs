@@ -44,6 +44,8 @@ try {
   assert(out.slope.worst < 0.01, `pressure: ${out.slope.worst} off the Euler force`);
   assert(out.slope.across < 0.01, 'pressure: a force across the density gradient');
   // The disk feed switch acts on this gas too. Edge of a disk with outer 8: 7.4 to 15.4.
+  // Same law as the CPU supply (src/physics/ringSupply.law.test.ts).
+  assert.equal(out.supply.near, 400, 'ring supply: gas is not back 1.5 separations out on a circle');
   assert.equal(out.unfed.n, 0, 'feed off: swallowed gas stayed');
   assert.equal(out.fed.n, 400, 'feed on: swallowed gas did not come back');
   assert(out.fed.r > 7.4 && out.fed.r < 15.4, 'feed on: gas is not at the disk edge');

@@ -2,6 +2,8 @@ import {
   DEFAULT_PHYSICS_CONFIG,
   DEFAULT_PARTICLE_COUNT,
   DISK_ASPECT,
+  RING_ESCAPE_RADIUS,
+  RING_SUPPLY_RADIUS,
   MAX_MASSIVE_BODIES,
   MAX_PARTICLES,
   SCENE_RADIUS,
@@ -83,6 +85,9 @@ export function jetEfficiency(spin: number): number {
   // kappa = 0.05 (field shape, Tchekhovskoy 2010), phi = 50.
   return 0.05 / (4 * Math.PI) * 50 ** 2 * w * w * (1 + 1.38 * w * w - 9.2 * w ** 4);
 }
+
+/** Donor mark of gas that the ring supply made: no body gave it. */
+const SUPPLIED_GAS = -1;
 
 /** Seconds of scene time over which the inflow into a hole is averaged. Our choice: long against
  *  the arrival of single parcels, short against the draining of a disk. */
@@ -168,6 +173,9 @@ export class PhysicsEngine {
 
   /** Mass injected by the external accretion supply since scene reset. */
   suppliedMass = 0;
+  /** Two holes inside a common ring: their separation when the scene made it, 0 without a ring.
+   *  Swallowed and flung-out gas comes back at the ring's inner side. A scene sets this. */
+  ringSupply = 0;
 
   constructor(config?: Partial<PhysicsConfig>, particleCapacity: number = MAX_PARTICLES) {
     this.config = { ...DEFAULT_PHYSICS_CONFIG, ...config };
@@ -189,6 +197,7 @@ export class PhysicsEngine {
     this.stepCount = 0;
     this.absorbedTotal = 0;
     this.suppliedMass = 0;
+    this.ringSupply = 0;
     this.accumulator = 0;
     this.initialEnergy = 0;
     this.energyInitialized = false;
@@ -508,6 +517,8 @@ export class PhysicsEngine {
     gone.active = false;
     gone.mass = 0;
     this.mergers++;
+    // The ring belonged to the pair that is gone.
+    this.ringSupply = 0;
     this.lastMerger = { time: this.simTime, x: keep.posX, y: keep.posY, z: keep.posZ, hole: keep.id };
   }
 
@@ -611,7 +622,8 @@ export class PhysicsEngine {
         accX[i] += dx * pull;
         accY[i] += dy * pull;
         accZ[i] += dz * pull;
-        const recoil = mass[i] * kernel;
+        // Supplied gas is made of test particles: it does not pull a body back.
+        const recoil = donor[i] === SUPPLIED_GAS ? 0 : mass[i] * kernel;
         ax -= dx * recoil;
         ay -= dy * recoil;
         az -= dz * recoil;
@@ -706,17 +718,19 @@ export class PhysicsEngine {
     b.mass = nextMass;
   }
 
-  private accrete(bh: MassiveBody, mass: number, vx: number, vy: number, vz: number): void {
-    this.gain(bh, mass, vx, vy, vz);
-    bh.radius = schwarzschildRadius(bh.mass, this.config.G, this.config.c);
+  private accrete(bh: MassiveBody, mass: number, vx: number, vy: number, vz: number, weigh = true): void {
+    if (weigh) {
+      this.gain(bh, mass, vx, vy, vz);
+      bh.radius = schwarzschildRadius(bh.mass, this.config.G, this.config.c);
+    }
     bh.flareEnergy = Math.min(3, bh.flareEnergy + 80 * mass);
     bh.absorbedCount++;
     this.absorbedTotal++;
   }
 
   /** Gas falls into a hole: the hole gains it and its inflow, which powers the jet, counts it. */
-  private swallowGas(bh: MassiveBody, mass: number, vx: number, vy: number, vz: number): void {
-    this.accrete(bh, mass, vx, vy, vz);
+  private swallowGas(bh: MassiveBody, mass: number, vx: number, vy: number, vz: number, weigh = true): void {
+    this.accrete(bh, mass, vx, vy, vz, weigh);
     let fed = this.inflow.get(bh.id);
     if (!fed) this.inflow.set(bh.id, fed = { eaten: 0, rate: 0 });
     fed.eaten += mass;
@@ -809,6 +823,15 @@ export class PhysicsEngine {
       if (b.kind === 'black_hole') holes.push(b);
       else solids.push(b);
     }
+    // The common ring exists around exactly two holes, while the external supply is on.
+    const ring = enableAccretionFeed && this.ringSupply && holes.length === 2 ? holes : null;
+    let centreX = 0, centreZ = 0, escape2 = Infinity;
+    if (ring) {
+      const [one, two] = ring, total = one.mass + two.mass;
+      centreX = (one.posX * one.mass + two.posX * two.mass) / total;
+      centreZ = (one.posZ * one.mass + two.posZ * two.mass) / total;
+      escape2 = (RING_ESCAPE_RADIUS * this.ringSupply) ** 2;
+    }
     // Between force samples only the tidal stream needs capture checks.
     // Bulk velocities are constant while the pair kick is pending. Integrate
     // the full drift at the next sample or flush it before an external impulse.
@@ -857,9 +880,13 @@ export class PhysicsEngine {
         const limit = bh.radius * absorptionRadiusMul;
         if (d2 <= limit * limit) {
           const pm = p.mass[i];
-          this.swallowGas(bh, pm, vx, vy, vz);
+          // Supplied ring gas is made of test particles (ringSupply.law.test.ts): an endless supply
+          // with weight would grow the holes and change their orbit.
+          this.swallowGas(bh, pm, vx, vy, vz, isTidal !== 0 || p.donor[i] !== SUPPLIED_GAS);
           swallowed = true;
-          if (enableAccretionFeed && !(flags[i] & PARTICLE_FLAG_TIDAL)) {
+          if (ring && !isTidal) {
+            this.respawnInRing(i, ring[0], ring[1]);
+          } else if (enableAccretionFeed && !(flags[i] & PARTICLE_FLAG_TIDAL)) {
             this.respawnInAccretionStream(i, bh);
           } else {
             p.kill(i);
@@ -867,6 +894,10 @@ export class PhysicsEngine {
           break;
         }
         if (heat) proximity = Math.max(proximity, bh.radius / Math.sqrt(d2));
+      }
+      if (ring && !swallowed && !isTidal && (x - centreX) ** 2 + (z - centreZ) ** 2 > escape2) {
+        this.respawnInRing(i, ring[0], ring[1]);
+        continue;
       }
       // Gas that meets the surface of a star or planet stays there. Gas torn off by a hole
       // starts on its own star (the donor), so that star does not take it back; gas that
@@ -876,7 +907,7 @@ export class PhysicsEngine {
         if (isTidal && p.donor[i] === b.id) continue;
         const dx = x - b.posX, dy = y - b.posY, dz = z - b.posZ;
         if (dx * dx + dy * dy + dz * dz >= b.radius * b.radius) continue;
-        this.gain(b, p.mass[i], vx, vy, vz);
+        this.gain(b, p.donor[i] === SUPPLIED_GAS ? 0 : p.mass[i], vx, vy, vz);
         p.kill(i);
         owner = null;
       }
@@ -912,7 +943,7 @@ export class PhysicsEngine {
     p.velY[i] -= k * ty;
     p.velZ[i] -= k * tz;
     // The hole takes the reaction, so linear momentum is conserved.
-    const share = (k * p.mass[i]) / bh.mass;
+    const share = p.donor[i] === SUPPLIED_GAS ? 0 : (k * p.mass[i]) / bh.mass;
     bh.velX += share * tx;
     bh.velY += share * ty;
     bh.velZ += share * tz;
@@ -1012,6 +1043,42 @@ export class PhysicsEngine {
     p.setParticle(slot, c.x + x, c.y + y, c.z + z, c.vx + vx, c.vy + vy, c.vz + vz,
       p.temp[from], p.mass[from]);
     p.age[slot] = p.age[from];
+    p.donor[slot] = p.donor[from];
+  }
+
+  /**
+   * Supply of the common ring: a circle about the pair's centre of mass at the Keplerian speed of
+   * both masses, in the ring's plane. Gravity alone then shapes the streams.
+   */
+  private respawnInRing(index: number, one: MassiveBody, two: MassiveBody): void {
+    const total = one.mass + two.mass;
+    const mean = (a: number, b: number) => (a * one.mass + b * two.mass) / total;
+    const dx = two.posX - one.posX, dz = two.posZ - one.posZ;
+    const r = RING_SUPPLY_RADIUS * this.ringSupply;
+    const turn = Math.sign(dx * (two.velZ - one.velZ) - dz * (two.velX - one.velX)) || 1;
+    const angle = this.rng() * Math.PI * 2, height = (this.rng() - 0.5) * 0.04 * r;
+    const ca = Math.cos(angle), sa = Math.sin(angle), speed = turn * Math.sqrt((this.config.G * total) / r);
+    const p = this.particles;
+    this.suppliedMass += p.mass[index];
+    this.placeSupplied(index,
+      mean(one.posX, two.posX) + r * ca, mean(one.posY, two.posY) + height, mean(one.posZ, two.posZ) + r * sa,
+      mean(one.velX, two.velX) - speed * sa, mean(one.velY, two.velY), mean(one.velZ, two.velZ) + speed * ca);
+    p.donor[index] = SUPPLIED_GAS;
+  }
+
+  /** The slot now holds new gas: nothing was measured on it yet. */
+  private placeSupplied(index: number, x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
+    const p = this.particles;
+    p.posX[index] = x; p.posY[index] = y; p.posZ[index] = z;
+    p.velX[index] = vx; p.velY[index] = vy; p.velZ[index] = vz;
+    p.accX[index] = 0; p.accY[index] = 0; p.accZ[index] = 0;
+    p.temp[index] = 3600 + this.rng() * 1400;
+    p.density[index] = -1;
+    p.compression[index] = 1;
+    p.squeeze[index] = 1;
+    p.donor[index] = 0;
+    p.age[index] = 0;
+    p.flags[index] = PARTICLE_FLAG_ALIVE;
   }
 
   private respawnInAccretionStream(index: number, bh: MassiveBody): void {
@@ -1062,22 +1129,9 @@ export class PhysicsEngine {
 
     const p = this.particles;
     this.suppliedMass += p.mass[index];
-    p.posX[index] = bh.posX + rx;
-    p.posY[index] = bh.posY + ry;
-    p.posZ[index] = bh.posZ + rz;
-    p.velX[index] = bh.velX + tx * speed * (0.97 + this.rng() * 0.06);
-    p.velY[index] = bh.velY + ty * speed * (0.97 + this.rng() * 0.06);
-    p.velZ[index] = bh.velZ + tz * speed * (0.97 + this.rng() * 0.06);
-    p.accX[index] = 0;
-    p.accY[index] = 0;
-    p.accZ[index] = 0;
-    p.temp[index] = 3600 + this.rng() * 1400;
-    // The slot now holds new gas: nothing was measured on it yet.
-    p.density[index] = -1;
-    p.compression[index] = 1;
-    p.squeeze[index] = 1;
-    p.age[index] = 0;
-    p.flags[index] = PARTICLE_FLAG_ALIVE;
+    const jitter = () => 0.97 + this.rng() * 0.06;
+    this.placeSupplied(index, bh.posX + rx, bh.posY + ry, bh.posZ + rz,
+      bh.velX + tx * speed * jitter(), bh.velY + ty * speed * jitter(), bh.velZ + tz * speed * jitter());
   }
 
   /**

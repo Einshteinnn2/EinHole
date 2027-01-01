@@ -14,6 +14,9 @@ export interface ScenePresetInfo {
   defaultCameraTarget: [number, number, number];
 }
 
+/** Scenes that start with the external gas supply on: the central hole and the two with a ring. */
+export const SUPPLIED_SCENES: readonly ScenePresetId[] = ['gargantua', 'binary', 'merger'];
+
 export const SCENE_PRESETS: readonly ScenePresetInfo[] = [
   {
     id: 'gargantua',
@@ -413,6 +416,8 @@ export function loadScenePreset(
       6800, 0.22
     );
 
+    // After the reset above: the ring around this pair is supplied from outside.
+    engine.ringSupply = Math.hypot(bh2.posX - bh1.posX, bh2.posZ - bh1.posZ);
     engine.initializeState();
     return SCENE_PRESETS[close ? 5 : 1];
   }
