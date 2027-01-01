@@ -182,8 +182,10 @@ export class GpuGas {
     f.set(view.viewProjection, 0);
     f.set([view.camera.x, view.camera.y, view.camera.z, Math.min(4, holes.length)], 16);
     holes.slice(0, 4).forEach((h, i) => f.set([h.x, h.y, h.z, h.rs], 20 + i * 4));
-    const half = 1.6 * view.size;
-    f.set([(2 * half) / width, (2 * half) / height, 45000 * view.brightness / this.count, width / height], 36);
+    // Fewer parcels than the full count: wider points over the same screen area (Price 2007, nu = 2).
+    const smoothing = Math.sqrt(100_000 / Math.min(100_000, Math.max(25_000, this.count)));
+    const half = 1.6 * view.size * smoothing;
+    f.set([(2 * half) / width, (2 * half) / height, 45000 * view.brightness / this.count / smoothing ** 2, width / height], 36);
     f[40] = 40;
     f[41] = Math.min(8, view.occluders.length);
     f[42] = view.temperature;
