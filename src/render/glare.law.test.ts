@@ -61,3 +61,14 @@ describe('the veil of glare', () => {
     expect(out).toBeCloseTo(1.5 + 9 * 0.5, 4);
   }, 120_000);
 });
+
+describe('the edge of a star surface', () => {
+  // A pixel the silhouette barely covers holds little of the surface, but the veil of light is
+  // there as beside it. Without it a dark ring is drawn around the star.
+  it('is never darker than the veil alone', async () => {
+    const show = (light: number, flag: number, share: number) => pixel(ACES_COMPOSITE_FRAG, [['uSceneHdr', 'uField'], ['uBloomHdr', 'uVeil']], {
+      uField: vec3(light), uVeil: vec3(2), uFlag: vec3(flag), uBloomIntensity: float(share), uExposure: float(1),
+    });
+    expect(await show(0.05, 1.05, 0.09)).toBeCloseTo(await show(0.09 * 2, 1, 0), 4);
+  }, 120_000);
+});
