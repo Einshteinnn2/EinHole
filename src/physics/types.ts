@@ -131,6 +131,12 @@ export const MAX_MASSIVE_BODIES = 16;
 export const DEBRIS_LIFE = 22;
 /** Aspect ratio H/r of a hot, thick accretion flow. */
 export const DISK_ASPECT = 0.3;
+/** Where the common ring of two holes hands gas to gravity, in separations. Our choice, not from a
+ *  paper: the project's own calculation (ringSupply.law.test.ts) shows it feeds the holes. */
+export const RING_SUPPLY_RADIUS = 1.5;
+/** Beyond this many starting separations from the pair's centre the gas left the system and is
+ *  supplied again. Our choice: outside the ring that the scene makes. */
+export const RING_ESCAPE_RADIUS = 5;
 export const MAX_PARTICLES = 50_000;
 export const DEFAULT_PARTICLE_COUNT = 25_000;
 

@@ -1,7 +1,7 @@
 import './ui/styles.css';
 import { PhysicsEngine } from './physics/engine.ts';
 import { DEBRIS_LIFE, DEFAULT_PARTICLE_COUNT, DEFAULT_PHYSICS_CONFIG, type MassiveBody } from './physics/types.ts';
-import { addDiskAround, loadScenePreset, spawnInfallingStar, SCENE_PRESETS, type ScenePresetId } from './scenes/presets.ts';
+import { addDiskAround, loadScenePreset, spawnInfallingStar, SCENE_PRESETS, SUPPLIED_SCENES, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
 import { FrameGate } from './controls/frameGate.ts';
 import { GAS_READY } from './render/gas/gasLayer.ts';
@@ -303,7 +303,7 @@ class EinHoleApp {
    */
   private applyRegime(id: ScenePresetId): void {
     this.engine.config.viscosityAlpha = id === 'gargantua' ? 0.25 : id === 'cloud' ? 0 : 0.08;
-    this.engine.config.enableAccretionFeed = id === 'gargantua';
+    this.engine.config.enableAccretionFeed = SUPPLIED_SCENES.includes(id);
     this.regimeScene = id;
   }
 
