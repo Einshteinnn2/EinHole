@@ -59,8 +59,6 @@ export interface PhysicsConfig {
   absorptionRadiusMul: number;
   /** Supply new gas from an external reservoir after non-tidal capture */
   enableAccretionFeed: boolean;
-  /** Two holes inside a common ring: swallowed and flung-out gas comes back at the ring's inner side. */
-  ringSupply: boolean;
   /** Enable tidal stripping of stars passing inside the Roche limit of a black hole */
   enableTidalDisruption: boolean;
   /** 2.5PN radiation reaction: black hole pairs lose orbital energy and spiral in. */
@@ -118,7 +116,6 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
   usePaczynskiWiita: true,
   absorptionRadiusMul: 1.05,
   enableAccretionFeed: false,
-  ringSupply: false,
   enableTidalDisruption: true,
   enableGravitationalWaves: false,
   viscosityAlpha: 0,
@@ -137,7 +134,8 @@ export const DEBRIS_LIFE = 22;
 export const DISK_ASPECT = 0.3;
 /** Where the common ring of two holes hands gas to gravity, in separations (ringSupply.law.test.ts). */
 export const RING_SUPPLY_RADIUS = 1.5;
-/** Beyond this many separations from the pair's centre the gas left the system and is supplied again. */
+/** Beyond this many starting separations from the pair's centre the gas left the system and is
+ *  supplied again. Our choice: outside the ring that the scene makes. */
 export const RING_ESCAPE_RADIUS = 5;
 export const MAX_PARTICLES = 50_000;
 export const DEFAULT_PARTICLE_COUNT = 25_000;

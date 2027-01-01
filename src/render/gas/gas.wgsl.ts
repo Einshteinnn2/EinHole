@@ -26,6 +26,7 @@ struct Params {
   disks: array<vec4f, 4>,     // spin axis of each hole's disk, its outer edge in Rs
   feed: f32,                  // swallowed gas comes back: 1 at a disk's edge, 2 at the common ring
   step: u32,
+  span: f32,                  // separation of the pair when the common ring was made
 }
 fn nodeIndex(c: vec3i) -> u32 { return u32((c.x * GRID.y + c.y) * GRID.z + c.z); }
 fn inside(c: vec3i) -> bool { return all(c >= vec3i(0)) && all(c < GRID - 1); }
@@ -140,7 +141,7 @@ fn ringGas(id: u32) -> Parcel {
   let d = params.holes[1].xyz - params.holes[0].xyz;
   let dv = params.motion[1].xyz - params.motion[0].xyz;
   let turn = select(1.0, -1.0, d.x * dv.z - d.z * dv.x < 0.0);
-  let r = ${RING_SUPPLY_RADIUS} * length(d.xz);
+  let r = ${RING_SUPPLY_RADIUS} * params.span;
   let seed = (id + params.step * params.parcels) * 3u;
   let angle = 6.2831853 * random(seed);
   let radial = vec3f(cos(angle), 0.0, sin(angle));
@@ -208,7 +209,7 @@ fn ringGas(id: u32) -> Parcel {
     p.pos += h * p.vel;
   }
   let ring = params.feed > 1.5 && params.holeCount == 2u;
-  if (ring && length((p.pos - centre()).xz) > ${RING_ESCAPE_RADIUS}.0 * length((params.holes[1].xyz - params.holes[0].xyz).xz)) {
+  if (ring && length((p.pos - centre()).xz) > ${RING_ESCAPE_RADIUS}.0 * params.span) {
     p.alive = 0.0;
   }
   if (p.alive == 0.0 && params.feed > 0.0) {

@@ -168,7 +168,7 @@
     const lost = ring(400, 16, 1.28, 1.3);
     for (let k = 0; k < 100; k++) lost[k * GAS_STRIDE] = 150;
     gas.load(lost);
-    gas.step(pair, 1 / 30, { newtonian: false, viscosity: 0, pressure: 0, ringSupply: true });
+    gas.step(pair, 1 / 30, { newtonian: false, viscosity: 0, pressure: 0, ringSupply: 20 });
     const back = await gas.read();
     out.supply = { n: 0, near: 0, far: 0 };
     for (let k = 0; k < 400; k++) {
@@ -176,7 +176,9 @@
       if (!back[o + 3]) continue;
       out.supply.n++;
       const r = Math.hypot(back[o] - 10, back[o + 2]);
-      if (Math.abs(r - 30) < 0.5 && Math.abs(Math.hypot(back[o + 4], back[o + 6]) - Math.sqrt(32 / r)) < 0.05) out.supply.near++;
+      const along = (back[o] - 10) * back[o + 4] + back[o + 2] * back[o + 6];
+      const speed = Math.hypot(back[o + 4], back[o + 6]);
+      if (Math.abs(r - 30) < 0.5 && Math.abs(speed - Math.sqrt(32 / r)) < 0.05 && Math.abs(along) < 0.05 * r * speed) out.supply.near++;
       else out.supply.far++;
     }
 

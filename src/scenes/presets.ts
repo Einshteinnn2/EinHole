@@ -188,7 +188,6 @@ export function loadScenePreset(
   const clampedCount = Math.min(engine.particles.capacity, Math.max(2000, Math.floor(particleCount)));
   engine.targetParticleCount = clampedCount;
   engine.config.enableGravitationalWaves = true;
-  engine.config.ringSupply = presetId === 'binary' || presetId === 'merger';
 
   if (presetId === 'cloud') {
     engine.reset(404);
@@ -414,6 +413,8 @@ export function loadScenePreset(
       6800, 0.22
     );
 
+    // After the reset above: the ring around this pair is supplied from outside.
+    engine.ringSupply = Math.hypot(bh2.posX - bh1.posX, bh2.posZ - bh1.posZ);
     engine.initializeState();
     return SCENE_PRESETS[close ? 5 : 1];
   }

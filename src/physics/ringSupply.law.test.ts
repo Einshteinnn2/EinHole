@@ -40,6 +40,52 @@ describe('Gas supply of the common ring', () => {
     expect(p.aliveCount).toBe(before);
     expect(Math.hypot(x, z) / a).toBeCloseTo(1.5, 1);
     expect(Math.hypot(vx, vz) / Math.sqrt((engine.config.G * total) / Math.hypot(x, z))).toBeCloseTo(1, 1);
+    // A circle, turning the way the pair turns.
+    const [, two] = engine.bodies;
+    const turn = Math.sign((two.posX - one.posX) * (two.velZ - one.velZ) - (two.posZ - one.posZ) * (two.velX - one.velX));
+    expect((x * vx + z * vz) / (Math.hypot(x, z) * Math.hypot(vx, vz))).toBeCloseTo(0, 1);
+    expect(Math.sign(x * vz - z * vx)).toBe(turn);
+  });
+
+  // The ring does not follow an inspiral: its gas is left behind
+  // (decoupling, https://doi.org/10.1086/427618). 5 separations for gas that left is our choice.
+  it('supplies again only gas past 5 starting separations, also when the pair has come closer', () => {
+    const { engine, one, two, a, mean } = binary();
+    const p = engine.particles;
+    const put = (r: number) => {
+      p.posX[0] = mean('posX') + r; p.posY[0] = 0; p.posZ[0] = mean('posZ');
+      p.velX[0] = 0; p.velY[0] = 0; p.velZ[0] = 0;
+      engine.update(1 / 60);
+      return Math.hypot(p.posX[0] - mean('posX'), p.posZ[0] - mean('posZ')) / a;
+    };
+    for (const body of [one, two]) {
+      body.posX = mean('posX') + (body.posX - mean('posX')) / 3;
+      body.posZ = mean('posZ') + (body.posZ - mean('posZ')) / 3;
+    }
+    expect(put(3 * a)).toBeCloseTo(3, 1);
+    expect(put(6 * a)).toBeCloseTo(1.5, 1);
+  });
+
+  it('keeps supplied gas weightless: no pull on a hole, also after the gas is copied', () => {
+    const recoil = (r: number) => {
+      const { engine, one } = binary();
+      const p = engine.particles;
+      p.posX[0] = one.posX; p.posZ[0] = one.posZ; p.posY[0] = one.posY;
+      engine.update(1 / 60);
+      p.mass[0] = 1;
+      p.posX[0] = one.posX + r; p.posY[0] = one.posY; p.posZ[0] = one.posZ;
+      engine.update(1 / 60);
+      return one.velX;
+    };
+    expect(recoil(3)).toBeCloseTo(recoil(-3), 6);
+
+    const { engine, one } = binary();
+    const p = engine.particles;
+    for (let i = 0; i < p.count; i++) { p.posX[i] = one.posX; p.posY[i] = one.posY; p.posZ[i] = one.posZ; }
+    engine.update(1 / 60);
+    const supplied = p.donor.slice(0, p.count).filter((d) => d < 0).length;
+    engine.resizeGas(2 * COUNT);
+    expect(p.donor.slice(0, p.count).filter((d) => d < 0).length).toBeGreaterThan(1.5 * supplied);
   });
 
   it('counts the swallowed gas for the jet and adds no weight to the hole', () => {
@@ -52,16 +98,16 @@ describe('Gas supply of the common ring', () => {
     };
     // The first fall is gas of the scene; the slot then holds supplied gas.
     drop();
-    const mass = one.mass, eaten = one.absorbedCount;
+    const mass = one.mass, eaten = one.absorbedCount, power = engine.jetPower(one.id);
     drop();
     expect(one.absorbedCount).toBeGreaterThan(eaten);
-    expect(engine.jetPower(one.id)).toBeGreaterThan(0);
+    expect(engine.jetPower(one.id)).toBeGreaterThan(1.5 * power);
     expect(one.mass).toBe(mass);
   });
 
   it('lets about half of that gas reach a hole within one binary period', () => {
     const { engine, one, two, total, a, mean } = binary();
-    engine.config.ringSupply = false;
+    engine.ringSupply = 0;
     const p = engine.particles, G = engine.config.G;
     const radius = 1.5 * a;
     for (let i = 0; i < p.count; i++) {

@@ -176,6 +176,9 @@ export class PhysicsEngine {
 
   /** Mass injected by the external accretion supply since scene reset. */
   suppliedMass = 0;
+  /** Two holes inside a common ring: their separation when the scene made it, 0 without a ring.
+   *  Swallowed and flung-out gas comes back at the ring's inner side. A scene sets this. */
+  ringSupply = 0;
 
   constructor(config?: Partial<PhysicsConfig>, particleCapacity: number = MAX_PARTICLES) {
     this.config = { ...DEFAULT_PHYSICS_CONFIG, ...config };
@@ -197,6 +200,7 @@ export class PhysicsEngine {
     this.stepCount = 0;
     this.absorbedTotal = 0;
     this.suppliedMass = 0;
+    this.ringSupply = 0;
     this.accumulator = 0;
     this.initialEnergy = 0;
     this.energyInitialized = false;
@@ -639,7 +643,7 @@ export class PhysicsEngine {
         accX[i] += dx * pull;
         accY[i] += dy * pull;
         accZ[i] += dz * pull;
-        // Supplied gas is made of test particles: it does not pull the hole back.
+        // Supplied gas is made of test particles: it does not pull a body back.
         const recoil = donor[i] === SUPPLIED_GAS ? 0 : mass[i] * kernel;
         ax -= dx * recoil;
         ay -= dy * recoil;
@@ -808,13 +812,13 @@ export class PhysicsEngine {
       else solids.push(b);
     }
     // The common ring exists around exactly two holes.
-    const ring = this.config.ringSupply && holes.length === 2 ? holes : null;
+    const ring = this.ringSupply && holes.length === 2 ? holes : null;
     let centreX = 0, centreZ = 0, escape2 = Infinity;
     if (ring) {
       const [one, two] = ring, total = one.mass + two.mass;
       centreX = (one.posX * one.mass + two.posX * two.mass) / total;
       centreZ = (one.posZ * one.mass + two.posZ * two.mass) / total;
-      escape2 = (RING_ESCAPE_RADIUS * Math.hypot(two.posX - one.posX, two.posZ - one.posZ)) ** 2;
+      escape2 = (RING_ESCAPE_RADIUS * this.ringSupply) ** 2;
     }
     // Between force samples only the tidal stream needs capture checks.
     // Bulk velocities are constant while the pair kick is pending. Integrate
@@ -893,7 +897,7 @@ export class PhysicsEngine {
         if (isTidal && p.donor[i] === b.id) continue;
         const dx = x - b.posX, dy = y - b.posY, dz = z - b.posZ;
         if (dx * dx + dy * dy + dz * dz >= b.radius * b.radius) continue;
-        this.gain(b, p.mass[i], vx, vy, vz);
+        this.gain(b, p.donor[i] === SUPPLIED_GAS ? 0 : p.mass[i], vx, vy, vz);
         p.kill(i);
         owner = null;
       }
@@ -1029,6 +1033,7 @@ export class PhysicsEngine {
     p.setParticle(slot, c.x + x, c.y + y, c.z + z, c.vx + vx, c.vy + vy, c.vz + vz,
       p.temp[from], p.mass[from]);
     p.age[slot] = p.age[from];
+    p.donor[slot] = p.donor[from];
   }
 
   /**
@@ -1039,7 +1044,7 @@ export class PhysicsEngine {
     const total = one.mass + two.mass;
     const mean = (a: number, b: number) => (a * one.mass + b * two.mass) / total;
     const dx = two.posX - one.posX, dz = two.posZ - one.posZ;
-    const r = RING_SUPPLY_RADIUS * Math.hypot(dx, dz);
+    const r = RING_SUPPLY_RADIUS * this.ringSupply;
     const turn = Math.sign(dx * (two.velZ - one.velZ) - dz * (two.velX - one.velX)) || 1;
     const angle = this.rng() * Math.PI * 2, height = (this.rng() - 0.5) * 0.04 * r;
     const ca = Math.cos(angle), sa = Math.sin(angle), speed = turn * Math.sqrt((this.config.G * total) / r);
@@ -1061,6 +1066,7 @@ export class PhysicsEngine {
     p.density[index] = -1;
     p.compression[index] = 1;
     p.squeeze[index] = 1;
+    p.donor[index] = 0;
     p.age[index] = 0;
     p.flags[index] = PARTICLE_FLAG_ALIVE;
   }

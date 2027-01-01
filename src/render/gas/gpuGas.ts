@@ -26,7 +26,7 @@ export interface GasView {
 }
 
 /** The settings of the force law that the user can change. */
-export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number; feed?: boolean; ringSupply?: boolean }
+export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number; feed?: boolean; ringSupply?: number }
 
 /** Longest gravity substep in simulated seconds. */
 const SUBSTEP = 0.02;
@@ -151,6 +151,7 @@ export class GpuGas {
     f.set([model.viscosity, model.newtonian ? 1 : 0, FULL / this.count, model.pressure ?? 1], 36);
     holes.slice(0, 4).forEach((h, i) => f.set(h.disk ?? [0, 1, 0, 8], 40 + i * 4));
     f[56] = model.ringSupply && holes.length === 2 ? 2 : model.feed ? 1 : 0;
+    f[58] = model.ringSupply ?? 0;
     u[57] = this.steps++;
     this.device.queue.writeBuffer(this.params, 0, data);
     const encoder = this.device.createCommandEncoder();
