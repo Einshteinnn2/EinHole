@@ -76,10 +76,27 @@ describe('the edge of the scene', () => {
 
   it('keeps a bare gas cloud that its own gas binds', () => {
     const engine = new PhysicsEngine(), p = engine.particles;
-    p.setParticle(0, SCENE_RADIUS + 5, 0, 0, 0, 1e-4, 0, 3500, 10);
-    p.setParticle(1, SCENE_RADIUS - 5, 0, 0, 0, -1e-4, 0, 3500, 10);
+    p.setParticle(0, SCENE_RADIUS + 5, 0, 0, 0.5, 0, 0, 3500, 10);
+    p.setParticle(1, SCENE_RADIUS - 5, 0, 0, -0.5, 0, 0, 3500, 10);
     engine.initializeState();
     for (let i = 0; i < 60; i++) engine.step(engine.config.fixedDt);
     expect(p.aliveCount).toBe(2);
+  });
+
+  it('keeps gas that a far light star holds', () => {
+    const engine = new PhysicsEngine(), p = engine.particles;
+    const common = {
+      radius: 0.1, posY: 0, posZ: 0, velY: 0, velZ: 0, colorTemp: 6000,
+      diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 3, diskOuterMul: 8, spin: 0,
+    };
+    engine.addBody({ ...common, name: 'hole', kind: 'black_hole', mass: MASS, posX: 0, velX: 0 });
+    engine.addBody({ ...common, name: 'star', kind: 'star', mass: 1, posX: SCENE_RADIUS - 2, velX: 0 });
+    // One unit outside the star, moving away at less than its escape speed there.
+    p.setParticle(0, SCENE_RADIUS - 1, 0, 0, 1, 0, 0, 3500, 1e-6);
+    p.posX[0] = SCENE_RADIUS + 0.001;
+    engine.bodies[1].posX = SCENE_RADIUS - 1;
+    engine.initializeState();
+    for (let i = 0; i < 10; i++) engine.step(engine.config.fixedDt);
+    expect(p.aliveCount).toBe(1);
   });
 });

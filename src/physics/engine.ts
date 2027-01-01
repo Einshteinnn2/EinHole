@@ -153,7 +153,8 @@ export class PhysicsEngine {
   private readonly holes: MassiveBody[] = [];
   private readonly tidal: number[] = [];
   private bulkElapsed = 0;
-  private system = { step: -1, mass: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
+  /** Valid only while one step or one flush runs: anything may change in between. */
+  private system = { fresh: false, mass: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
   /** Per hole id: gas swallowed in this step, and the averaged inflow rate. */
   private readonly inflow = new Map<number, { eaten: number; rate: number }>();
   /** Per hole id: the last disk inflow and the step that measured it. */
@@ -183,7 +184,6 @@ export class PhysicsEngine {
     this.bodies.length = 0;
     this.particles.clear();
     this.bulkElapsed = 0;
-    this.system.step = -1;
     this.inflow.clear();
     this.diskRate.clear();
     this.tidal.length = 0;
@@ -340,6 +340,7 @@ export class PhysicsEngine {
    * Single symplectic KDK Leapfrog (Velocity Verlet) step.
    */
   step(dt: number): void {
+    this.system.fresh = false;
     if (!this.energyInitialized) {
       this.initializeState();
     }
@@ -668,15 +669,23 @@ export class PhysicsEngine {
     const dx = x - s.x, dy = y - s.y, dz = z - s.z;
     const ux = vx - s.vx, uy = vy - s.vy, uz = vz - s.vz;
     // Two bodies about their common centre: v²/2 > G (M − m)³ / (M² r).
+    const speed2 = ux * ux + uy * uy + uz * uz;
     const pull = this.config.G * rest ** 3 / (s.mass ** 2 * Math.hypot(dx, dy, dz));
-    return dx * ux + dy * uy + dz * uz > 0 && ux * ux + uy * uy + uz * uz > 2 * pull;
+    if (dx * ux + dy * uy + dz * uz <= 0 || speed2 <= 2 * pull) return false;
+    // A body close by can hold what the system as a whole would lose.
+    let near = 0;
+    for (const o of this.bodies) {
+      const d = Math.hypot(x - o.posX, y - o.posY, z - o.posZ);
+      if (o.active && d > 0) near += o.mass / d;
+    }
+    return speed2 > 2 * this.config.G * near;
   }
 
-  /** Mass, centre and mean velocity of bodies and gas; summed at most once a step. */
+  /** Mass, centre and mean velocity of bodies and gas; summed only when something is outside. */
   private systemNow() {
     const s = this.system;
-    if (s.step === this.stepCount) return s;
-    s.step = this.stepCount;
+    if (s.fresh) return s;
+    s.fresh = true;
     s.mass = s.x = s.y = s.z = s.vx = s.vy = s.vz = 0;
     const add = (m: number, x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
       s.mass += m;
@@ -786,6 +795,7 @@ export class PhysicsEngine {
 
   /** Finish pending inertial motion before an input changes the state. */
   flushBulkDrift(): void {
+    this.system.fresh = false;
     const dt = this.bulkElapsed;
     if (!dt) return;
     const { count, flags, posX, posY, posZ, velX, velY, velZ, age } = this.particles;
