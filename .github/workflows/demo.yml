@@ -135,15 +135,26 @@ jobs:
             git ls-remote --exit-code origin refs/heads/main | cut -f1
           }
 
+          # An edge can serve the new HTML before the files it loads.
+          missing_assets() {
+            local file
+            (cd dist && find assets -type f) | while read -r file; do
+              curl --silent --fail --max-time 10 --output /dev/null "$1/$file" || echo "$file"
+            done
+          }
+
           wait_for_release() {
-            local url=$1 body="$RUNNER_TEMP/firebase-index.html" status attempt attempts=12
+            local url=$1 body="$RUNNER_TEMP/firebase-index.html" status missing attempt attempts=12
             for ((attempt=1; attempt<=attempts; attempt++)); do
               if status=$(curl --silent --show-error --max-time 5 --output "$body" \
                 --write-out '%{http_code}' "$url") && [[ "$status" == 200 ]]; then
-                if cmp -s dist/index.html "$body"; then
+                if ! cmp -s dist/index.html "$body"; then
+                  echo "Attempt $attempt/$attempts: $url returned different HTML"
+                elif missing=$(missing_assets "$url") && [[ -z "$missing" ]]; then
                   return 0
+                else
+                  echo "Attempt $attempt/$attempts: $url does not serve yet:" $missing
                 fi
-                echo "Attempt $attempt/$attempts: $url returned different HTML"
               else
                 echo "Attempt $attempt/$attempts: $url returned HTTP ${status:-000}"
               fi
