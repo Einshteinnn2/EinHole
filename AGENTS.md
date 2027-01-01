@@ -96,7 +96,7 @@ A new or changed test updates its row.
 | # | Invariant | Test | State |
 | - | --------- | ---- | ----- |
 | 1 | Bodies and gas move only by gravity, inertia and gas forces. No scripted paths. | `src/physics/physics.test.ts` `src/physics/invariants.test.ts` | part: the wall return turns bodies and gas without a force, no check rejects a scripted path |
-| 2 | An added body gets an orbit. A speed set by the user stays unchanged. | `src/physics/physics.test.ts` | part: a tapped star or planet |
+| 2 | An added body gets an orbit. A speed set by the user stays unchanged. | `src/physics/placedOrbit.law.test.ts` `src/physics/physics.test.ts` | part: the kept speed is checked for a thrown star and a thrown hole only |
 | 3 | The stronger source pulls the gas: hole from star, heavy star from light star, hole from hole. | `src/physics/physics.test.ts` `src/physics/tidalTails.law.test.ts` | part: gas between two stars, and between hole and star |
 | 4 | Compression and friction heat the gas visibly. | `src/physics/physics.test.ts` | part: compression and friction heat untested, heat near a hole is a formula, screen unchecked |
 | 5 | Polar jets are fed only by infalling gas. | | open |
