@@ -156,9 +156,10 @@ export class PhysicsEngine {
 
   private readonly holes: MassiveBody[] = [];
   private readonly tidal: number[] = [];
-  /** Per torn body: the density its debris had when torn, as the gas grid read it. */
+  /** Per disrupted star: the density its debris had at the break-up, as the gas grid read it. */
   readonly donorDensity = new Map<number, number>();
-  private readonly unmeasured = new Set<number>();
+  /** Slots of break-up debris that no gas pass has seen yet. */
+  private readonly unmeasured = new Map<number, number[]>();
   private bulkElapsed = 0;
   /** Valid only while one step or one flush runs: anything may change in between. */
   private system = { fresh: false, mass: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
@@ -1236,13 +1237,16 @@ export class PhysicsEngine {
     return field;
   }
 
-  /** The grid holds mass per cell. A reading waits for the gas pass that sees the new parcels. */
+  /**
+   * Reads only the parcels of the break-up: those shed before it lie apart at the tips and
+   * are not the ball the law starts from. The grid holds mass per cell.
+   */
   private measureDonors(): void {
-    const { count, density, mass, donor, flags } = this.particles;
-    for (const id of this.unmeasured) {
+    const { density, mass, donor } = this.particles;
+    for (const [id, slots] of this.unmeasured) {
       let sum = 0, weight = 0;
-      for (let i = 0; i < count; i++) {
-        if (!(flags[i] & PARTICLE_FLAG_TIDAL) || donor[i] !== id || !(density[i] > 0)) continue;
+      for (const i of slots) {
+        if (donor[i] !== id || !(density[i] > 0)) continue;
         // The mean of rho^(2/3), the column: the drawn mass of the fresh debris is then its own.
         sum += Math.cbrt(density[i]) ** 2 * mass[i];
         weight += mass[i];
@@ -1336,8 +1340,10 @@ export class PhysicsEngine {
           if (!lobe) p.donor[sign === 1 ? near : far] = star.id;
         }
       }
-      // A disruption replaces the reading of the few parcels shed before it.
-      if (!lobe && emitted > 0 && (disrupted || !this.donorDensity.has(star.id))) this.unmeasured.add(star.id);
+      // Planet gas and gas of a star that only sheds keep their full column.
+      if (disrupted && star.kind === 'star' && emitted > 0) {
+        this.unmeasured.set(star.id, this.tidal.slice(-2 * emitted));
+      }
       if (sides.length === 1 && emitted > 0) {
         // The star recoils: the gas it loses keeps the centre of mass and the momentum.
         const sx = tide.x * length, sy = tide.y * length, sz = tide.z * length;

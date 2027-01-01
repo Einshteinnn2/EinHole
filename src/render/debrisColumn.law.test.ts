@@ -34,11 +34,11 @@ describe('column of torn gas', () => {
   });
 
   /** The user's tap: a star inside its tidal radius, torn by the engine itself. */
-  function tear(radius: number) {
+  function tear(radius: number, x = 2 * radius, speed = 1.2, kind: 'star' | 'planet' = 'star') {
     const engine = new PhysicsEngine();
     const body = { velX: 0, velY: 0, velZ: 0, posY: 0, posZ: 0, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, spin: 0 };
     engine.addBody({ ...body, name: 'hole', kind: 'black_hole', mass: 10, radius: 0, posX: 0, colorTemp: 6000, diskInnerMul: 3, diskOuterMul: 12 });
-    const star = engine.addBody({ ...body, name: 'star', kind: 'star', mass: 0.55, radius, posX: 2 * radius, velZ: 1.2, colorTemp: 3800, diskInnerMul: 0, diskOuterMul: 0 })!;
+    const star = engine.addBody({ ...body, name: kind, kind, mass: 0.55, radius, posX: x, velZ: speed, colorTemp: 3800, diskInnerMul: 0, diskOuterMul: 0 })!;
     engine.update(1 / 60);
     return { engine, star };
   }
@@ -58,6 +58,36 @@ describe('column of torn gas', () => {
     // A ball of one cell reads up to 11% differently as it crosses cell edges (measured).
     expect(drawnMass / mass).toBeGreaterThan(0.85);
     expect(drawnMass / mass).toBeLessThan(1.15);
+  });
+
+  /** A star that falls in from outside its Roche limit sheds about a third of its gas before it breaks up. */
+  it('reads the debris of the break-up, not the parcels shed before it', () => {
+    const { engine, star } = tear(1.8, 13, 0.5);
+    const p = engine.particles;
+    const slots = () => Array.from({ length: p.count }, (_, i) => i).filter((i) => p.donor[i] === star.id);
+    let shed = new Set<number>();
+    for (let n = 0; n < 4000 && star.active; n++) {
+      shed = new Set(slots());
+      engine.update(1 / 60);
+    }
+    expect(shed.size).toBeGreaterThan(0);
+    for (let n = 0; n < 3; n++) engine.update(1 / 60);
+    const column = new TornColumn(p.capacity);
+    let mass = 0, drawnMass = 0;
+    for (const i of slots().filter((i) => !shed.has(i))) {
+      mass += p.mass[i]!;
+      drawnMass += column.mass(p, i, engine.donorDensity);
+    }
+    expect(mass).toBeGreaterThan(0.2);
+    expect(drawnMass / mass).toBeGreaterThan(0.98);
+    expect(drawnMass / mass).toBeLessThan(1.02);
+  }, 60_000);
+
+  it('leaves the gas of a torn planet as it is', () => {
+    const { engine, star } = tear(0.7, 1.4, 1.2, 'planet');
+    for (let n = 0; n < 5; n++) engine.update(1 / 60);
+    expect(star.active).toBe(false);
+    expect(engine.donorDensity.size).toBe(0);
   });
 
   it('keeps the reference with the gas mass slider and drops it with the scene', () => {
