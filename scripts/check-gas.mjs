@@ -38,6 +38,11 @@ try {
   assert(out.hit.p < 0.02, 'hit: momentum appeared');
   assert(out.right.x - out.left.x > 0, 'hit: streams passed through each other');
   assert(out.left.vx < 0.3 && out.right.vx > -0.3, 'hit: the shock does not stop the streams');
+  // The disk feed switch acts on this gas too. Edge of a disk with outer 8: 7.4 to 15.4.
+  assert.equal(out.unfed.n, 0, 'feed off: swallowed gas stayed');
+  assert.equal(out.fed.n, 400, 'feed on: swallowed gas did not come back');
+  assert(out.fed.r > 7.4 && out.fed.r < 15.4, 'feed on: gas is not at the disk edge');
+  assert(Math.abs(out.fedLater.r / out.fed.r - 1) < 0.03, 'feed on: supplied gas is not on circular orbits');
   // The disk sliders reach the picture of this gas (arXiv:1502.03808 for the Doppler factor).
   const total = ([r, g, b]) => r + g + b;
   const { coming, leaving, comingOff, leavingOff, cold, hot } = out.light;
