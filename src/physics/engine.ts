@@ -648,6 +648,8 @@ export class PhysicsEngine {
     b.velX = (b.velX * b.mass + vx * mass) / nextMass;
     b.velY = (b.velY * b.mass + vy * mass) / nextMass;
     b.velZ = (b.velZ * b.mass + vz * mass) / nextMass;
+    // Same mean density, as for the gas a star loses. A hole gets its radius from `accrete`.
+    b.radius *= Math.cbrt(nextMass / b.mass);
     b.mass = nextMass;
   }
 
@@ -753,6 +755,7 @@ export class PhysicsEngine {
       let proximity = 0;
       let owner: MassiveBody | null = null;
       let pull = 0;
+      let swallowed = false;
       for (let j = 0; j < holes.length; j++) {
         const bh = holes[j];
         const dx = x - bh.posX, dy = y - bh.posY, dz = z - bh.posZ;
@@ -762,6 +765,7 @@ export class PhysicsEngine {
         if (d2 <= limit * limit) {
           const pm = p.mass[i];
           this.accrete(bh, pm, vx, vy, vz);
+          swallowed = true;
           if (enableAccretionFeed && !(flags[i] & PARTICLE_FLAG_TIDAL)) {
             this.respawnInAccretionStream(i, bh);
           } else {
@@ -771,9 +775,10 @@ export class PhysicsEngine {
         }
         if (heat) proximity = Math.max(proximity, bh.radius / Math.sqrt(d2));
       }
-      // Gas that meets the surface of a star or planet stays there. Gas just torn off is
-      // still on its own star (the donor), so that star does not take it back.
-      for (let j = 0; j < solids.length && (flags[i] & PARTICLE_FLAG_ALIVE); j++) {
+      // Gas that meets the surface of a star or planet stays there. Gas torn off by a hole
+      // starts on its own star (the donor), so that star does not take it back; gas that
+      // overflows a lobe has no donor mark and can fall back.
+      for (let j = 0; j < solids.length && !swallowed && (flags[i] & PARTICLE_FLAG_ALIVE); j++) {
         const b = solids[j];
         if (isTidal && p.donor[i] === b.id) continue;
         const dx = x - b.posX, dy = y - b.posY, dz = z - b.posZ;
@@ -1077,7 +1082,9 @@ export class PhysicsEngine {
         wx = -(y * vz - z * vy) / distance;
         wy = -(z * vx - x * vz) / distance;
         wz = -(x * vy - y * vx) / distance;
-        // Sound speed over orbital speed: about 0.03 for the cool star of Algol.
+        // Sound speed over orbital speed. Algol: about 7 km/s over 240 km/s = 0.03, a value
+        // used for every pair because scene units carry no temperature scale. Any small value
+        // gives nearly the same stream (Lubow & Shu 1975).
         const sound = 0.03 * Math.hypot(wx, wy, wz) * distance;
         cx = sound * x; cy = sound * y; cz = sound * z;
       }

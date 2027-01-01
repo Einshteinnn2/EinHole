@@ -39,19 +39,47 @@ describe('Algol stream end', () => {
     const p = engine.particles, { fixedDt } = engine.config;
     const a = Math.hypot(heavy.posX - light.posX, heavy.posZ - light.posZ);
     const start = { heavy: heavy.mass, light: light.mass };
-    const far = new Set<number>();
+    // A pool slot is used again, so count parcel lives: a younger age is a new parcel.
+    const age: number[] = [], strayed: boolean[] = [];
+    let parcels = 0, far = 0;
     for (let i = 0; i < 40 / fixedDt; i++) {
       engine.step(fixedDt);
       for (let k = 0; k < p.count; k++) {
         if (!(p.flags[k] & PARTICLE_FLAG_ALIVE && p.flags[k] & PARTICLE_FLAG_TIDAL)) continue;
         // The inner Lagrange point is 0.65 a from the heavy star; calm gas never gets farther.
-        if (Math.hypot(p.posX[k] - heavy.posX, p.posY[k] - heavy.posY, p.posZ[k] - heavy.posZ) > 0.75 * a) far.add(k);
+        if (age[k] === undefined || p.age[k] < age[k]) { parcels++; strayed[k] = false; }
+        age[k] = p.age[k];
+        if (!strayed[k] && Math.hypot(p.posX[k] - heavy.posX, p.posY[k] - heavy.posY, p.posZ[k] - heavy.posZ) > 0.75 * a) {
+          strayed[k] = true;
+          far++;
+        }
       }
     }
     const lost = start.light - light.mass;
-    expect(lost).toBeGreaterThan(0);
+    expect(parcels).toBeGreaterThan(500);
+    expect(lost).toBeGreaterThan(0.001);
     expect((heavy.mass - start.heavy) / lost).toBeGreaterThan(0.8);
-    expect(far.size).toBeLessThan(0.02 * p.count);
+    expect(far).toBeLessThan(0.02 * parcels);
+  });
+});
+
+describe('gas that meets a surface', () => {
+  it('gives its mass and momentum to a planet', () => {
+    const engine = new PhysicsEngine();
+    engine.reset(3);
+    const planet = engine.addBody({ name: 'planet', kind: 'planet', mass: 0.1, radius: 0.35,
+      posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0, colorTemp: 3000,
+      diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 0, diskOuterMul: 0, spin: 0 })!;
+    engine.initializeState();
+    const p = engine.particles;
+    p.setParticle(0, 0.3, 0, 0, -2, 0, 1, 3000, 0.01);
+    engine.step(engine.config.fixedDt);
+    engine.flushBulkDrift();
+    expect(p.aliveCount).toBe(0);
+    expect(planet.mass).toBeCloseTo(0.11, 6);
+    expect(planet.mass * planet.velX).toBeCloseTo(-0.02, 3);
+    expect(planet.mass * planet.velZ).toBeCloseTo(0.01, 3);
+    expect(planet.radius).toBeCloseTo(0.35 * Math.cbrt(1.1), 6);
   });
 });
 
