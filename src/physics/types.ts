@@ -114,7 +114,7 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
   c: 5.0,
   softening: 0.05,
   usePaczynskiWiita: true,
-  absorptionRadiusMul: 1.05,
+  absorptionRadiusMul: 2,
   enableAccretionFeed: false,
   enableTidalDisruption: true,
   enableGravitationalWaves: false,

@@ -74,7 +74,7 @@ export function ringdown(rs: number, c: number, t: number): number {
  * the divergent plunge in this Newtonian integrator.
  */
 function holePull(G: number, rs: number, r: number): number {
-  return r < 3 * rs ? G / (4 * rs * rs * r) : G / (r * (r - rs) ** 2);
+  return G / (r * Math.max(r - rs, 0.05 * rs) ** 2);
 }
 
 /** Blandford-Znajek jet power over the rest-mass inflow, for a disk that holds as much magnetic
@@ -113,7 +113,7 @@ function innerPoint(donor: number, companion: number): number {
 
 /** Potential of that pull, per unit of both masses. */
 function holePotential(G: number, rs: number, r: number): number {
-  return r < 3 * rs ? -G / (2 * rs) + G * (r - 3 * rs) / (4 * rs * rs) : -G / (r - rs);
+  return -G / Math.max(r - rs, 0.05 * rs);
 }
 
 /** A drag shorter than this share of the distance is a tap: a finger that trembles. */

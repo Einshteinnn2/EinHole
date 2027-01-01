@@ -52,7 +52,7 @@ function reference(sense: 1 | -1) {
     for (let j = 0; j < 2; j++) {
       const d = [holes[j][0] - q[0], holes[j][1] - q[1], holes[j][2] - q[2]];
       const r = Math.hypot(d[0], d[1], d[2]);
-      const kernel = r < 3 * RS[j] ? G / (4 * RS[j] ** 2) / r : G / (r * (r - RS[j]) ** 2);
+      const kernel = G / (r * Math.max(r - RS[j], 0.05 * RS[j]) ** 2);
       for (let c = 0; c < 3; c++) a[c] += MASS[j] * kernel * d[c];
     }
     return a;
@@ -75,7 +75,7 @@ function reference(sense: 1 | -1) {
       for (let c = 0; c < 3; c++) q[c] += dt * (q[3 + c] += (acc[i][c] * dt) / 2);
       acc[i] = pull(q);
       for (let c = 0; c < 3; c++) q[3 + c] += (acc[i][c] * dt) / 2;
-      if (holes.some((h, j) => Math.hypot(q[0] - h[0], q[1] - h[1], q[2] - h[2]) <= 1.05 * RS[j])) alive[i] = null;
+      if (holes.some((h, j) => Math.hypot(q[0] - h[0], q[1] - h[1], q[2] - h[2]) <= 2 * RS[j])) alive[i] = null;
     }
     kickHoles();
   }

@@ -162,6 +162,12 @@
     out.unfed = await eaten(false);
     out.fed = await eaten(true);
     out.fedLater = stats(await advance(5, [hole], { newtonian: false, viscosity: 0, pressure: 0, feed: true }));
+    // Gas is swallowed at the marginally bound orbit, 2 r_s = 2.56 (arXiv:0904.0913).
+    for (const [key, r] of [['insideMb', 2.4], ['outsideMb', 2.7]]) {
+      gas.load(ring(400, 16, 1.28, r));
+      gas.step([hole], 1 / 30, { newtonian: false, viscosity: 0, pressure: 0 });
+      out[key] = stats(await gas.read());
+    }
 
     // Reference 1: an eccentric Paczyński-Wiita orbit (arXiv:0904.0913), integrated outside
     // the engine with SciPy DOP853 (Radau agrees): (x, z) at t = 10, 20, 30, 40.

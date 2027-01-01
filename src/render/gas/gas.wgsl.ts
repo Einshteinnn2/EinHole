@@ -175,11 +175,11 @@ fn ringGas(id: u32) -> Parcel {
       let d = params.holes[j].xyz - params.motion[j].xyz * back - p.pos;
       let rs = params.motion[j].w;
       let r = length(d);
-      if (r < 1.05 * rs) { p.alive = 0.0; eater = j; }
-      // Constant inside 3 Rs, as on the CPU: no divergent plunge.
       let horizon = rs * (1.0 - params.newtonian);
-      let pw = select(1.0 / (max(r, 1e-3) * (r - horizon) * (r - horizon)),
-        1.0 / (4.0 * horizon * horizon * max(r, 1e-3)), r < 3.0 * horizon);
+      // Swallowed at the marginally bound orbit, as on the CPU.
+      if (r < max(2.0 * horizon, 1.05 * rs)) { p.alive = 0.0; eater = j; }
+      let gap = max(r - horizon, max(0.05 * horizon, 1e-3));
+      let pw = 1.0 / (max(r, 1e-3) * gap * gap);
       accel += params.holes[j].w * pw * d;
     }
     // α-viscosity, as on the CPU: torques of the owning hole's disk drain

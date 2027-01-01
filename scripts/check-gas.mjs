@@ -47,6 +47,8 @@ try {
   // Same law as the CPU supply (src/physics/ringSupply.law.test.ts).
   assert.equal(out.supply.near, 400, 'ring supply: gas is not back 1.5 separations out on a circle');
   assert.equal(out.unfed.n, 0, 'feed off: swallowed gas stayed');
+  assert.equal(out.insideMb.n, 0, 'capture: gas inside 2 r_s stayed');
+  assert.equal(out.outsideMb.n, 400, 'capture: gas outside 2 r_s was swallowed');
   assert.equal(out.fed.n, 400, 'feed on: swallowed gas did not come back');
   assert(out.fed.r > 7.4 && out.fed.r < 15.4, 'feed on: gas is not at the disk edge');
   assert(Math.abs(out.fedLater.r / out.fed.r - 1) < 0.03, 'feed on: supplied gas is not on circular orbits');
