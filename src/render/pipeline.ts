@@ -266,7 +266,8 @@ export class RelativisticRenderer {
       vertexShader: PARTICLES_VERT,
       fragmentShader: PARTICLES_FRAG,
       transparent: true,
-      depthTest: false,
+      // Bodies are the only depth in the frame: parcels behind one are hidden.
+      depthTest: true,
       depthWrite: false,
       // Premultiplied: glowing gas outputs alpha 0 and adds, dust absorbs.
       blending: THREE.CustomBlending,

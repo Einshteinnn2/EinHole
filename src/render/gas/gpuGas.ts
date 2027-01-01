@@ -7,6 +7,8 @@ export interface GasHole {
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   mass: number; rs: number;
+  /** Spin axis of the hole's disk and its outer edge in Rs, for the feed. */
+  disk?: readonly [x: number, y: number, z: number, outer: number];
 }
 
 export interface GasView {
@@ -24,7 +26,7 @@ export interface GasView {
 }
 
 /** The settings of the force law that the user can change. */
-export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number }
+export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number; feed?: boolean }
 
 /** Longest gravity substep in simulated seconds. */
 const SUBSTEP = 0.02;
@@ -42,6 +44,7 @@ export class GpuGas {
   private readonly potential: GPUBuffer;
   private parcels: GPUBuffer | null = null;
   private groups: GPUBindGroup[] = [];
+  private steps = 0;
   private drawGroup: GPUBindGroup | null = null;
   private light: GPUTexture | null = null;
   private lightGroup: GPUBindGroup | null = null;
@@ -55,7 +58,7 @@ export class GpuGas {
     private readonly canvas: HTMLCanvasElement | null,
   ) {
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
-    this.params = buffer(160, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.params = buffer(240, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.view = buffer(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.mass = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.field = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
@@ -129,7 +132,7 @@ export class GpuGas {
   /** Advance by dt. Hole states are those at the end of the interval. */
   step(holes: readonly GasHole[], dt: number, model: GasModel = { newtonian: false, viscosity: 0 }): void {
     if (!this.parcels || dt <= 0) return;
-    const data = new ArrayBuffer(160);
+    const data = new ArrayBuffer(240);
     const f = new Float32Array(data);
     const u = new Uint32Array(data);
     holes.slice(0, 4).forEach((h, i) => {
@@ -141,6 +144,9 @@ export class GpuGas {
     u[34] = Math.min(4, holes.length);
     u[35] = this.count;
     f.set([model.viscosity, model.newtonian ? 1 : 0, 100_000 / this.count, model.pressure ?? 1], 36);
+    holes.slice(0, 4).forEach((h, i) => f.set(h.disk ?? [0, 1, 0, 8], 40 + i * 4));
+    f[56] = model.feed ? 1 : 0;
+    u[57] = this.steps++;
     this.device.queue.writeBuffer(this.params, 0, data);
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
