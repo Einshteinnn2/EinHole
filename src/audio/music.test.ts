@@ -44,6 +44,8 @@ class FakeContext {
   createAnalyser = () => ({ ...node(), fftSize: 0, getByteTimeDomainData: (data: Uint8Array) => data.fill(192) });
 }
 
+const ORDER = [3, 0, 7, 1, 2, 5, 4, 6];
+
 describe('music with the scene', () => {
   let music: MusicPlayer;
 
@@ -51,10 +53,10 @@ describe('music with the scene', () => {
     FakeAudio.slow = false;
     vi.stubGlobal('Audio', FakeAudio);
     vi.stubGlobal('window', { AudioContext: FakeContext });
-    music = new MusicPlayer();
+    music = new MusicPlayer(ORDER);
   });
 
-  it('plays the playlist "instrumental" in its order, starting with the first track', async () => {
+  it('lists the playlist "instrumental" in its order', () => {
     expect(TRACKS.map((t) => `${t.url.slice(-40, -32)} ${t.title}`)).toEqual([
       '5fb00a40 Blackened Monolith (25.12)',
       '2568351f Cosmic Abyss (0:40)',
@@ -65,8 +67,31 @@ describe('music with the scene', () => {
       '65e6b435 Blackened Monolith (Bass Boost)',
       '2313ecf7 Blackened Monolith (27.12)',
     ]);
+  });
+
+  const now = () => TRACKS.findIndex((t) => t.url === FakeAudio.last.src);
+  const end = (times: number) => Array.from({ length: times }, () => {
+    FakeAudio.last.dispatchEvent(new Event('ended'));
+    return now();
+  });
+
+  it('plays in the shuffled order: every song once, then round again', async () => {
     await music.start();
-    expect(FakeAudio.last.src).toBe(TRACKS[0].url);
+    expect([now(), ...end(8)]).toEqual([...ORDER, ORDER[0]]);
+  });
+
+  it('a song chosen ahead of its turn is not played twice and drops none', async () => {
+    await music.start();
+    end(1);
+    music.loadTrack(5);
+    expect(end(5)).toEqual([7, 1, 2, 4, 6]);
+  });
+
+  it('a song chosen again does not move the unplayed ones', async () => {
+    await music.start();
+    end(1);
+    music.loadTrack(3);
+    expect(end(6)).toEqual([7, 1, 2, 5, 4, 6]);
   });
 
   it('goes quiet while the scene is paused and returns with it', async () => {

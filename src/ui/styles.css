@@ -115,11 +115,16 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   z-index: 3;
   inset: var(--edge-top) var(--edge-right) auto var(--edge-left);
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: flex-start;
 }
 
-/* Two boxes: the audio controls, and apart from them the menu. */
-.hud-actions { display: flex; flex: none; gap: 10px; }
+/* The owner's label, quiet: the only words over the scene. */
+.brand-mark { display: flex; align-items: center; gap: 7px; height: 46px; color: var(--muted); letter-spacing: .04em; }
+#hud-root .brand-mark svg { width: 20px; height: 20px; fill: none; stroke: var(--accent); stroke-width: 1.25; }
+
+/* The top right corner holds the audio controls alone. */
+.hud-actions { display: flex; flex: none; }
 .hud-box { position: relative; isolation: isolate; display: flex; align-items: center; gap: 2px; padding: 3px; }
 .hud-box > .btn, .sound > .btn { color: var(--icon); }
 .hud-actions .btn[aria-expanded='true'], #btn-music[aria-pressed='true'] { color: var(--accent); }
@@ -134,7 +139,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: min(200px, calc(100vw - var(--edge-left) - var(--edge-right) - 100% - 72px));
+  width: min(200px, calc(100vw - var(--edge-left) - var(--edge-right) - 100% - 150px));
   padding: 0 12px;
   touch-action: none;
   opacity: 0;
@@ -179,7 +184,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 
 .hud-bottom-dock {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   bottom: var(--edge-bottom);
   height: var(--dock-height);
   padding: 3px;
@@ -216,7 +221,7 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 }
 .hud-timebar .btn { flex: none; width: 40px; min-height: 36px; padding: 0; color: var(--icon); }
 
-.hud-reveal-pill { display: none; position: absolute; top: var(--edge-top); right: var(--edge-right); opacity: .4; }
+.hud-reveal-pill { display: none; position: absolute; top: var(--edge-top); right: var(--edge-right); opacity: .7; }
 .hud-hidden .hud-reveal-pill { display: inline-flex; }
 .hud-reveal-pill.reveal-pulse, .hud-reveal-pill:hover, .hud-reveal-pill:focus-visible { border-color: var(--accent); color: var(--accent); opacity: 1; }
 
