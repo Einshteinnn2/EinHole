@@ -133,7 +133,7 @@ export const DEBRIS_LIFE = 22;
 export const DISK_ASPECT = 0.3;
 /** Donor's transfer per second, as a share of the gas parcels; our choice (ringSupply.law.test.ts). */
 export const DONOR_RATE = 0.005;
-/** Where the common ring of two holes hands gas to gravity, in separations. Our choice, not from a
+/** Where the common ring of two holes hands gas to gravity, in separations: the current one, at most the starting one. Our choice, not from a
  *  paper: the project's own calculation (ringSupply.law.test.ts) shows it feeds the holes. */
 export const RING_SUPPLY_RADIUS = 1.5;
 /** Beyond this many starting separations from the pair's centre the gas left the system and is
