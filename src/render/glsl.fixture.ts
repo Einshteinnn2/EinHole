@@ -37,6 +37,13 @@ export async function renderRows(frag: string, jobs: { uniforms: Uniforms; width
       for (const [name, unit] of [['uDiskGas', 0], ['uSky', 1], ['uNoise', 2]] as const) {
         gl.uniform1i(gl.getUniformLocation(program, name), unit);
       }
+      // A white surface map, so a planet probe reflects what falls on it.
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(gl.getUniformLocation(program, 'uMap'), 3);
       return jobs.map(({ uniforms, width, output }) => {
         for (const [name, { type, value }] of Object.entries(uniforms)) {
           const at = gl.getUniformLocation(program, name);

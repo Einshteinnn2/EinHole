@@ -352,6 +352,7 @@ precision highp float;
 
 in vec3 position;
 in vec3 normal;
+in vec2 uv;
 
 uniform mat4 modelMatrix;
 uniform vec4 uTide; // xyz = world-space tidal axis, w = radial stretch
@@ -362,8 +363,10 @@ uniform vec3 uCamPos;
 out vec3 vNormalWorld;
 out vec3 vWorldPos;
 out float vCamDist;
+out vec2 vUv;
 
 void main() {
+  vUv = uv;
   // These unrotated spheres have uniform scale. Stretch along the tidal
   // field and conserve volume by compressing both transverse directions.
   vec3 axis = uTide.xyz;
@@ -388,7 +391,11 @@ uniform vec3 uCamPos;
 uniform float uTempK;
 uniform float uIsStar;
 uniform float uTime;
+uniform sampler2D uMap;      // surface albedo of this planet
+uniform vec4 uLight[4];      // xyz = light source, w = its black body temperature (0 = off)
+uniform vec4 uLightPower;
 
+in vec2 vUv;
 in vec3 vNormalWorld;
 in vec3 vWorldPos;
 in float vCamDist;
@@ -410,6 +417,11 @@ vec3 blackbodyRGB(float tempK) {
   return pow(vec3(r, g, b), vec3(2.2));
 }
 
+// Lambert's law: a surface element shows this part of what falls on it, from any direction.
+float lambert(vec3 n, vec3 toLight) {
+  return max(dot(n, toLight), 0.0);
+}
+
 void main() {
   vec2 screenUv = gl_FragCoord.xy / uResolution;
   vec4 horizonSample = texture(uHorizonDepth, screenUv);
@@ -427,12 +439,20 @@ void main() {
     vec3 col = blackbodyRGB(uTempK) * limb * gran * 2.8;
     outColor = vec4(col, 1.0);
   } else {
-    // A planet only reflects the light of the central disk: its edge adds none.
-    vec3 lightDir = normalize(-vWorldPos + vec3(0.001));
-    float diff = max(dot(normalize(vNormalWorld), lightDir), 0.06);
-    vec3 baseCol = mix(vec3(0.14, 0.24, 0.36), vec3(0.45, 0.34, 0.22), clamp((uTempK - 2500.0) / 3000.0, 0.0, 1.0));
-    vec3 col = baseCol * diff * 1.4;
-    outColor = vec4(col, 1.0);
+    // A planet only reflects: disk and star light by Lambert's law, so day and night
+    // follow the sources. The faint white fill is the light of the star field,
+    // raised so that the night side still shows its surface. Brightness is not
+    // dimmed with distance: a far planet would be black at this exposure.
+    vec3 n = normalize(vNormalWorld);
+    vec3 light = vec3(0.07);
+    for (int i = 0; i < 4; i++) {
+      if (uLight[i].w <= 0.0) continue;
+      light += blackbodyRGB(uLight[i].w) * uLightPower[i] * lambert(n, normalize(uLight[i].xyz - vWorldPos));
+    }
+    // Coverage of the edge pixel smooths the outline of a small disk.
+    float edge = sqrt(max(1.0 - ndotv * ndotv, 0.0));
+    float alpha = clamp((1.0 - edge) / max(fwidth(edge), 1e-5), 0.0, 1.0);
+    outColor = vec4(texture(uMap, vUv).rgb * light * 1.25, alpha);
   }
 }
 `;
