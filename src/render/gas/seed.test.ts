@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createSeededRng, PhysicsEngine } from '../../physics/engine.ts';
 import { PARTICLE_FLAG_TIDAL } from '../../physics/particlePool.ts';
 import { loadScenePreset } from '../../scenes/presets.ts';
-import { GAS_STRIDE, nextGasCount, seedGas } from './seed.ts';
+import { GAS_STRIDE, gasCapFor, seedGas } from './seed.ts';
 
 describe('gas seeding for the GPU', () => {
   it('every child keeps the orbit of its parent parcel', () => {
@@ -30,12 +30,12 @@ describe('gas seeding for the GPU', () => {
     expect(moved).toBeGreaterThan(1000);
   });
 
-  it('keeps the GPU gas only where the device holds 30 frames a second', () => {
-    expect(nextGasCount(100_000, 45)).toBe(100_000);
-    // A display capped at 30 Hz measures a little under 30.
-    expect(nextGasCount(100_000, 29.4)).toBe(100_000);
-    expect(nextGasCount(200_000, 24)).toBe(100_000);
-    expect(nextGasCount(100_000, 24)).toBe(50_000);
-    expect(nextGasCount(50_000, 24)).toBe(0);
+  it('takes the most parcels whose frame fits half of a frame at 30 a second', () => {
+    expect(gasCapFor(4, 100_000)).toBe(200_000);
+    expect(gasCapFor(12, 100_000)).toBe(100_000);
+    expect(gasCapFor(20, 100_000)).toBe(50_000);
+    expect(gasCapFor(40, 100_000)).toBe(0);
+    // A clock too coarse to see the frame: keep all.
+    expect(gasCapFor(0, 100_000)).toBe(200_000);
   });
 });

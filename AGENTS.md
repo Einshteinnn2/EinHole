@@ -101,5 +101,5 @@ A new or changed test updates its row.
 | 4 | Compression and friction heat the gas visibly. | `src/physics/physics.test.ts` | part: compression and friction heat untested, heat near a hole is a formula, screen unchecked |
 | 5 | Polar jets are fed only by infalling gas. | | open |
 | 6 | Light comes only from a source or is bent by gravity. No painted halos. Solid bodies are opaque. | `src/render/emission.law.test.ts` `src/render/shadow.law.test.ts` `src/render/body.law.test.ts` | part: star corona, disk glow pass and bloom unchecked, opacity checked for a planet only |
-| 7 | Lag changes neither settings nor laws. Memory does not grow in a long scene. | `src/physics/timeRate.law.test.ts` `src/controls/sceneSwitch.test.ts` `scripts/check-load.mjs` | part: memory checked over scene changes only, a slow device halves the GPU parcels |
-| 8 | A simplification is allowed only if it is not visible and its law test is green. | `scripts/law-gate.test.mjs` | part: the gate asks for a law test, not for invisibility |
+| 7 | Lag changes neither settings nor laws. Memory does not grow in a long scene. | `src/physics/timeRate.law.test.ts` `src/controls/sceneSwitch.test.ts` `src/render/gas/gasLayer.test.ts` `scripts/check-load.mjs` | part: the long scene checked is 800 frames |
+| 8 | A simplification is allowed only if it is not visible and its law test is green. | `scripts/law-gate.test.mjs` `src/render/gas/gasMass.law.test.ts` | part: no test compares a simplification with the full-quality picture |

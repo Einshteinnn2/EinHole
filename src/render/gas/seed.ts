@@ -1,16 +1,20 @@
 import type { PhysicsEngine } from '../../physics/engine.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from '../../physics/particlePool.ts';
+import { MAX_PARTICLES } from '../../physics/types.ts';
 
 /** Floats per GPU parcel: position, alive flag, velocity, padding. */
 export const GAS_STRIDE = 8;
 /** Arc along its own orbit over which a parent parcel is spread, radians. */
 const SPREAD = 0.24;
 
-/** Keep the GPU gas while the device holds 30 frames a second; else fewer parcels, then none. */
-export function nextGasCount(count: number, fps: number): number {
-  // A 30 Hz display measures a little under 30.
-  if (fps >= 28) return count;
-  return count > 100_000 ? 100_000 : count > 50_000 ? 50_000 : 0;
+/** Most GPU parcels; four to a CPU parcel, so the particle slider still counts. */
+export const PARCELS = 4 * MAX_PARTICLES;
+/** Longest a frame of gas may take: half of a frame at 30 a second; the scene has the rest. */
+const BUDGET_MS = 16;
+
+/** The most parcels this device carries, from the time one frame of `count` parcels took. */
+export function gasCapFor(ms: number, count: number): number {
+  return [PARCELS, 100_000, 50_000].find((cap) => ms * cap <= BUDGET_MS * count) ?? 0;
 }
 
 /**

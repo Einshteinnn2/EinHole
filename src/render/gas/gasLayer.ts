@@ -1,13 +1,10 @@
 import type { PhysicsEngine } from '../../physics/engine.ts';
-import { MAX_PARTICLES, type MassiveBody } from '../../physics/types.ts';
+import type { MassiveBody } from '../../physics/types.ts';
 import { GpuGas, type GasHole, type GasView } from './gpuGas.ts';
-import { nextGasCount, seedGas } from './seed.ts';
+import { GAS_STRIDE, gasCapFor, PARCELS, seedGas } from './seed.ts';
 
-/** Most GPU parcels; four to a CPU parcel, so the particle slider still counts. */
-const PARCELS = 4 * MAX_PARTICLES;
-/** Milliseconds ignored after a change, then measured. */
-const WARMUP = 2000;
-const WINDOW = 3000;
+/** Frames of gas timed once to learn what the device carries. */
+const MEASURED = 8;
 
 /** Disk axis turned so that gas orbits the way the hole spins. */
 function diskOf(b: MassiveBody): [number, number, number, number] {
@@ -17,8 +14,8 @@ function diskOf(b: MassiveBody): [number, number, number, number] {
 
 /**
  * The continuous gas of two or more holes, drawn on its own canvas over the
- * scene. It takes over from the CPU disk parcels while the device keeps 30
- * frames a second, and stays away where it cannot.
+ * scene. The first gas it gets is timed once, unseen: that sets the number of
+ * parcels for the whole visit, so a later lag changes nothing.
  */
 export class GasLayer {
   private gas: GpuGas | null = null;
@@ -28,9 +25,9 @@ export class GasLayer {
   private target = 0;
   private retryAt = 0;
   private simTime = 0;
-  private since = 0;
-  private last = 0;
-  private frames = 0;
+  private speed: 'unknown' | 'measuring' | 'known' = 'unknown';
+  /** Parcels on the card now. */
+  private loaded = 0;
 
   constructor(scene: HTMLCanvasElement) {
     this.canvas = document.createElement('canvas');
@@ -60,8 +57,8 @@ export class GasLayer {
         const data = seedGas(engine, Math.min(this.cap, 4 * engine.targetParticleCount), Math.random);
         if (data.some((x) => x !== 0)) {
           gas.load(data);
+          this.loaded = data.length / GAS_STRIDE;
           holes.forEach((h) => this.seeded.add(h));
-          this.since = 0;
         } else {
           // No disk parcels to start from yet: look again in a second.
           this.retryAt = performance.now() + 1000;
@@ -71,52 +68,63 @@ export class GasLayer {
       this.target = engine.targetParticleCount;
     }
     // After a merger the gas stays: its tails do not vanish with the second hole.
-    if (!this.seeded.size || holes.length > 4 || gas.error || !this.fastEnough()) {
+    if (!this.seeded.size || holes.length > 4 || gas.error) {
       this.canvas.style.display = 'none';
       return false;
     }
     this.canvas.style.display = 'block';
     const lag = engine.frameLag;
-    gas.step(holes.map((b) => ({
+    const states = holes.map((b) => ({
       x: b.posX + lag * b.velX, y: b.posY + lag * b.velY, z: b.posZ + lag * b.velZ,
       vx: b.velX, vy: b.velY, vz: b.velZ, mass: b.mass * engine.config.G, rs: b.radius,
       disk: diskOf(b),
-    })), Math.min(0.2, time - this.simTime), {
+    }));
+    const model = {
       newtonian: !engine.config.usePaczynskiWiita, viscosity: engine.config.viscosityAlpha,
       feed: engine.config.enableAccretionFeed,
-    });
+    };
+    const advance = (dt: number) => {
+      gas.step(states, dt, model);
+      gas.render(view, drawnHoles);
+    };
+    if (this.speed !== 'known') {
+      // Hidden, not removed: the gas is drawn at the size it will have.
+      this.canvas.style.visibility = 'hidden';
+      if (this.speed === 'unknown') void this.measure(gas, () => advance(1 / 60));
+      return false;
+    }
+    this.canvas.style.visibility = '';
+    advance(Math.min(0.2, time - this.simTime));
     this.simTime = Math.max(this.simTime, time);
-    gas.render(view, drawnHoles);
     return true;
   }
 
-  private fastEnough(): boolean {
-    const now = performance.now();
-    // A hidden tab or a long stall says nothing about the device.
-    if (!this.since || now - this.last > 500) {
-      this.since = now;
-      this.frames = 0;
-    }
-    this.last = now;
-    if (now - this.since < WARMUP) return true;
-    this.frames++;
-    if (now - this.since < WARMUP + WINDOW) return true;
-    // Step down from what runs, not from a cap above it; below 100 000 the cap steps as before.
-    const from = Math.min(this.cap, Math.max(4 * this.target, 100_000));
-    const count = nextGasCount(from, (1000 * this.frames) / (now - this.since - WARMUP));
-    if (count !== from) {
-      this.cap = count;
-      // Fewer parcels: seed again on the next frame. None: give up the layer.
-      this.seeded.clear();
-      if (!count) {
-        this.gas?.destroy();
-        this.gas = null;
-        this.canvas.remove();
+  private async measure(gas: GpuGas, frame: () => void): Promise<void> {
+    this.speed = 'measuring';
+    try {
+      // The first frame builds what the card builds once. Reading back waits for the card.
+      frame();
+      await gas.read();
+      const start = performance.now();
+      for (let i = 0; i < MEASURED; i++) frame();
+      await gas.read();
+      // The layer is gone, or a hidden tab says nothing about the device.
+      if (this.gas !== gas || document.hidden) {
+        this.speed = 'unknown';
+        return;
       }
+      this.cap = gasCapFor((performance.now() - start) / MEASURED, this.loaded);
+    } catch {
+      // A card that fails here reports the error itself, and the layer stays away.
     }
-    this.since = now;
-    this.frames = 0;
-    return this.cap > 0;
+    this.speed = 'known';
+    // Seed again with the count that stays; the timed frames moved this gas.
+    this.seeded.clear();
+    if (!this.cap) {
+      this.gas?.destroy();
+      this.gas = null;
+      this.canvas.remove();
+    }
   }
 
   dispose(): void {

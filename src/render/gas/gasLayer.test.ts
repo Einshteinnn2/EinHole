@@ -5,15 +5,26 @@ import { GasLayer } from './gasLayer.ts';
 import { GpuGas, type GasHole, type GasModel } from './gpuGas.ts';
 import { GAS_STRIDE } from './seed.ts';
 
-async function start(particles: number) {
-  const gas = { load: vi.fn(), step: vi.fn(), render: vi.fn(), destroy: vi.fn(), error: false };
+/** A layer over a fake card on which one frame of gas takes `ms`. */
+async function start(particles: number, ms = 0) {
+  let now = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const gas = {
+    load: vi.fn(), step: vi.fn((..._args: unknown[]) => { now += ms; }), render: vi.fn(), destroy: vi.fn(),
+    read: vi.fn(async () => new Float32Array()), error: false,
+  };
   vi.spyOn(GpuGas, 'create').mockResolvedValue(gas as unknown as GpuGas);
   vi.stubGlobal('document', { createElement: () => ({ style: {}, remove: () => {} }) });
   const layer = new GasLayer({ after: () => {} } as unknown as HTMLCanvasElement);
   await Promise.resolve();
   const engine = new PhysicsEngine();
   loadScenePreset(engine, 'tidal_collision', particles);
-  return { gas, layer, engine };
+  /** The first frame measures the card; the scene's own frames follow. */
+  const measured = async () => {
+    expect(layer.frame(engine, {} as never, [])).toBe(false);
+    await new Promise((done) => setTimeout(done));
+  };
+  return { gas, layer, engine, measured, wait: (d: number) => { now += d; } };
 }
 
 describe('what the gas layer hands the graphics card', () => {
@@ -22,24 +33,32 @@ describe('what the gas layer hands the graphics card', () => {
     vi.restoreAllMocks();
   });
 
-  it('one slow window at the default slider halves the parcels', async () => {
-    const { gas, layer, engine } = await start(25_000);
-    let now = 1000;
-    vi.spyOn(performance, 'now').mockImplementation(() => now);
-    // 10 frames a second through the warm-up and one window, then one frame to reseed.
-    for (let i = 0; i <= 52; i++, now += 100) layer.frame(engine, {} as never, []);
+  it('the parcel count is set once at the start, and a later lag changes nothing', async () => {
+    const { gas, layer, engine, measured, wait } = await start(25_000, 20);
+    await measured();
+    for (let i = 0; i < 100; i++, wait(100)) expect(layer.frame(engine, {} as never, [])).toBe(true);
     expect(gas.load.mock.calls.map(([data]) => data.length / GAS_STRIDE)).toEqual([100_000, 50_000]);
   });
 
+  it('a card that cannot carry the gas gets none', async () => {
+    const { gas, layer, engine, measured } = await start(25_000, 100);
+    await measured();
+    expect(layer.frame(engine, {} as never, [])).toBe(false);
+    expect(gas.destroy).toHaveBeenCalled();
+  });
+
   it('no gas is left over a scene without holes', async () => {
-    const { layer, engine } = await start(25_000);
+    const { layer, engine, measured } = await start(25_000);
+    await measured();
     expect(layer.frame(engine, {} as never, [])).toBe(true);
     engine.bodies.length = 0;
     expect(layer.frame(engine, {} as never, [])).toBe(false);
   });
 
   it('the particle slider, the disk feed switch and each disk axis turned with the spin', async () => {
-    const { gas, layer, engine } = await start(40_000);
+    const { gas, layer, engine, measured } = await start(40_000);
+    await measured();
+    gas.load.mockClear();
     const holes = engine.bodies.filter((b) => b.kind === 'black_hole');
     holes[1].spin = -Math.abs(holes[1].spin);
     for (const feed of [false, true]) {

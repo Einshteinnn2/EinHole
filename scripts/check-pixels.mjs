@@ -150,6 +150,9 @@ async function gas({ page, step, shot, click, set }) {
   await set('#ctl-pcount', '2000');
   await click('[data-scene="binary"]');
   await step(12);
+  // The layer times its first gas unseen, then seeds again.
+  await page.waitForFunction(() => document.querySelector('canvas#gas')?.style.visibility !== 'hidden', null, { polling: 100, timeout: 60_000 });
+  await step(12);
   if (!await page.evaluate(() => document.querySelector('canvas#gas')?.style.display === 'block')) {
     throw new Error('check-pixels did not draw the WebGPU gas');
   }
