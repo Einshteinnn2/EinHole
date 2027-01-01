@@ -43,8 +43,8 @@ export function createSeededRng(seed: number): () => number {
  * Pure TypeScript, headless-testable gravitational physics engine.
  * - Massive bodies (N <= 16): O(N^2) pairwise Newtonian gravity with symplectic KDK Leapfrog.
  * - Self-gravitating gas (up to 50,000 parcels): KDK Leapfrog with toggleable Paczynski-Wiita
- *   pseudo-Newtonian potential near black holes (exact outside 3 R_s, force held constant inside,
- *   capture at 1.05 R_s).
+ *   pseudo-Newtonian potential near black holes (capture of gas and bodies at 2 R_s,
+ *   the marginally bound orbit).
  */
 /** Length/width of an n = 3/2 star at Roche contact (Antonetti & Goodman 2022, Table 1, q = 1e-4). */
 const CONTACT_STRETCH = (10.686 / 6.902) ** (2 / 3);
@@ -70,11 +70,11 @@ export function ringdown(rs: number, c: number, t: number): number {
 
 /**
  * Paczynski-Wiita pull of a hole as acceleration per unit mass and per unit of
- * separation. Below 3 rs the force is held at its ISCO value, which regularizes
- * the divergent plunge in this Newtonian integrator.
+ * separation (arXiv:0904.0913). The floor at 0.05 rs only keeps the number finite:
+ * gas and bodies are swallowed at 2 rs, before the pull diverges.
  */
 function holePull(G: number, rs: number, r: number): number {
-  return r < 3 * rs ? G / (4 * rs * rs * r) : G / (r * (r - rs) ** 2);
+  return G / (r * Math.max(r - rs, 0.05 * rs) ** 2);
 }
 
 /** Blandford-Znajek jet power over the rest-mass inflow, for a disk that holds as much magnetic
@@ -113,7 +113,7 @@ function innerPoint(donor: number, companion: number): number {
 
 /** Potential of that pull, per unit of both masses. */
 function holePotential(G: number, rs: number, r: number): number {
-  return r < 3 * rs ? -G / (2 * rs) + G * (r - 3 * rs) / (4 * rs * rs) : -G / (r - rs);
+  return -G / Math.max(r - rs, 0.05 * rs);
 }
 
 /** A drag shorter than this share of the distance is a tap: a finger that trembles. */
@@ -397,7 +397,7 @@ export class PhysicsEngine {
       for (const bh of bodies) {
         if (!bh.active || bh.kind !== 'black_hole') continue;
         const d2 = (bh.posX - b.posX) ** 2 + (bh.posY - b.posY) ** 2 + (bh.posZ - b.posZ) ** 2;
-        if (d2 <= bh.radius ** 2) {
+        if (d2 <= (bh.radius * this.config.absorptionRadiusMul) ** 2) {
           // A body swallowed whole never became a gas flow: it feeds no jet.
           this.accrete(bh, b.mass, b.velX, b.velY, b.velZ);
           b.active = false;
@@ -1132,6 +1132,8 @@ export class PhysicsEngine {
     const jitter = () => 0.97 + this.rng() * 0.06;
     this.placeSupplied(index, bh.posX + rx, bh.posY + ry, bh.posZ + rz,
       bh.velX + tx * speed * jitter(), bh.velY + ty * speed * jitter(), bh.velZ + tz * speed * jitter());
+    // Test particles, as in the ring supply: an endless supply with weight would grow the hole.
+    p.donor[index] = SUPPLIED_GAS;
   }
 
   /**
