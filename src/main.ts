@@ -312,7 +312,7 @@ class EinHoleApp {
     this.engine.retireDebris(DEBRIS_LIFE);
     if (this.currentSceneId !== 'gargantua') return;
     const { bodies, particles, simTime } = this.engine;
-    if (bodies.some((b) => b.active && b.kind !== 'black_hole')) this.starSeenAt = simTime;
+    if (bodies.some((b) => b.active && b.kind !== 'black_hole' && !this.engine.goneForGood(b))) this.starSeenAt = simTime;
     else if (simTime - this.starSeenAt > NEXT_STAR_DELAY && particles.aliveCount < this.particleCount + this.thrownGas + DEBRIS_HEADROOM) {
       // Stars and rocky planets take turns.
       spawnInfallingStar(this.engine, Math.random, this.nextIsPlanet ? 'planet' : 'star');

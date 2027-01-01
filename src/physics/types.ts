@@ -126,7 +126,6 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
 
 /** Recycling boundary in world units, independent of the decorative sky. */
 export const SCENE_RADIUS = 1000;
-export const RETURN_TARGET_RADIUS = 0.25 * SCENE_RADIUS;
 export const MAX_MASSIVE_BODIES = 16;
 /** Seconds a torn-off parcel stays visible before it has circularized into the hole. */
 export const DEBRIS_LIFE = 22;
