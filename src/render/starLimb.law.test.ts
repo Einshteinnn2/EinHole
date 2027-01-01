@@ -17,7 +17,7 @@ import { DEFAULT_RENDER_SETTINGS } from './types.ts';
 const D = 15, WIDTH = 1024, TAN = 6 / D;
 
 /** One row through the middle of a star of radius 1 seen from D, stretched along the row. */
-async function pixelsOf(shift: number, stretch: number, output = 0, frag = GEODESIC_RAYMARCH_FRAG, approach = 0) {
+async function pixelsOf(shift: number, stretch: number, output = 0, frag = GEODESIC_RAYMARCH_FRAG, approach = 0, axis = [1, 0, 0]) {
   const [pixels] = await renderRows(frag.replace(/^#version.*\n/, ''), [{
     width: WIDTH, output,
     uniforms: {
@@ -32,7 +32,7 @@ async function pixelsOf(shift: number, stretch: number, output = 0, frag = GEODE
       'uBhDiskNormalSpin[0]': { type: '4f', value: [0, 1, 0, 1] },
       // The shift is in pixels along the row.
       uStarPosRadius: { type: '4f', value: [shift * TAN * D * 2 / WIDTH, 0, 0, 1] },
-      uStarAxisStretch: { type: '4f', value: [1, 0, 0, stretch] },
+      uStarAxisStretch: { type: '4f', value: [...axis, stretch] },
       // Toward the camera, as a share of the speed of light: the light is beamed and blueshifted.
       uStarVelocityTemp: { type: '4f', value: [0, 0, -approach, 5800] },
       uLightSpeed: { type: '1f', value: [1] },
@@ -213,16 +213,17 @@ describe('the star on the screen', () => {
 });
 
 /** A star that is drawn as a mesh, as every star is when there are two: its light at each mu. */
-async function meshStar(width: number, approach = 0, hole = [0, 0, 0, 0]) {
+async function meshStar(width: number, approach = 0, hole = [0, 0, 0, 0], tide = [1, 0, 0, 1]) {
   const probe = BODY_FRAG.replace(/^#version.*\n/, '')
     .replace('in vec2 vUv;\nin vec3 vNormalWorld;', 'in vec2 vUv;\n#define vNormalWorld vec3(sqrt(1.0 - vUv.x * vUv.x), 0.0, vUv.x)')
     .replace('in vec3 vWorldPos;', 'const vec3 vWorldPos = vec3(0.0);')
+    .replace('in vec3 vMaterial;', '#define vMaterial vNormalWorld')
     .replace('in float vCamDist;', 'const float vCamDist = 20.0;')
     .replace('texture(uHorizonDepth, screenUv)', 'vec4(0.0)');
   const [pixels] = await renderRows(probe, [{ width, output: 0, uniforms: {
     uCamPos: { type: '3f', value: [0, 0, 20] }, uResolution: { type: '2f', value: [width, 1] },
     uIsStar: { type: '1f', value: [1] }, uTempK: { type: '1f', value: [5800] },
-    uBeta: { type: '3f', value: [0, 0, approach] }, uDopplerStrength: { type: '1f', value: [1] }, uHole: { type: '4f', value: hole },
+    uBeta: { type: '3f', value: [0, 0, approach] }, uDopplerStrength: { type: '1f', value: [1] }, uHole: { type: '4f', value: hole }, uTide: { type: '4f', value: tide },
   } }]);
   return Array.from({ length: width }, (_, i) => [pixels[4 * i], pixels[4 * i + 1], pixels[4 * i + 2]]);
 }
@@ -264,5 +265,15 @@ describe('the second star', () => {
     const [one, two, far] = await shown([near[63], receding[63], (await meshStar(64))[63]]);
     expect(one.light).toBeCloseTo(two.light, 2);
     expect(one.light).toBeLessThan(0.95 * far.light);
+  }, 120_000);
+
+  // A stretched tip is cooler (von Zeipel), whichever way the star is drawn.
+  it('darkens a stretched tip as the traced star does', async () => {
+    const traced = await pixelsOf(0, 1.5, 0, GEODESIC_RAYMARCH_FRAG, 0, [0, 0, 1]);
+    const centre = [0, 1, 2].map((c) => traced[4 * (WIDTH / 2) + c]);
+    const tip = await meshStar(64, 0, [0, 0, 0, 0], [0, 0, 1, 1.5]);
+    const [one, two, round] = await shown([centre, tip[63], (await meshStar(64))[63]]);
+    expect(two.light).toBeCloseTo(one.light, 2);
+    expect(two.light).toBeLessThan(0.95 * round.light);
   }, 120_000);
 });

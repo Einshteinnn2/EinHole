@@ -34,6 +34,18 @@ vec3 starSurface(vec3 light, vec3 limb) {
   if (peak > STAR_CENTRE) light *= (STAR_CENTRE + 0.1 * (1.0 - exp((STAR_CENTRE - peak) / 0.1))) / peak;
   return beforeDisplayCurve(light * limb);
 }
+// A tide weakens gravity at the stretched tips and adds to it at the sides, and a surface is as
+// hot as its gravity lets it be (von Zeipel; Lucy below about 7000 K). The tide is read from the
+// engine's own stretch, cosTide is the angle from the tidal axis on the undeformed star.
+float gravityDarkening(float cosTide, float stretch, float kelvin) {
+  float gravity = 1.0 - 2.0 * (1.0 - 1.0 / stretch) * (1.5 * cosTide * cosTide - 0.5);
+  // The law fails toward break-up, where it overstates how dark the weak side is (Espinosa Lara &
+  // Rieutord 2011, doi 10.1051/0004-6361/201117252, for rotation). Below 0.3 it eases to a floor
+  // with no kink: a hard clamp drew a flat dark cap with a rim on the tip.
+  if (gravity < 0.3) gravity = 0.1 + 0.2 * exp((gravity - 0.3) / 0.2);
+  return pow(gravity, kelvin > 7000.0 ? 0.25 : 0.08);
+}
+
 // One law for a star surface, traced or drawn as a mesh. g is the ratio of the frequency seen to
 // the frequency sent (motion and gravity), zone the share of the temperature left by a tide.
 // The peak of the beaming response is compressed, so a close approach keeps the disc's shape;
@@ -355,18 +367,6 @@ float starIntersection(vec3 pos, vec3 segment) {
 }
 
 ${STAR_LIGHT_GLSL}
-// A tide weakens gravity at the stretched tips and adds to it at the sides, and a surface is as
-// hot as its gravity lets it be (von Zeipel; Lucy below about 7000 K). The tide is read from the
-// engine's own stretch, cosTide is the angle from the tidal axis on the undeformed star.
-float gravityDarkening(float cosTide, float stretch, float kelvin) {
-  float gravity = 1.0 - 2.0 * (1.0 - 1.0 / stretch) * (1.5 * cosTide * cosTide - 0.5);
-  // The law fails toward break-up, where it overstates how dark the weak side is (Espinosa Lara &
-  // Rieutord 2011, doi 10.1051/0004-6361/201117252, for rotation). Below 0.3 it eases to a floor
-  // with no kink: a hard clamp drew a flat dark cap with a rim on the tip.
-  if (gravity < 0.3) gravity = 0.1 + 0.2 * exp((gravity - 0.3) / 0.2);
-  return pow(gravity, kelvin > 7000.0 ? 0.25 : 0.08);
-}
-
 float starPeak;  // brightest channel of the last surface point
 float starMark;  // light of the star surface in this pixel, for the glare
 

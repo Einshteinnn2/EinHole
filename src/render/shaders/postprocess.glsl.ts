@@ -24,13 +24,13 @@ out vec4 outColor;
 void main() {
   // A lens scatters a part of all light, so no threshold. Only extreme fireflies are cut.
   // Alpha above 1 is the light of a star surface in this pixel. That surface is shown through a
-  // dark filter (optical density 2): its glare comes from its full brightness, a hundred times what it
+  // dark filter (optical density 1): its glare comes from its full brightness, ten times what it
   // shows. Only that much of the pixel is multiplied, not the gas or disk light in front of it
   // (exact while both have the same hue: one alpha value holds no colour).
   vec3 light = texture(uSource, vUv).rgb;
   float peak = max(light.r, max(light.g, light.b));
   float surface = clamp(texture(uSource, vUv).a - 1.0, 0.0, peak);
-  outColor = vec4(min(light * (1.0 + 99.0 * surface / max(peak, 1e-4)), vec3(240.0)), 1.0);
+  outColor = vec4(min(light * (1.0 + 9.0 * surface / max(peak, 1e-4)), vec3(24.0)), 1.0);
 }
 `;
 

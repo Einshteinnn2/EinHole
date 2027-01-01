@@ -386,9 +386,12 @@ out vec3 vNormalWorld;
 out vec3 vWorldPos;
 out float vCamDist;
 out vec2 vUv;
+/** The point on the undeformed star, for its gravity darkening. */
+out vec3 vMaterial;
 
 void main() {
   vUv = uv;
+  vMaterial = position;
   // These unrotated spheres have uniform scale. Stretch along the tidal
   // field and conserve volume by compressing both transverse directions.
   vec3 axis = uTide.xyz;
@@ -423,6 +426,8 @@ in vec2 vUv;
 in vec3 vNormalWorld;
 in vec3 vWorldPos;
 in float vCamDist;
+in vec3 vMaterial;
+uniform vec4 uTide;
 
 out vec4 outColor;
 
@@ -465,7 +470,8 @@ void main() {
     float lapse = sqrt(max(0.0, 1.0 - uHole.w / max(length(vWorldPos - uHole.xyz), 1e-4)));
     float cameraLapse = sqrt(max(1e-7, 1.0 - uHole.w / max(length(uCamPos - uHole.xyz), 1e-4)));
     float g = mix(1.0, lapse * shift / cameraLapse, uDopplerStrength);
-    vec3 col = starColour(uTempK, g, 1.0, limbDarkening(ndotv));
+    float zone = gravityDarkening(dot(uTide.xyz, normalize(vMaterial)), uTide.w, uTempK);
+    vec3 col = starColour(uTempK, g, zone, limbDarkening(ndotv));
     // Alpha is the surface's light, for the glare (postprocess.glsl.ts).
     outColor = vec4(col, max(col.r, max(col.g, col.b)));
   } else {
