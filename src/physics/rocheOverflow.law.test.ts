@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from './engine.ts';
+import { hole } from './law.fixture.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
 
 const LIGHT = 0.5, HEAVY = 2, A = 6;
@@ -58,5 +59,37 @@ describe('Roche overflow between stars', () => {
     }
     expect(old).toBeGreaterThan(0);
     expect(over / old).toBeGreaterThan(0.8);
+  });
+});
+
+describe('Roche overflow bookkeeping', () => {
+  it('keeps the total momentum while gas leaves the star', () => {
+    const { engine, heavy, light } = binary(1.1);
+    const p = engine.particles, { fixedDt } = engine.config;
+    const momentum = () => {
+      let x = 0, z = 0;
+      for (const b of [heavy, light]) { x += b.mass * b.velX; z += b.mass * b.velZ; }
+      for (let k = 0; k < p.count; k++) {
+        if (p.flags[k] & PARTICLE_FLAG_ALIVE) { x += p.mass[k] * p.velX[k]; z += p.mass[k] * p.velZ[k]; }
+      }
+      return [x, z];
+    };
+    for (let i = 0; i < 10 / fixedDt; i++) engine.step(fixedDt);
+    engine.flushBulkDrift();
+    const [x, z] = momentum();
+    expect(LIGHT - light.mass).toBeGreaterThan(0.005);
+    // The momentum the lost gas carries is about 0.01 * 0.5; allow 2% of that.
+    expect(Math.hypot(x, z)).toBeLessThan(1e-4);
+  });
+
+  it('leaves a star to the hole that strips it, however close another body is', () => {
+    for (const [holeAt, planetAt] of [[8, 1], [100, 10]]) {
+      const engine = new PhysicsEngine({ usePaczynskiWiita: false, c: 1000 });
+      engine.reset(3);
+      const bh = hole(engine, 64, holeAt, 0);
+      const star = engine.addBody({ ...bh, name: 'star', kind: 'star', mass: 1, radius: 1, posX: 0 })!;
+      engine.addBody({ ...bh, name: 'planet', kind: 'planet', mass: 0.001, radius: 0.1, posX: -planetAt });
+      expect(engine.tidalField(star)!.source).toBe(bh);
+    }
   });
 });

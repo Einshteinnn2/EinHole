@@ -976,7 +976,17 @@ export class PhysicsEngine {
       const roche = bh.kind === 'black_hole'
         ? 2.44 * star.radius * Math.cbrt(bh.mass / star.mass)
         : star.radius / rocheLobe(star.mass / bh.mass);
-      if (field && roche / distance <= field.roche / field.distance) continue;
+      if (bh.kind !== 'black_hole') {
+        // A lobe exists only for a bound pair, and another star takes the gas only when the
+        // donor fills that lobe and no hole is already stripping it.
+        const v2 = (bh.velX - star.velX) ** 2 + (bh.velY - star.velY) ** 2 + (bh.velZ - star.velZ) ** 2;
+        if (distance >= roche || v2 / 2 >= G * (star.mass + bh.mass) / distance) continue;
+        if (field && (field.source.kind !== 'black_hole' ? roche / distance <= field.roche / field.distance
+          : field.distance < field.roche)) continue;
+      } else if (field) {
+        if (field.source.kind !== 'black_hole' && distance >= roche) continue;
+        if (field.source.kind === 'black_hole' && gradient <= field.gradient) continue;
+      }
       const restoring = G * star.mass / star.radius ** 3;
       field = {
         source: bh,
@@ -1062,6 +1072,17 @@ export class PhysicsEngine {
           );
           p.donor[sign === 1 ? near : far] = star.id;
         }
+      }
+      if (sides.length === 1 && emitted > 0) {
+        // The star recoils: the gas it loses keeps the centre of mass and the momentum.
+        const sx = tide.x * length, sy = tide.y * length, sz = tide.z * length;
+        const k = mass * emitted / (star.mass - mass * emitted);
+        star.posX -= k * sx;
+        star.posY -= k * sy;
+        star.posZ -= k * sz;
+        star.velX -= k * (wy * sz - wz * sy);
+        star.velY -= k * (wz * sx - wx * sz);
+        star.velZ -= k * (wx * sy - wy * sx);
       }
       if (emitted === pairs && disrupted) {
         star.active = false;
