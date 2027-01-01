@@ -3,14 +3,14 @@
  *      too faint to be seen outside an eclipse. A pixel the silhouette crosses is covered in part,
  *      also for the light drawn behind the star afterwards. Granules are about 1/700 of a solar
  *      radius, far below a pixel here, so the disc shows limb darkening and no grain.
- * Source: https://doi.org/10.1093/mnras/81.5.361 (Milne 1921, the limb); corona:
- *         https://scied.ucar.edu/solar-corona; granules: https://doi.org/10.12942/lrsp-2009-2
+ * Source: https://doi.org/10.1007/BF00712494 (Neckel & Labs 1994, the limb); corona:
+ *         https://scied.ucar.edu/solar-corona; tips: https://doi.org/10.1051/0004-6361/201117252; granules: https://doi.org/10.12942/lrsp-2009-2
  */
 import { describe, expect, it } from 'vitest';
 import { renderRows } from './glsl.fixture.ts';
 import { cut } from './shader.fixture.ts';
 import { GEODESIC_RAYMARCH_FRAG } from './shaders/geodesicRaymarch.glsl.ts';
-import { PARTICLES_FRAG } from './shaders/particles.glsl.ts';
+import { BODY_FRAG, PARTICLES_FRAG } from './shaders/particles.glsl.ts';
 import { ACES_COMPOSITE_FRAG } from './shaders/postprocess.glsl.ts';
 import { DEFAULT_RENDER_SETTINGS } from './types.ts';
 
@@ -85,18 +85,22 @@ describe('the traced star', () => {
 });
 
 /** Run one law of the shader on a row of inputs. */
-async function law(name: string, call: string, width: number) {
-  const source = cut(`float ${name}(`, '\n}');
+async function law(name: string, call: string, width: number, type = 'float') {
+  const source = cut(`${type} ${name}(`, '\n}');
   const probe = `precision highp float;\n${source}}\nin vec2 vUv;\nout vec4 outColor;\nvoid main() { float x = vUv.x; outColor = vec4(${call}); }`;
   const [row] = await renderRows(probe, [{ width, output: 0, uniforms: {} }]);
   return Array.from({ length: width }, (_, i) => ({ x: (i + 0.5) / width, y: row[4 * i] }));
 }
 
 describe('what shades a star', () => {
-  // Source: https://doi.org/10.1093/mnras/81.5.361 (Milne 1921): a grey atmosphere, I(mu) ~ 2 + 3 mu.
-  it('darkens the limb as a grey atmosphere does', async () => {
-    for (const { x, y } of await law('limbDarkening', 'limbDarkening(x)', 16)) {
-      expect(y).toBeCloseTo((2 + 3 * x) / 5, 5);
+  // Source: https://doi.org/10.1007/BF00712494 (Neckel & Labs 1994, measured on the Sun), in the
+  // power-law form of Hestroffer & Magnan 1998 (A&A 333, 338): I(mu)/I(1) = mu^alpha,
+  // alpha = -0.023 + 0.292 / wavelength in micrometres. Down to mu 0.3 the two agree to 0.06.
+  it('darkens the limb as the Sun does, more in blue than in red, so the edge turns orange', async () => {
+    for (const [channel, micrometres] of [['r', 0.61], ['g', 0.55], ['b', 0.465]] as const) {
+      const alpha = -0.023 + 0.292 / micrometres;
+      const curve = await law('limbDarkening', `limbDarkening(x).${channel}`, 64, 'vec3');
+      for (const { x, y } of curve.filter((p) => p.x >= 0.3)) expect(Math.abs(y - x ** alpha)).toBeLessThan(0.06);
     }
   }, 120_000);
 
@@ -111,6 +115,14 @@ describe('what shades a star', () => {
         expect(y).toBeCloseTo(gravity ** beta, 4);
       }
     }
+    // Down to a gravity of 0.3 the law holds exactly; below it the shader eases to a floor.
+    for (const { x, y } of await law('gravityDarkening', 'gravityDarkening(x, 1.7, 9000.0)', 8)) {
+      expect(y).toBeCloseTo((1 - 2 * (1 - 1 / 1.7) * (1.5 * x * x - 0.5)) ** 0.25, 4);
+    }
+    // Past the break-up point the first-order law has no gravity left: no flat cap with a rim.
+    const torn = await law('gravityDarkening', 'gravityDarkening(x, 2.8, 5600.0)', 64);
+    const steps = torn.slice(1).map((p, i) => p.y - torn[i].y);
+    expect(Math.max(...steps.slice(1).map((s, i) => Math.abs(s - steps[i])))).toBeLessThan(0.002);
     const [round] = await law('gravityDarkening', 'gravityDarkening(1.0, 1.0, 9000.0)', 1);
     expect(round.y).toBe(1);
   }, 120_000);
@@ -119,14 +131,17 @@ describe('what shades a star', () => {
 // One parcel of disk gas, 20 from the camera, at the centre of its sprite.
 const PARCEL: Record<string, string> = { vCamDist: '20', vAlive: '1', vWeight: '1', vShift: '1', vTemp: '8000', vStreak: '1,0' };
 
-/** What that parcel adds to a pixel a star in front of it hides in part. */
-async function sprite(share: number) {
+/** What that parcel adds to one screen pixel that lies halfway between two trace texels. */
+async function sprite(left: number, right = left) {
   const probe = PARTICLES_FRAG.replace(/^#version.*\n/, '')
     .replace(/^(?:flat )?in (float|int|vec2|vec3) (\w+);/gm, (_, type, name) => `${type} ${name} = ${type}(${PARCEL[name] ?? '0'});`)
-    .replace('texture(uHorizonDepth, screenUv)', `vec4(10.0, 0.0, 0.0, ${share.toFixed(2)})`)
+    .replace(/^vec2 traceSize\(\).*$/m, 'vec2 traceSize() { return vec2(2.0, 1.0); }')
+    .replace(/^vec4 traceTexel\(ivec2 p\).*$/m,
+      `vec4 traceTexel(ivec2 p) { return vec4(10.0, 0.0, 0.0, p.x < 1 ? ${left.toFixed(2)} : ${right.toFixed(2)}); }`)
     .replaceAll('gl_PointCoord', 'vec2(0.5)');
   const [pixel] = await renderRows(probe, [{ width: 1, output: 0, uniforms: {
     uBhCount: { type: '1i', value: [1] }, uOpacity: { type: '1f', value: [1] },
+    uResolution: { type: '2f', value: [1, 1] },
   } }]);
   return pixel[0];
 }
@@ -137,6 +152,13 @@ describe('what a star hides', () => {
     expect(half).toBeLessThan(0.5 * open);
     expect(half).toBeGreaterThan(0);
     expect(await sprite(1)).toBe(0);
+  }, 120_000);
+
+  // The trace runs below screen resolution: a nearest lookup would draw the edge in its blocks.
+  it('blends the trace texels around a screen pixel, so the edge has no block steps', async () => {
+    const open = await sprite(0);
+    expect(open).toBeGreaterThan(0);
+    expect(await sprite(0, 1) / open).toBeCloseTo(0.5, 2);
   }, 120_000);
 });
 
@@ -149,16 +171,48 @@ async function shown(colours: number[][]) {
       uColour: { type: '3f' as const, value },
       uExposure: { type: '1f' as const, value: [DEFAULT_RENDER_SETTINGS.exposure] },
     } })));
-  return pixels.map(([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b);
+  return pixels.map(([r, g, b]) => ({ r, g, b, light: 0.2126 * r + 0.7152 * g + 0.0722 * b }));
 }
 
 describe('the star on the screen', () => {
-  it('is not clipped to white: the limb is seen darker than the centre', async () => {
+  // A source of light: near white in the middle without clipping, orange and darker at the edge.
+  it('is nearly white at the centre, not clipped, and falls to orange at the limb', async () => {
     const linear = await pixelsOf(0, 1);
-    const radius = WIDTH / 2 - beyond(WIDTH / 2, 1);
+    const radius = -beyond(WIDTH / 2, 1);
     const at = (r: number) => [0, 1, 2].map((c) => linear[4 * Math.round(WIDTH / 2 + r * radius) + c]);
-    const [centre, limb] = await shown([at(0), at(0.95)]);
-    expect(centre).toBeLessThan(0.92);
-    expect(limb / centre).toBeLessThan(0.92);
+    const [centre, limb] = await shown([at(0), at(0.99)]);
+    expect(centre.light).toBeGreaterThan(0.94);
+    expect(Math.max(centre.r, centre.g, centre.b)).toBeLessThan(0.99);
+    expect(limb.light / centre.light).toBeLessThan(0.93);
+    expect(limb.r - limb.b).toBeGreaterThan(0.08);
+  }, 120_000);
+});
+
+/** A star that is drawn as a mesh, as every star is when there are two: its light at each mu. */
+async function meshStar(width: number) {
+  const probe = BODY_FRAG.replace(/^#version.*\n/, '')
+    .replace('in vec2 vUv;\nin vec3 vNormalWorld;', 'in vec2 vUv;\n#define vNormalWorld vec3(sqrt(1.0 - vUv.x * vUv.x), 0.0, vUv.x)')
+    .replace('in vec3 vWorldPos;', 'const vec3 vWorldPos = vec3(0.0);')
+    .replace('in float vCamDist;', 'const float vCamDist = 20.0;')
+    .replace('texture(uHorizonDepth, screenUv)', 'vec4(0.0)');
+  const [pixels] = await renderRows(probe, [{ width, output: 0, uniforms: {
+    uCamPos: { type: '3f', value: [0, 0, 20] }, uResolution: { type: '2f', value: [width, 1] },
+    uIsStar: { type: '1f', value: [1] }, uTempK: { type: '1f', value: [5800] },
+  } }]);
+  return Array.from({ length: width }, (_, i) => [pixels[4 * i], pixels[4 * i + 1], pixels[4 * i + 2]]);
+}
+
+describe('the second star', () => {
+  it('shows on the screen what the traced star shows: same centre, same limb', async () => {
+    const mesh = await meshStar(64);
+    const traced = await pixelsOf(0, 1);
+    const radius = -beyond(WIDTH / 2, 1);
+    const at = (r: number) => [0, 1, 2].map((c) => traced[4 * Math.round(WIDTH / 2 + r * radius) + c]);
+    // At 0.95 of the radius mu is 0.312, which lies between the mesh samples 19 and 20.
+    const edge = mesh[19].map((v, c) => (v + mesh[20][c]) / 2);
+    const [one, two, oneRim, twoRim] = await shown([at(0), mesh[63], at(0.95), edge]);
+    expect(two.light).toBeCloseTo(one.light, 2);
+    expect(twoRim.light).toBeCloseTo(oneRim.light, 2);
+    expect(Math.max(two.r, two.g, two.b)).toBeLessThan(0.99);
   }, 120_000);
 });
