@@ -56,9 +56,9 @@ describe('the veil of glare', () => {
   }, 120_000);
 
   it('does not multiply light that lies in front of a star surface', async () => {
-    // 0.5 of the surface and 1.0 of gas before it: only the surface counts ten times.
+    // 0.5 of the surface and 1.0 of gas before it: only the surface counts a hundred times.
     const out = await pixel(BRIGHT_PASS_FRAG, [['uSource', 'uColour']], { uColour: vec3(1.5), uFlag: vec3(1.5) });
-    expect(out).toBeCloseTo(1.5 + 9 * 0.5, 4);
+    expect(out).toBeCloseTo(1.5 + 99 * 0.5, 4);
   }, 120_000);
 });
 
