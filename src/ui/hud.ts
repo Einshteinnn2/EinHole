@@ -158,7 +158,11 @@ export class HudController {
   }
 
   private bindEvents(): void {
-    this.q('#btn-hide-hud').addEventListener('click', () => this.toggleHud());
+    this.q('#btn-hide-hud').addEventListener('click', (e) => {
+      this.toggleHud();
+      // A click from the keyboard keeps the focus, so Enter goes there and back. A pointer leaves Space to pause.
+      if ((e as MouseEvent).detail === 0) this.q('#btn-hide-hud').focus({ preventScroll: true });
+    });
     this.root.querySelectorAll<HTMLButtonElement>('[data-open]').forEach((button) => {
       button.setAttribute('aria-expanded', 'false');
       button.addEventListener('click', () => {

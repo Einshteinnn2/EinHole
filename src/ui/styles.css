@@ -430,21 +430,12 @@ input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 1.5px s
     left: 50%;
     transform: translateX(-50%);
     width: min(400px, calc(100% - var(--edge-left) - var(--edge-right)));
-    max-height: max(136px, calc(50% - var(--edge-bottom) - var(--dock-height) - 50px));
+    max-height: max(136px, calc(50% - var(--edge-bottom) - var(--dock-stack) - 50px));
   }
 }
 
-/* Where room is short, an open panel takes the place of the time bar. The dock stays: the button
-   that opened a panel closes it. A body card takes the place of the dock.
-   The settings tabs share a row with the close button. */
+/* Where room is short, the settings tabs share a row with the close button. */
 @media (max-width: 760px), (max-height: 500px) {
-  .sheet-open .hud-timebar { display: none; }
-  #hud-root:not(.hud-hidden):has(.hud-inspector:not([hidden])) .hud-bottom-dock { display: none; }
-  #hud-root:has(.hud-inspector:not([hidden])) .hud-timebar { bottom: var(--edge-bottom); }
-  .sheet-open .hud-sheet.sheet-top, .sheet-open .hud-sheet.dock-sheet, .sheet-open .hud-sheet.settings-sheet {
-    bottom: calc(var(--edge-bottom) + var(--dock-height) + 6px);
-  }
-  .hud-sheet.hud-inspector { bottom: calc(var(--edge-bottom) + var(--time-height) + 6px); }
   .settings-sheet:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); }
   .settings-sheet .mode-tabs { grid-area: 1 / 1; }
   .settings-sheet .sheet-header { grid-area: 1 / 2; border-bottom: 1px solid var(--line); }
@@ -455,7 +446,7 @@ input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 1.5px s
 /* A phone on its side: every panel is a column at the right edge, beside the hole. */
 @media (max-height: 500px) {
   .hud-sheet, .sheet-open .hud-sheet.dock-sheet, .sheet-open .hud-sheet.settings-sheet {
-    max-height: calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-height) - 68px);
+    max-height: calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-stack) - 68px);
   }
   .sheet-header { padding-block: 0; }
 }

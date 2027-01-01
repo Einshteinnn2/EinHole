@@ -1,6 +1,6 @@
 import { DEFAULT_MUFFLE, DEFAULT_VOLUME, TRACKS } from './tracks.ts';
 
-/** The built-in playlist: quiet, muffled, silent while the scene is paused. */
+/** The built-in playlist: quiet, muffled. Only the sound controls start and stop it. */
 export class MusicPlayer {
   /** `order` is the turn of every track: the first plays first, then round again. */
   private readonly order: number[];
@@ -21,14 +21,13 @@ export class MusicPlayer {
   onTimeChange: (() => void) | null = null;
   private volume = DEFAULT_VOLUME;
   private wanted = false;
-  private held = false;
   /** Numbers each start and stop, so a superseded play() is not an error. */
   private attempt = 0;
   onStateChange: (() => void) | null = null;
 
-  /** The user turned the music on and the scene does not hold it. */
+  /** The user turned the music on. */
   get on(): boolean {
-    return this.wanted && !this.held;
+    return this.wanted;
   }
 
   private element(): HTMLAudioElement {
@@ -42,14 +41,14 @@ export class MusicPlayer {
       });
       // A pause from outside the page: headphones, a call, the media notification.
       this.audioEl.addEventListener('pause', () => {
-        if (this.audioEl?.paused && !this.audioEl.ended && !this.held) this.wanted = false;
+        if (this.audioEl?.paused && !this.audioEl.ended) this.wanted = false;
         this.onStateChange?.();
       });
-      // And the resume. A paused scene stays silent.
+      // And the resume.
       this.audioEl.addEventListener('play', () => {
         if (!this.audioEl || this.audioEl.paused) return;
-        if (this.held) this.audioEl.pause();
-        else { this.wanted = true; this.active = true; }
+        this.wanted = true;
+        this.active = true;
         this.onStateChange?.();
       });
     }
@@ -117,10 +116,8 @@ export class MusicPlayer {
       this.mediaNode.connect(this.filter).connect(this.gain).connect(this.analyser).connect(ctx.destination);
       this.setVolume(this.volume);
     }
-    // A start by hand overrides a paused scene.
     const attempt = ++this.attempt;
     this.wanted = true;
-    this.held = false;
     // Both calls must start inside the user's gesture, so nothing is awaited between.
     const resumed = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve();
     const playing = el.play();
@@ -129,23 +126,12 @@ export class MusicPlayer {
       await Promise.all([resumed, playing]);
     } catch (error) {
       // Our own pause() cancels a song that is still loading: not a failure.
-      if (attempt !== this.attempt || this.held) return;
+      if (attempt !== this.attempt) return;
       this.wanted = false;
       this.onStateChange?.();
       throw error;
     }
     if (attempt === this.attempt) this.active = true;
-  }
-
-  /** Silence while the scene is paused; the music returns with it. */
-  hold(held: boolean): void {
-    this.held = held;
-    if (this.wanted && this.audioEl) {
-      if (held) this.audioEl.pause();
-      // Refused only if held or stopped again meanwhile.
-      else void this.audioEl.play().then(() => { this.active = this.wanted; }, () => {});
-    }
-    this.onStateChange?.();
   }
 
   stop(): void {

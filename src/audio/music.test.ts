@@ -94,31 +94,6 @@ describe('music with the scene', () => {
     expect(end(6)).toEqual([7, 1, 2, 5, 4, 6]);
   });
 
-  it('goes quiet while the scene is paused and returns with it', async () => {
-    await music.start();
-    music.hold(true);
-    expect(FakeAudio.last.paused).toBe(true);
-    expect(music.on).toBe(false);
-    music.hold(false);
-    expect(FakeAudio.last.paused).toBe(false);
-  });
-
-  it('stays off after the user turned it off', async () => {
-    await music.start();
-    music.stop();
-    music.hold(true);
-    music.hold(false);
-    expect(FakeAudio.last.paused).toBe(true);
-    expect(music.on).toBe(false);
-  });
-
-  it('can be turned on by hand while the scene is paused', async () => {
-    music.hold(true);
-    await music.start();
-    expect(music.on).toBe(true);
-    expect(FakeAudio.last.paused).toBe(false);
-  });
-
   it('can be turned off while the song is still loading', async () => {
     FakeAudio.slow = true;
     const loading = music.start();
@@ -127,16 +102,6 @@ describe('music with the scene', () => {
     await expect(loading).resolves.toBeUndefined();
     expect(music.on).toBe(false);
     expect(FakeAudio.last.paused).toBe(true);
-  });
-
-  it('pausing the scene during loading is no failure', async () => {
-    FakeAudio.slow = true;
-    const loading = music.start();
-    music.hold(true);
-    await expect(loading).resolves.toBeUndefined();
-    FakeAudio.slow = false;
-    music.hold(false);
-    expect(FakeAudio.last.paused).toBe(false);
   });
 
   it('seeks only inside a track whose length is known', async () => {
@@ -172,10 +137,5 @@ describe('music with the scene', () => {
     void FakeAudio.last.play();
     FakeAudio.last.dispatchEvent(new Event('play'));
     expect(music.on).toBe(true);
-    music.hold(true);
-    expect(FakeAudio.last.paused).toBe(true);
-    void FakeAudio.last.play();
-    FakeAudio.last.dispatchEvent(new Event('play'));
-    expect(FakeAudio.last.paused).toBe(true);
   });
 });

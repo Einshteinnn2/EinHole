@@ -120,7 +120,7 @@ class EinHoleApp {
         onSelectScene: (id) => this.loadScene(id),
         onResetScene: () => this.loadScene(this.currentSceneId),
         onTogglePause: () => {
-          this.setScenePaused(!this.paused);
+          this.paused = !this.paused;
           return this.paused;
         },
         onParticleCountChange: (count) => {
@@ -150,7 +150,7 @@ class EinHoleApp {
     // A gesture on the sound control itself is left to that control.
     const startMusic = (event: Event) => {
       if (event.target instanceof Element && event.target.closest('[data-sound]')) return;
-      if (this.soundChosen || this.paused) return;
+      if (this.soundChosen) return;
       // A key that is no user gesture leaves play() rejected: try again next time.
       void this.hud.startMusic().then((playing) => { if (playing) this.soundChosen = true; });
     };
@@ -214,12 +214,6 @@ class EinHoleApp {
 
     this.lastTimestamp = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
-  }
-
-  /** The music belongs to the scene: it stops and resumes with it. */
-  private setScenePaused(paused: boolean): void {
-    this.paused = paused;
-    this.music.hold(paused);
   }
 
   private loadScene(id: ScenePresetId): void {
