@@ -1,3 +1,4 @@
+import { DEFAULT_PHYSICS_CONFIG } from '../../physics/types.ts';
 /**
  * Gas as a pressure medium. Parcels carry their own velocity and feel the holes
  * directly (Paczyński-Wiita, the force law of the CPU engine). A grid measures
@@ -164,6 +165,14 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
 }`;
 
 /** Parcels as short streaks along their motion, summed in linear light. */
+/** Doppler factor of gas with velocity beta (in c), seen along `sight`, faded in by strength. */
+export const SEEN_SHIFT = /* wgsl */ `
+fn seenShift(beta: vec3f, sight: vec3f, strength: f32) -> f32 {
+  let beta2 = min(dot(beta, beta), 0.45);
+  let doppler = mix(1.0, sqrt(1.0 - beta2) / (1.0 - clamp(dot(beta, sight), -0.67, 0.67)), strength);
+  return clamp(doppler, 0.6, 1.25);
+}`;
+
 export const DRAW = /* wgsl */ `
 struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
 struct View {
@@ -171,7 +180,7 @@ struct View {
   camera: vec4f,              // position, hole count
   holes: array<vec4f, 4>,     // position, Schwarzschild radius
   size: vec4f,                // half width in NDC (x, y), brightness, aspect
-  extra: vec4f,               // typical parcels per node, occluder count
+  extra: vec4f,               // parcels per node, occluder count, disk temperature, Doppler strength
   occluders: array<vec4f, 8>, // shadows, stars, planets: position, radius
 }
 @group(0) @binding(0) var<storage, read> parcels: array<Parcel>;
@@ -199,6 +208,8 @@ fn lensed(world: vec3f) -> vec3f {
   }
   return result;
 }
+
+${SEEN_SHIFT}
 
 @vertex fn vs(@builtin(vertex_index) k: u32, @builtin(instance_index) n: u32) -> Out {
   var out: Out;
@@ -228,11 +239,12 @@ fn lensed(world: vec3f) -> vec3f {
   out.at = vec4f(clip.xy / clip.w + offset, 0.5, 1.0);
   out.uv = corner;
   // Hotter and brighter where it moves fast, near the holes.
-  let heat = clamp((length(p.vel) - 0.5) / 2.2, 0.0, 1.0);
+  let shift = seenShift(p.vel / ${DEFAULT_PHYSICS_CONFIG.c}.0, normalize(view.camera.xyz - p.pos), view.extra.w);
+  let heat = clamp((length(p.vel) - 0.5) / 2.2 * view.extra.z * shift, 0.0, 1.0);
   let cool = mix(vec3f(0.75, 0.30, 0.12), vec3f(1.0, 0.62, 0.28), clamp(heat * 2.0, 0.0, 1.0));
   let color = mix(cool, vec3f(0.72, 0.82, 1.0), clamp(heat * 2.0 - 1.0, 0.0, 1.0));
   // Spread the parcel's light over its streak.
-  out.color = color * view.size.z * (0.5 + heat) * (width / reach);
+  out.color = color * view.size.z * (0.5 + heat) * (width / reach) * shift * shift * shift;
   // Hot gas radiates with the square of its density.
   let node = clamp(vec3i(round(p.pos + vec3f(${GRID[0] / 2}, ${GRID[1] / 2}, ${GRID[2] / 2}))), vec3i(0),
     vec3i(${GRID[0] - 1}, ${GRID[1] - 1}, ${GRID[2] - 1}));
