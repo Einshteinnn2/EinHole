@@ -457,9 +457,9 @@ void main() {
 
   if (uIsStar > 0.5) {
     // The law of the traced star, at rest: granules are far below a pixel, so no grain.
-    // 1.3 / 1.4 is the beaming response of the traced star at rest.
-    vec3 col = blackbodyRGB(uTempK) * limbDarkening(ndotv) * (STAR_EXPOSURE * 1.3 / 1.4);
-    outColor = vec4(col, 1.0);
+    vec3 col = starSurface(blackbodyRGB(uTempK) * limbDarkening(ndotv) * STAR_CENTRE);
+    // Alpha is the surface's light, for the glare (postprocess.glsl.ts).
+    outColor = vec4(col, max(col.r, max(col.g, col.b)));
   } else {
     // A planet only reflects: disk and star light by Lambert's law, so day and night
     // follow the sources. The faint white fill is the light of the star field,
