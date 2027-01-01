@@ -11,11 +11,12 @@ import { GpuGas } from './gpuGas.ts';
 import { GAS_STRIDE } from './seed.ts';
 
 /** A card that only keeps the view uniform. */
-async function card() {
+async function card(scale?: number) {
   let view = new Float32Array();
+  let vertices = 0;
   const noop = () => {};
   const pipeline = async () => ({ getBindGroupLayout: noop });
-  const pass = { setPipeline: noop, setBindGroup: noop, draw: noop, end: noop };
+  const pass = { setPipeline: noop, setBindGroup: noop, draw: (n: number) => void (vertices ||= n), end: noop };
   const device = {
     createBuffer: () => ({ destroy: noop }), createBindGroup: () => ({}), createShaderModule: noop,
     createTexture: () => ({ createView: noop, destroy: noop }),
@@ -33,10 +34,10 @@ async function card() {
     getPreferredCanvasFormat: () => 'bgra8unorm',
   } });
   const canvas = {
-    clientWidth: 390, clientHeight: 844,
+    width: 0, height: 0, clientWidth: 390, clientHeight: 844,
     getContext: () => ({ configure: noop, getCurrentTexture: () => ({ createView: noop }) }),
   };
-  const gas = (await GpuGas.create(canvas as unknown as HTMLCanvasElement))!;
+  const gas = (await GpuGas.create(canvas as unknown as HTMLCanvasElement, scale))!;
   /** Half height of a point and the light factor of one parcel, as the shader gets them. */
   return (count: number) => {
     gas.load(new Float32Array(count * GAS_STRIDE));
@@ -44,7 +45,7 @@ async function card() {
       viewProjection: new Matrix4().elements, camera: new Vector3(), size: 1, brightness: 1,
       temperature: 0, doppler: 0, occluders: [],
     }, []);
-    return { size: view[37], light: view[38] };
+    return { size: view[37], light: view[38], pixels: [canvas.width, canvas.height], vertices };
   };
 }
 
@@ -61,6 +62,15 @@ describe('drawn point and the number of parcels', () => {
       // The light of one parcel grows as the square of its width.
       expect((count * light * size ** 2) / (100_000 * full.light * full.size ** 2)).toBeCloseTo(1, 4);
     }
+  });
+
+  it('a smaller drawing buffer keeps the point on the screen and fills a quarter of the pixels', async () => {
+    const full = (await card())(100_000), half = (await card(0.5))(100_000);
+    expect(half.pixels).toEqual([195, 422]);
+    // Size on the screen and light of one parcel do not depend on the buffer.
+    expect([half.size, half.light]).toEqual([full.size, full.light]);
+    // One quad from four corners, not two triangles from six.
+    expect(half.vertices).toBe(4);
   });
 
   it('more parcels than the full count keep the full point', async () => {

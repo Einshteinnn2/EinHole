@@ -398,7 +398,7 @@ ${SEEN_SHIFT}
     let q = distance(p.pos, view.holes[i].xyz) / view.holes[i].w;
     out.color *= smoothstep(1.2, 4.0, q);
   }
-  let corner = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[k];
+  let corner = array<vec2f, 4>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, 1))[k];
   let offset = (along * corner.x * reach + across * corner.y * width) / aspect;
   out.at = vec4f(clip.xy / clip.w + offset, 0.5, 1.0);
   out.uv = corner;

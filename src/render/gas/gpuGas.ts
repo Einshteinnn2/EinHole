@@ -71,6 +71,7 @@ export class GpuGas {
     private readonly tonemap: GPURenderPipeline,
     private readonly push: GPUComputePipeline,
     private readonly canvas: HTMLCanvasElement | null,
+    private readonly scale: number,
   ) {
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
     this.params = buffer(PARAMS_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
@@ -87,7 +88,7 @@ export class GpuGas {
   }
 
   /** Null where WebGPU is missing or refuses the shaders. */
-  static async create(canvas: HTMLCanvasElement | null = null): Promise<GpuGas | null> {
+  static async create(canvas: HTMLCanvasElement | null = null, scale = 1): Promise<GpuGas | null> {
     try {
       const adapter = await navigator.gpu?.requestAdapter();
       if (!adapter) return null;
@@ -101,6 +102,7 @@ export class GpuGas {
       const draw = await device.createRenderPipelineAsync({
         layout: 'auto',
         vertex: { module: drawModule },
+        primitive: { topology: 'triangle-strip' },
         fragment: { module: drawModule, targets: [{ format: 'rgba16float', blend: { color: add, alpha: add } }] },
       });
       const tone = module(TONEMAP);
@@ -109,7 +111,7 @@ export class GpuGas {
         vertex: { module: tone },
         fragment: { module: tone, targets: [{ format: navigator.gpu.getPreferredCanvasFormat() }] },
       });
-      const gas = new GpuGas(device, compute, draw, tonemap, push, canvas);
+      const gas = new GpuGas(device, compute, draw, tonemap, push, canvas, scale);
       // Without a surface to draw on, the old gas has to stay.
       if (!canvas || gas.context) return gas;
       gas.destroy();
@@ -219,11 +221,12 @@ export class GpuGas {
     this.device.queue.submit([encoder.finish()]);
   }
 
-  /** Draw on the canvas, at its CSS size: soft on a phone and cheap to fill. */
+  /** Draw on the canvas at `scale` of its CSS size; the browser stretches it back. */
   render(view: GasView, holes: readonly GasHole[]): void {
     const canvas = this.canvas;
     if (!canvas || !this.context || !this.drawGroup) return;
-    const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
+    const shownWidth = Math.max(1, canvas.clientWidth), shownHeight = Math.max(1, canvas.clientHeight);
+    const width = Math.ceil(shownWidth * this.scale), height = Math.ceil(shownHeight * this.scale);
     if (!this.light || canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
@@ -244,7 +247,8 @@ export class GpuGas {
     // Fewer parcels than the full count: wider points over the same screen area (Price 2007, nu = 2).
     const smoothing = Math.sqrt(FULL / Math.min(FULL, Math.max(FEWEST, this.count)));
     const half = 1.6 * view.size * smoothing;
-    f.set([(2 * half) / width, (2 * half) / height, 45000 * view.brightness / this.count / smoothing ** 2, width / height], 36);
+    f.set([(2 * half) / shownWidth, (2 * half) / shownHeight, 45000 * view.brightness / this.count / smoothing ** 2,
+      shownWidth / shownHeight], 36);
     f[40] = 40;
     f[41] = Math.min(8, view.occluders.length);
     f[42] = view.temperature;
@@ -258,7 +262,7 @@ export class GpuGas {
     const gas = encoder.beginRenderPass(attachment(this.light.createView()));
     gas.setPipeline(this.draw);
     gas.setBindGroup(0, this.drawGroup);
-    gas.draw(6, this.count);
+    gas.draw(4, this.count);
     gas.end();
     const out = encoder.beginRenderPass(attachment(this.context.getCurrentTexture().createView()));
     out.setPipeline(this.tonemap);
