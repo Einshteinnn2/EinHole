@@ -1,4 +1,4 @@
-import { DEFAULT_PHYSICS_CONFIG, MAX_MASSIVE_BODIES, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
+import { DEFAULT_PHYSICS_CONFIG, DISK_ASPECT, MAX_MASSIVE_BODIES, PAIR_DISK_ASPECT, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
 import { FULL } from './seed.ts';
 /**
  * Gas as a pressure medium. Parcels carry their own velocity and feel every body
@@ -14,6 +14,8 @@ const SCALE = 8192;
 export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 16;
 
 const COMMON = /* wgsl */ `
+// Sound speed squared of the gas of a lone hole.
+const CS2 = 0.0625;
 const GRID = vec3i(${GRID[0]}, ${GRID[1]}, ${GRID[2]});
 const ORIGIN = vec3f(${-GRID[0] / 2}, ${-GRID[1] / 2}, ${-GRID[2] / 2});
 const SCALE = ${SCALE}.0;
@@ -83,13 +85,12 @@ export const FIELD = COMMON + /* wgsl */ `
   field[id.x] = vec4f(v, m * params.norm);
 }`;
 
-/** Pressure potential: cs² ln(ρ + ρ0), raised where the flow converges. */
+/** Per node: ln(ρ + ρ0) for the pressure, and the extra pressure where the flow converges. */
 export const POTENTIAL = COMMON + /* wgsl */ `
-override CS2: f32 = 0.0625;
 override REST: f32 = 4.0;
 override VISCOSITY: f32 = 1.5;
 @group(0) @binding(0) var<storage, read> field: array<vec4f>;
-@group(0) @binding(1) var<storage, read_write> potential: array<f32>;
+@group(0) @binding(1) var<storage, read_write> potential: array<vec2f>;
 fn at(c: vec3i, fallback: vec3f) -> vec3f {
   let n = field[nodeIndex(clamp(c, vec3i(0), GRID - 1))];
   return select(fallback, n.xyz, n.w > 2.0);
@@ -105,13 +106,13 @@ fn at(c: vec3i, fallback: vec3f) -> vec3f {
       + at(c + vec3i(0, 1, 0), n.xyz).y - at(c - vec3i(0, 1, 0), n.xyz).y
       + at(c + vec3i(0, 0, 1), n.xyz).z - at(c - vec3i(0, 0, 1), n.xyz).z);
   }
-  potential[id.x] = CS2 * log(n.w + REST) - VISCOSITY * min(div, 0.0);
+  potential[id.x] = vec2f(log(n.w + REST), -VISCOSITY * min(div, 0.0));
 }`;
 
 /** Gas force from the grid, then the gravity of all bodies in short substeps. */
 export const MOVE = COMMON + /* wgsl */ `
 struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
-@group(0) @binding(0) var<storage, read> potential: array<f32>;
+@group(0) @binding(0) var<storage, read> potential: array<vec2f>;
 @group(0) @binding(1) var<storage, read_write> parcels: array<Parcel>;
 @group(0) @binding(2) var<uniform> params: Params;
 @group(0) @binding(3) var<storage, read_write> due: atomic<i32>; // parcels the donor returns this step
@@ -169,6 +170,19 @@ fn ringGas(id: u32) -> Parcel {
     }
     return;
   }
+  // Sound speed squared. The disks of a pair are thin and cold: cs² = (H/r)² Σ M/r,
+  // the locally isothermal law; its own gradient pushes too.
+  var cs2 = CS2;
+  var warmth = vec3f(0.0);
+  if (params.holeCount > 1u) {
+    cs2 = 0.0;
+    for (var j = 0u; j < params.holeCount; j++) {
+      let d = p.pos - params.holes[j].xyz;
+      let r = max(length(d), 2.0 * params.motion[j].w);
+      cs2 += ${PAIR_DISK_ASPECT ** 2} * params.holes[j].w / r;
+      warmth += ${PAIR_DISK_ASPECT ** 2} * params.holes[j].w * d / (r * r * r);
+    }
+  }
   var gas = vec3f(0.0);
   let local = p.pos - ORIGIN;
   let base = vec3i(floor(local));
@@ -178,10 +192,10 @@ fn ringGas(id: u32) -> Parcel {
       let o = vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
       let w = select(1.0 - f, f, o == vec3i(1));
       let slope = select(vec3f(-1.0), vec3f(1.0), o == vec3i(1));
-      gas -= potential[nodeIndex(base + o)] * slope * vec3f(w.y * w.z, w.x * w.z, w.x * w.y);
+      gas -= dot(potential[nodeIndex(base + o)], vec2f(cs2, 1.0)) * slope * vec3f(w.y * w.z, w.x * w.z, w.x * w.y);
     }
   }
-  gas *= params.pressure;
+  gas = (gas + warmth) * params.pressure;
   let h = params.dt / f32(params.substeps);
   var eater = 0u;
   var landed = false;
@@ -229,8 +243,9 @@ fn ringGas(id: u32) -> Parcel {
       if (bound) {
         let v = p.vel - params.motion[owner].xyz;
         let tangent = v - out * (dot(v, out) / (r * r));
-        // 0.09 is the disk aspect (H/r)².
-        p.vel -= min(0.02, 0.75 * params.viscosity * 0.09 * length(tangent) * h / r) * tangent;
+        // (H/r)²: the disks of a pair are thinner than a single disk (check-gas.mjs).
+        let aspect2 = select(${DISK_ASPECT ** 2}, ${PAIR_DISK_ASPECT ** 2}, params.holeCount > 1u);
+        p.vel -= min(0.02, 0.75 * params.viscosity * aspect2 * length(tangent) * h / r) * tangent;
       }
     }
     p.vel += h * accel;
