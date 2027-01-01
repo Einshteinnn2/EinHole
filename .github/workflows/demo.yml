@@ -22,15 +22,20 @@ env:
   PLAYWRIGHT_BROWSERS_PATH: '0'
 
 jobs:
-  verify:
-    name: Verify demo
+  build:
+    name: Build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read # find the build that the pull request already verified
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      run: ${{ steps.scope.outputs.run }}
+      tree: ${{ steps.scope.outputs.tree }}
+      checks: ${{ steps.scope.outputs.checks }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0 # check-laws.mjs compares the change with main
@@ -53,7 +58,9 @@ jobs:
           fi
           echo "Checks: $mode ${run:+(verified in run $run)}"
           printf 'mode=%s\nrun=%s\ntree=%s\n' "$mode" "$run" "$tree" >>"$GITHUB_OUTPUT"
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+          # Every check:* script of package.json runs, so a new one cannot be forgotten here.
+          jq -c '"checks=" + ([.scripts | keys[] | select(startswith("check:"))] | tojson)' -r package.json >>"$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.scope.outputs.mode != 'reuse'
         with:
           node-version-file: .nvmrc
@@ -62,30 +69,89 @@ jobs:
         if: steps.scope.outputs.mode != 'reuse'
       - run: npm run lint
         if: steps.scope.outputs.mode == 'docs'
-      - run: npx --no-install playwright install-deps chromium
+      - run: npm run build
         if: steps.scope.outputs.mode == 'full'
-      - run: npm run gate
-        if: steps.scope.outputs.mode == 'full'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: steps.scope.outputs.mode == 'reuse'
-        with:
-          name: dist-${{ steps.scope.outputs.tree }}
-          path: dist
-          run-id: ${{ steps.scope.outputs.run }}
-          github-token: ${{ github.token }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.event_name == 'pull_request' && steps.scope.outputs.mode == 'full'
+        if: steps.scope.outputs.mode == 'full'
         with:
-          name: dist-${{ steps.scope.outputs.tree }}
+          name: build
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  check:
+    name: ${{ matrix.check }}
+    needs: build
+    if: needs.build.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        check: ${{ fromJSON(needs.build.outputs.checks) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # check-laws.mjs compares the change with main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps --only-shell chromium
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: build
+          path: dist
+      - run: npm run ${{ matrix.check }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always() && hashFiles('shots/**') != ''
+        with:
+          name: shots-${{ strategy.job-index }}
+          path: shots/
+          overwrite: true
+
+  verify:
+    name: Verify demo
+    needs: [build, check]
+    if: always() # a skipped required check would count as passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    env:
+      MODE: ${{ needs.build.outputs.mode }}
+    steps:
+      - name: Require every check
+        env:
+          BUILD: ${{ needs.build.result }}
+          CHECK: ${{ needs.check.result }}
+        run: |
+          echo "mode=$MODE build=$BUILD check=$CHECK"
+          [[ "$BUILD" == success ]]
+          [[ "$CHECK" == success || ( "$CHECK" == skipped && "$MODE" =~ ^(docs|reuse)$ ) ]]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: env.MODE == 'full'
+        with:
+          name: build
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: env.MODE == 'reuse'
+        with:
+          name: dist-${{ needs.build.outputs.tree }}
+          path: dist
+          run-id: ${{ needs.build.outputs.run }}
+          github-token: ${{ github.token }}
+      # Its existence means: these files passed every check.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'pull_request' && env.MODE == 'full'
+        with:
+          name: dist-${{ needs.build.outputs.tree }}
           path: dist/
           if-no-files-found: error
           retention-days: 3
-          overwrite: true
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always() && steps.scope.outputs.mode == 'full'
-        with:
-          name: shots
-          path: shots/
           overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.event_name == 'push'
@@ -97,8 +163,9 @@ jobs:
 
   deploy:
     name: Deploy demo
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: verify
+    # Without a status function a skipped check job, as in reuse mode, would skip the deploy too.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -108,10 +175,10 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
