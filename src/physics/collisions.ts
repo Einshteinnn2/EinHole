@@ -15,8 +15,13 @@ const STRIDE = 22;
 const SELF = 8 / 27;
 /** γ − 1 of a monatomic gas. */
 const ADIABAT = 2 / 3;
-/** Seconds in which squeezed gas radiates the extra heat away. */
+/** Seconds in which squeezed gas radiates the extra heat away, far from any body. */
 const COOLING = 5;
+/** Near a body the cooling time is BETA / Ω (Gammie 2001): shear renews the estimate's noise there. */
+const BETA = 0.05;
+
+/** The part of a body that sets the orbital frequency around it. */
+export interface Attractor { posX: number; posY: number; posZ: number; mass: number; active: boolean }
 
 /** Numbers the grid points it is asked about from 0: an open hash on three integers. */
 class KeyTable {
@@ -100,9 +105,9 @@ export class GasCollisions {
    * cloud-in-cell estimate; the parcel's own share is replaced by its mean, so a
    * lone parcel does not flicker as it crosses cells.
    */
-  compress(p: ParticlePool, dt: number): void {
+  compress(p: ParticlePool, dt: number, bodies: readonly Attractor[] = [], G = 1): void {
     this.deposit(p);
-    this.heat(p, dt);
+    this.heat(p, dt, bodies, G);
   }
 
   /** First half of `compress`: the mass grid, apart so the engine can spread the cost. */
@@ -153,11 +158,10 @@ export class GasCollisions {
    * Second half: heat from the change of density. A slot refilled since `deposit`
    * is not in the grid (density −1) and waits for the next pass.
    */
-  heat(p: ParticlePool, dt: number): void {
-    const { flags, mass, density, compression, squeeze } = p;
+  heat(p: ParticlePool, dt: number, bodies: readonly Attractor[] = [], G = 1): void {
+    const { flags, posX, posY, posZ, mass, density, compression, squeeze } = p;
     const { cubeOfParcel, weight, cubeNode, nodeMass, nodeHeat } = this;
     const inGrid = (i: number) => flags[i] & PARTICLE_FLAG_ALIVE && density[i] >= 0 && cubeOfParcel[i] >= 0;
-    const kept = Math.exp(-dt / COOLING);
     for (let i = 0; i < p.count; i++) {
       if (!inGrid(i)) continue;
       const cube = cubeOfParcel[i];
@@ -171,6 +175,12 @@ export class GasCollisions {
       let factor = compression[i];
       if (density[i] > 0 && rho > 0) factor *= (rho / density[i]) ** ADIABAT;
       density[i] = rho;
+      let pull = 0;
+      for (const b of bodies) {
+        const d2 = (posX[i] - b.posX) ** 2 + (posY[i] - b.posY) ** 2 + (posZ[i] - b.posZ) ** 2;
+        if (b.active) pull = Math.max(pull, b.mass / (d2 * Math.sqrt(d2)));
+      }
+      const kept = Math.exp(-dt * Math.max(1 / COOLING, Math.sqrt(G * pull) / BETA));
       compression[i] = 1 + (Math.min(8, Math.max(0.25, factor)) - 1) * kept;
       for (let c = 0; c < 8; c++) nodeHeat[cubeNode[8 * cube + c]] += weight[8 * i + c] * mass[i] * compression[i];
     }
