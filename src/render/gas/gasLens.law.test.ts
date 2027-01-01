@@ -28,6 +28,8 @@ const ANGLES: [r: number, psiDegrees: number, angle: number][] = [
 const VIEWER = 20_000;
 
 const lensed = DRAW.slice(DRAW.indexOf('fn lensed('), DRAW.indexOf('\n}', DRAW.indexOf('fn lensed(')) + 2);
+/** A star or a planet hides gas where it is seen, by the same law. A shadow stays put. */
+const occluder = DRAW.slice(DRAW.indexOf('fn occluder('), DRAW.indexOf('\n}', DRAW.indexOf('fn occluder(')) + 2);
 const probe = `
 struct View { viewProj: mat4x4f, camera: vec4f, holes: array<vec4f, 4>, size: vec4f, extra: vec4f, occluders: array<vec4f, 8> }
 @group(0) @binding(0) var<uniform> view: View;
@@ -36,6 +38,8 @@ ${lensed}
 @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3u) {
   points[id.x] = vec4f(lensed(points[id.x].xyz), 1.0);
 }`;
+const occluderProbe = probe.replace('vec4f(lensed(points[id.x].xyz), 1.0)', 'vec4f(occluder(id.x), 1.0)')
+  .replace(lensed, `${lensed}\n${occluder}`);
 
 test('a parcel of the gas layer appears where the geodesic says', async () => {
   const server = await createServer({ logLevel: 'error', server: { port: 0 } });
@@ -48,7 +52,7 @@ test('a parcel of the gas layer appears where the geodesic says', async () => {
     const page = await browser.newPage();
     await page.goto(new URL('/scripts/gas-check.html', server.resolvedUrls!.local[0]).href);
     // The parcels of the cases, and where the shader shows them to a viewer on the z axis.
-    const show = (cases: typeof GEODESIC, viewer: number, second = [0, 0, 0, 0]) => page.evaluate(async ({ code, data, viewer, second }) => {
+    const show = (cases: typeof GEODESIC, viewer: number, second = [0, 0, 0, 0], code = probe, occluders: number[] = []) => page.evaluate(async ({ code, data, viewer, second, occluders }) => {
       const device = await (await navigator.gpu.requestAdapter())!.requestDevice();
       const pipeline = await device.createComputePipelineAsync({
         layout: 'auto', compute: { module: device.createShaderModule({ code }), entryPoint: 'main' },
@@ -58,6 +62,7 @@ test('a parcel of the gas layer appears where the geodesic says', async () => {
       view.set([0, 0, viewer, second[3] ? 2 : 1], 16);
       view.set([0, 0, 0, 1], 20);
       view.set(second, 24);
+      view.set(occluders, 44);
       const uniform = device.createBuffer({ size: view.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       device.queue.writeBuffer(uniform, 0, view);
       const size = data.length * 4;
@@ -78,7 +83,7 @@ test('a parcel of the gas layer appears where the geodesic says', async () => {
       await read.mapAsync(GPUMapMode.READ);
       return Array.from(new Float32Array(read.getMappedRange()));
     }, {
-      code: probe, viewer, second,
+      code, viewer, second, occluders,
       data: cases.flatMap(([r, psi]) => {
         const a = (psi * Math.PI) / 180;
         // At 180 degrees a hair off the axis, so that the side of the image is defined.
@@ -96,6 +101,13 @@ test('a parcel of the gas layer appears where the geodesic says', async () => {
     hold(GEODESIC, impact(await show(GEODESIC, VIEWER)), 0.02);
     hold(ALIGNED, impact(await show(ALIGNED, VIEWER)), 0.09);
     hold(ANGLES, await show(ANGLES, NEAR), 0.02);
+    // The first occluder is the shadow of the one hole, the second a body behind that hole.
+    const star = GEODESIC.find(([r, psi]) => r === 6 && psi === 165)!;
+    const a = (star[1] * Math.PI) / 180;
+    const seen = impact(await show([star, star], VIEWER, [0, 0, 0, 0], occluderProbe,
+      [0, 0, 0, 2.6, star[0] * Math.sin(a), 0, star[0] * Math.cos(a), 1]));
+    expect(seen[0]).toBeCloseTo(0, 6);
+    expect(Math.abs(seen[1] / star[2] - 1)).toBeLessThan(0.02);
     // A second hole with almost no mass changes nothing, also for a parcel right behind it.
     const alone = await show(ALIGNED, VIEWER);
     const beside = await show(ALIGNED, VIEWER, [0, 0, 50, 1e-6]);

@@ -60,7 +60,7 @@ export async function renderRows(frag: string, jobs: { uniforms: Uniforms; width
           Math.min(anisotropy, gl.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
       }
       gl.activeTexture(gl.TEXTURE0);
-      gl.uniform1i(gl.getUniformLocation(program, 'uMap'), 3);
+      for (const name of ['uMap', 'uPlanetMap0', 'uPlanetMap1']) gl.uniform1i(gl.getUniformLocation(program, name), 3);
       return jobs.map(({ uniforms, width, output }) => {
         for (const [name, { type, value }] of Object.entries(uniforms)) {
           const at = gl.getUniformLocation(program, name);
