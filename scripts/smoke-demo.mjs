@@ -3,7 +3,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { chromium, devices } from 'playwright';
 import { preview } from 'vite';
 
-// Usage: node scripts/smoke-demo.mjs [URL] [--only=desktop|phone]. Without a URL it serves dist/ itself.
+// Usage: node scripts/smoke-demo.mjs [URL] [--only=desktop|phone|settings]. Without a URL it serves dist/ itself.
 const only = process.argv.find((arg) => arg.startsWith('--only='))?.slice('--only='.length);
 const target = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
 const server = target
@@ -17,6 +17,8 @@ const profiles = {
   desktop: { viewport: { width: 960, height: 540 }, deviceScaleFactor },
   phone: { ...devices['iPhone 15'], deviceScaleFactor },
 };
+// Its own part, on the local build only: software WebGL takes long over every picture.
+if (server) profiles.settings = { viewport: { width: 640, height: 400 }, deviceScaleFactor };
 await mkdir('shots', { recursive: true });
 const expectedHtml = await readFile('dist/index.html');
 const browser = await chromium.launch({
@@ -77,6 +79,75 @@ try {
       return gl && !gl.isContextLost();
     }), 'Demo has no live WebGL 2 context');
 
+    // Every setting of the scene reaches it: on a paused scene the picture changes, or the
+    // saved preset, which is read from the engine, does.
+    if (name === 'settings') {
+      await page.locator('#btn-pause').click();
+      await page.locator('[data-open="settings"]').click();
+      await page.locator('[data-panel-mode="advanced"]').click();
+      // Without a value: the far end of the slider, or the other state of the box. Returns the old value.
+      const set = (id, value) => page.evaluate(([id, value]) => {
+        const input = document.getElementById(`ctl-${id}`);
+        const box = input.type === 'checkbox';
+        const old = box ? input.checked : input.value;
+        if (box) input.checked = value ?? !old;
+        else input.value = value ?? (old - input.min > (input.max - input.min) / 2 ? input.min : input.max);
+        input.dispatchEvent(new Event(box ? 'change' : 'input', { bubbles: true }));
+        if (id === 'pcount') input.dispatchEvent(new Event('change', { bubbles: true }));
+        return old;
+      }, [id, value]);
+      const changes = async (id, read, what) => {
+        const before = await read();
+        const old = await set(id);
+        assert.notEqual(await read(), before, `${id} does not ${what}`);
+        await set(id, old);
+      };
+      const saved = () => page.evaluate(() => {
+        document.getElementById('btn-preset-save').click();
+        const { name, ...preset } = Object.values(JSON.parse(localStorage.getItem('einhole_user_presets_v1'))).at(-1);
+        localStorage.clear();
+        return JSON.stringify(preset);
+      });
+      assert(await page.locator('[data-basic] #ctl-tidal').count(), 'Break-up of bodies is not on the basic tab');
+      for (const id of ['timescale', 'g', 'pw', 'feed', 'tidal', 'gw', 'visc', 'pcount']) await changes(id, saved, 'reach the scene');
+      // The lightest scene: every picture below is drawn faster.
+      await set('pcount', '2000');
+      await set('detail', '0.5');
+      // Auto resolution would redraw on its own.
+      await set('drs', false);
+      await page.keyboard.press('Escape');
+      // After two frames: a slow renderer otherwise hands out the frame from before the change.
+      const shot = async () => {
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        return (await page.screenshot({ clip: { x: 0, y: 60, width: 640, height: 260 }, timeout: 90_000 })).toString('base64');
+      };
+      // The camera may still be gliding: take the picture once two in a row agree.
+      const picture = async () => {
+        let last = await shot();
+        for (let i = 0; i < 20; i++) {
+          await page.waitForTimeout(300);
+          const next = await shot();
+          if (next === last) return next;
+          last = next;
+        }
+        assert.fail('A paused scene does not stand still');
+      };
+      for (const id of ['detail', 'density', 'temp', 'doppler', 'bloom', 'nebula', 'stars', 'fov', 'mass']) {
+        await changes(id, picture, 'change the picture');
+      }
+      // A scene without a black hole keeps its settings in place, off, with the reason.
+      await page.locator('[data-open="scenes"]').click();
+      await page.locator('[data-scene="cloud"]').click();
+      assert.deepEqual(await page.evaluate(() => ['density', 'temp', 'visc', 'doppler', 'feed', 'tidal', 'pw', 'gw']
+        .filter((id) => {
+          const input = document.getElementById(`ctl-${id}`);
+          return !input.disabled || !input.closest('.locked') || input.closest('.control-row, .toggle-row').style.display === 'none';
+        })), [], 'A setting of a black hole is not off in the cloud');
+      console.log(`${name}: passed`);
+      await page.close();
+      continue;
+    }
+
     // Every visible control is fully on screen and nothing covers it.
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('button, input')]
       .filter((el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
@@ -123,61 +194,6 @@ try {
     await music(false);
     await page.locator('#btn-pause').click();
     await music(true);
-
-    // Every setting of the scene reaches it: on a paused scene the picture changes, or the
-    // saved preset, which is read from the engine, does.
-    if (server && name === 'desktop') {
-      await page.locator('#btn-pause').click();
-      await page.locator('[data-open="settings"]').click();
-      await page.locator('[data-panel-mode="advanced"]').click();
-      const set = (id) => page.evaluate((id) => {
-        const input = document.getElementById(id);
-        if (input.type === 'checkbox') input.checked = !input.checked;
-        else input.value = Number(input.value) - Number(input.min) > (Number(input.max) - Number(input.min)) / 2 ? input.min : input.max;
-        input.dispatchEvent(new Event(input.type === 'checkbox' ? 'change' : 'input', { bubbles: true }));
-        if (id === 'ctl-pcount') input.dispatchEvent(new Event('change', { bubbles: true }));
-      }, id);
-      const saved = () => page.evaluate(() => {
-        document.getElementById('btn-preset-save').click();
-        const { name, ...preset } = Object.values(JSON.parse(localStorage.getItem('einhole_user_presets_v1'))).at(-1);
-        localStorage.clear();
-        return JSON.stringify(preset);
-      });
-      assert(await page.locator('[data-basic] #ctl-tidal').count(), 'Break-up of bodies is not on the basic tab');
-      for (const id of ['timescale', 'g', 'pw', 'feed', 'tidal', 'gw', 'visc', 'pcount']) {
-        const before = await saved();
-        await set('ctl-' + id);
-        assert.notEqual(await saved(), before, `${id} does not reach the scene`);
-      }
-      await page.keyboard.press('Escape');
-      const shot = async () => (await page.screenshot({ clip: { x: 0, y: 100, width: 700, height: 500 }, timeout: 90_000 })).toString('base64');
-      // The camera may still be gliding: take the picture once two in a row agree.
-      const picture = async () => {
-        let last = await shot();
-        for (let i = 0; i < 20; i++) {
-          await page.waitForTimeout(1000);
-          const next = await shot();
-          if (next === last) return next;
-          last = next;
-        }
-        assert.fail('A paused scene does not stand still');
-      };
-      for (const id of ['detail', 'density', 'temp', 'doppler', 'bloom', 'nebula', 'stars', 'fov', 'mass']) {
-        const before = await picture();
-        await set('ctl-' + id);
-        assert.notEqual(await picture(), before, `${id} does not change the picture`);
-      }
-      // A scene without a black hole keeps its settings in place, off, with the reason.
-      await page.locator('[data-open="scenes"]').click();
-      await page.locator('[data-scene="cloud"]').click();
-      assert.deepEqual(await page.evaluate(() => ['density', 'temp', 'visc', 'doppler', 'feed', 'tidal', 'pw', 'gw']
-        .filter((id) => {
-          const input = document.getElementById(`ctl-${id}`);
-          return !input.disabled || !input.closest('.locked') || input.closest('.control-row, .toggle-row').style.display === 'none';
-        })), [], 'A setting of a black hole is not off in the cloud');
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(3000);
-    }
 
     // Controls are checked on the local build. A deployed URL serves the same HTML,
     // and repeating them there pushes the deploy job past its time limit.
