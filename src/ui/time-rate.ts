@@ -14,13 +14,19 @@ export class TimeRate {
   private chosen = 0;
   private label = '';
   private slow = 0;
-  /** The speed reached after several slow windows in a row, else null. */
-  held: number | null = null;
+  private picked: number | null = null;
+  /** Where the speed slider has to end, once per pick; else null. */
+  end: number | null = null;
+
+  /** The user chose this speed on the slider. */
+  pick(speed: number): void {
+    this.picked = speed;
+  }
 
   read(simTime: number, now: number, chosen: number, paused: boolean): string {
     const broken = paused || chosen !== this.chosen || simTime < this.sim || now - this.last > GAP_MS;
     this.last = now;
-    this.held = null;
+    this.end = null;
     if (broken || Number.isNaN(this.wall)) {
       this.label = '';
       this.slow = 0;
@@ -30,7 +36,13 @@ export class TimeRate {
       this.label = rate < 0.9 * chosen ? `${short(rate)}× із ${short(chosen)}×` : '';
       // One slow second is a hiccup; three are the machine.
       this.slow = this.label ? this.slow + 1 : 0;
-      if (this.slow >= 3) this.held = rate;
+      // Once per pick: where frames are the limit, a lower choice lags as well.
+      if (this.slow >= 3 && chosen === this.picked) {
+        this.picked = null;
+        // Below 1x the slider would have nothing left to choose.
+        const end = Math.max(1, Math.floor(rate * 20) / 20);
+        if (end < chosen) this.end = end;
+      }
       this.restart(simTime, now, chosen);
     }
     return this.label;

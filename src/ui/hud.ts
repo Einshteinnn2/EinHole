@@ -127,8 +127,6 @@ export class HudController {
   private seeking = false;
   private paused = false;
   private readonly timeRate = new TimeRate();
-  /** The user set the speed, not a scene or a new body. */
-  private ownSpeed = false;
   private elPresetSelect!: HTMLSelectElement;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
@@ -532,7 +530,7 @@ export class HudController {
 
     bindRange('#ctl-timescale', '#val-timescale', (v) => `${v}×`, (v) => {
       this.engine.config.timeScale = v;
-      this.ownSpeed = true;
+      this.timeRate.pick(v);
     });
     bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(4), (v) => {
       const target = this.selectedBody?.active ? this.selectedBody
@@ -545,6 +543,7 @@ export class HudController {
     });
     bindRange('#ctl-detail', '#val-detail', (v) => `${Math.round(v * 100)}%`, (v) => {
       this.renderer.setDetail(v);
+      this.speedScale(10);
     });
     bindRange('#ctl-density', '#val-density', (v) => `${v.toFixed(2)}×`, (v) => {
       this.engine.scaleGasMass(v / this.renderer.settings.diskDensity);
@@ -556,6 +555,8 @@ export class HudController {
     });
     bindRange('#ctl-pcount', '#val-pcount', (v) => Math.round(v).toLocaleString('uk-UA'), () => {});
     this.q('#ctl-pcount').addEventListener('change', (e) => {
+      // A lighter or heavier scene holds another speed.
+      this.speedScale(10);
       this.cb.onParticleCountChange(Math.round(Number((e.target as HTMLInputElement).value)));
     });
     bindRange('#ctl-temp', '#val-temp', (v) => `${Math.round(v * 100)}%`, (v) => {
@@ -976,8 +977,7 @@ export class HudController {
     const r = this.renderer.settings;
     const percent = (v: number) => `${Math.round(v * 100)}%`;
     set('g', c.G, c.G.toFixed(2));
-    this.ownSpeed = false;
-    (this.q('#ctl-timescale') as HTMLInputElement).max = '10';
+    this.speedScale(10);
     set('pcount', this.engine.targetParticleCount, this.engine.targetParticleCount.toLocaleString('uk-UA'));
     set('detail', r.detail, percent(r.detail));
     set('density', r.diskDensity, `${r.diskDensity.toFixed(2)}×`);
@@ -997,13 +997,17 @@ export class HudController {
     this.paintRanges();
   }
 
-  /** A speed the user asked for ends where this device really gets; a new scene opens it again. */
-  private endSpeedAt(held: number): void {
+  /** The speed slider ends here, and its tick marks follow. */
+  private speedScale(max: number): void {
     const slider = this.q('#ctl-timescale') as HTMLInputElement;
-    // Below 1x the slider would have nothing left to choose.
-    const end = Math.max(1, Math.floor(held * 20) / 20);
-    if (end >= this.engine.config.timeScale) return;
-    slider.max = slider.value = String(end);
+    slider.max = String(max);
+    slider.parentElement!.style.setProperty('--max', String(max));
+  }
+
+  /** A speed the user asked for ends where this device really gets; a new scene opens it again. */
+  private endSpeedAt(end: number): void {
+    this.speedScale(end);
+    (this.q('#ctl-timescale') as HTMLInputElement).value = String(end);
     this.engine.config.timeScale = end;
     this.paintRanges();
   }
@@ -1012,7 +1016,7 @@ export class HudController {
     const metrics = this.engine.computeMetrics();
     this.markClipped();
     const slow = this.timeRate.read(this.engine.simTime, performance.now(), this.engine.config.timeScale, this.paused);
-    if (this.ownSpeed && this.timeRate.held !== null) this.endSpeedAt(this.timeRate.held);
+    if (this.timeRate.end !== null) this.endSpeedAt(this.timeRate.end);
     const readout = this.q('#val-timescale');
     readout.hidden = !slow;
     if (slow) readout.textContent = slow;

@@ -139,7 +139,8 @@ try {
         localStorage.clear();
         return JSON.stringify(preset);
       });
-      for (const id of ['g', 'pw', 'feed', 'tidal', 'gw', 'visc', 'pcount']) {
+      assert(await page.locator('[data-basic] #ctl-tidal').count(), 'Break-up of bodies is not on the basic tab');
+      for (const id of ['timescale', 'g', 'pw', 'feed', 'tidal', 'gw', 'visc', 'pcount']) {
         const before = await saved();
         await set('ctl-' + id);
         assert.notEqual(await saved(), before, `${id} does not reach the scene`);
@@ -162,6 +163,14 @@ try {
         await set('ctl-' + id);
         assert.notEqual(await picture(), before, `${id} does not change the picture`);
       }
+      // A scene without a black hole keeps its settings in place, off, with the reason.
+      await page.locator('[data-open="scenes"]').click();
+      await page.locator('[data-scene="cloud"]').click();
+      assert.deepEqual(await page.evaluate(() => ['density', 'temp', 'visc', 'doppler', 'feed', 'tidal', 'pw', 'gw']
+        .filter((id) => {
+          const input = document.getElementById(`ctl-${id}`);
+          return !input.disabled || !input.closest('.locked') || input.closest('.control-row, .toggle-row').style.display === 'none';
+        })), [], 'A setting of a black hole is not off in the cloud');
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.waitForTimeout(3000);
     }

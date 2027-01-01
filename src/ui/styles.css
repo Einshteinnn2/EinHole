@@ -197,15 +197,15 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 .time-mark svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .hud-timebar .control-val { flex: none; margin-left: 8px; white-space: nowrap; }
 /* A scale of the time rate (0.05×–10×): one tick per 1×, on the thumb's own travel. */
-.time-scale { position: relative; flex: 1; min-width: 0; --thumb: 12px; }
+.time-scale { position: relative; flex: 1; min-width: 0; --thumb: 12px; --max: 10; }
 .time-scale::after {
   content: '';
   position: absolute;
   bottom: calc(50% - 10px);
-  left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * .95 / 9.95);
+  left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * .95 / (var(--max) - .05));
   right: calc(var(--thumb) / 2 - 1px);
   height: 4px;
-  background: repeating-linear-gradient(90deg, var(--line-strong) 0 1px, transparent 1px calc((100% - 1px) / 9));
+  background: repeating-linear-gradient(90deg, var(--line-strong) 0 1px, transparent 1px calc((100% - 1px) / (var(--max) - 1)));
   pointer-events: none;
 }
 .hud-timebar .btn { flex: none; width: 40px; min-height: 36px; padding: 0; color: var(--icon); }
