@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { PhysicsEngine, ringdown } from '../physics/engine.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from '../physics/particlePool.ts';
-import { DEBRIS_LIFE, MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
+import { MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
 import {
   AudioModulation,
   DEFAULT_RENDER_SETTINGS,
@@ -297,7 +297,6 @@ export class RelativisticRenderer {
         uPointSize: { value: this.settings.particleSize },
         uPixelRatio: { value: 1 },
         uAspect: { value: 1 },
-        uDebrisLife: { value: DEBRIS_LIFE },
         uHorizonDepth: { value: null },
         uResolution: { value: new THREE.Vector2(1, 1) },
         uOpacity: { value: this.settings.particleOpacity },

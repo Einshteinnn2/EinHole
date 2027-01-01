@@ -1,4 +1,4 @@
-import { PARTICLE_FLAG_ALIVE, type ParticlePool } from './particlePool.ts';
+import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, type ParticlePool } from './particlePool.ts';
 
 /** Edge of one collision cell in scene units. */
 const CELL = 0.9;
@@ -290,5 +290,46 @@ export class GasCollisions {
       velZ[i] += dw;
       temp[i] = Math.min(MAX_TEMP, temp[i] + HEAT * (du * du + dv * dv + dw * dw) / strength);
     }
+  }
+}
+
+/** Two old torn parcels merge only this close, and with velocities this alike (share of the speed). */
+const MERGE_RANGE = 0.4;
+const MERGE_SPEED = 0.05;
+
+/**
+ * Bounds the number of torn parcels without moving any of them to a hole: while more than
+ * `budget` parcels are older than `age`, close pairs from one star become one parcel with
+ * their mass and momentum. The lost relative motion is heat, as in a collision.
+ */
+export function mergeDebris(p: ParticlePool, age: number, budget: number): void {
+  const { flags, donor, posX, posY, posZ, velX, velY, velZ, mass, temp } = p;
+  const old: number[] = [];
+  for (let i = 0; i < p.count; i++) if (flags[i] & PARTICLE_FLAG_TIDAL && p.age[i] > age) old.push(i);
+  let excess = old.length - budget;
+  const waiting = new Map<string, number>();
+  for (const i of old) {
+    if (excess <= 0) return;
+    const key = `${Math.floor(posX[i] / MERGE_RANGE)},${Math.floor(posY[i] / MERGE_RANGE)},${Math.floor(posZ[i] / MERGE_RANGE)},${donor[i]}`;
+    const j = waiting.get(key);
+    if (j === undefined
+      || Math.hypot(posX[i] - posX[j], posY[i] - posY[j], posZ[i] - posZ[j]) > MERGE_RANGE
+      || Math.hypot(velX[i] - velX[j], velY[i] - velY[j], velZ[i] - velZ[j])
+        > MERGE_SPEED * Math.hypot(velX[j], velY[j], velZ[j])) {
+      waiting.set(key, i);
+      continue;
+    }
+    waiting.delete(key);
+    const m = mass[i] + mass[j], a = mass[j] / m, b = mass[i] / m;
+    const u = a * velX[j] + b * velX[i], v = a * velY[j] + b * velY[i], w = a * velZ[j] + b * velZ[i];
+    const lost = (k: number) => HEAT * ((velX[k] - u) ** 2 + (velY[k] - v) ** 2 + (velZ[k] - w) ** 2);
+    temp[j] = Math.min(MAX_TEMP, a * (temp[j] + lost(j)) + b * (temp[i] + lost(i)));
+    for (const field of [posX, posY, posZ, p.accX, p.accY, p.accZ, p.age, p.compression, p.squeeze]) field[j] = a * field[j] + b * field[i];
+    velX[j] = u; velY[j] = v; velZ[j] = w;
+    mass[j] = m;
+    // A heavier parcel is not a squeezed one: the next gas step measures its density anew.
+    p.density[j] = -1;
+    p.kill(i);
+    excess--;
   }
 }
