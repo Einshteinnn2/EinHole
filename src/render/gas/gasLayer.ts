@@ -1,10 +1,18 @@
 import type { PhysicsEngine } from '../../physics/engine.ts';
-import type { MassiveBody } from '../../physics/types.ts';
+import { MAX_PARTICLES, type MassiveBody } from '../../physics/types.ts';
 import { GpuGas, type GasHole, type GasView } from './gpuGas.ts';
-import { GAS_STRIDE, gasCapFor, PARCELS, seedGas } from './seed.ts';
+import { GAS_STRIDE, seedGas } from './seed.ts';
 
-/** Frames of gas timed once to learn what the device carries. */
-const MEASURED = 8;
+/** Most GPU parcels; four to a CPU parcel, so the particle slider still counts. */
+const PARCELS = 4 * MAX_PARTICLES;
+/** Counts timed on the device, cheapest first; the last that fits stays. */
+const CAPS = [50_000, 100_000, PARCELS];
+/** Longest a frame of gas may take: half of a frame at 30 a second; the scene has the rest. */
+const BUDGET_MS = 16;
+/** Frames in each of two timed windows. The faster window counts: a stall is not the card's speed. */
+const MEASURED = 4;
+/** Sent on the window when the gas may be drawn, so that a paused scene draws it. */
+export const GAS_READY = 'einhole-gas-ready';
 
 /** Disk axis turned so that gas orbits the way the hole spins. */
 function diskOf(b: MassiveBody): [number, number, number, number] {
@@ -26,8 +34,6 @@ export class GasLayer {
   private retryAt = 0;
   private simTime = 0;
   private speed: 'unknown' | 'measuring' | 'known' = 'unknown';
-  /** Parcels on the card now. */
-  private loaded = 0;
 
   constructor(scene: HTMLCanvasElement) {
     this.canvas = document.createElement('canvas');
@@ -45,6 +51,8 @@ export class GasLayer {
     const holes = engine.bodies.filter((b) => b.active && b.kind === 'black_hole');
     // A scene without holes keeps no gas from the scene before; the speed verdict stays.
     if (!holes.length) this.seeded.clear();
+    // The card is busy with the timed parcels: nothing of the scene goes to it now.
+    if (this.speed === 'measuring') return false;
     // Drawn time: the holes are shown ahead of the last physics step.
     const time = engine.simTime + engine.frameLag;
     // A new hole brings new gas; a reloaded scene restarts the clock; the
@@ -57,7 +65,6 @@ export class GasLayer {
         const data = seedGas(engine, Math.min(this.cap, 4 * engine.targetParticleCount), Math.random);
         if (data.some((x) => x !== 0)) {
           gas.load(data);
-          this.loaded = data.length / GAS_STRIDE;
           holes.forEach((h) => this.seeded.add(h));
         } else {
           // No disk parcels to start from yet: look again in a second.
@@ -90,7 +97,8 @@ export class GasLayer {
     if (this.speed !== 'known') {
       // Hidden, not removed: the gas is drawn at the size it will have.
       this.canvas.style.visibility = 'hidden';
-      if (this.speed === 'unknown') void this.measure(gas, () => advance(1 / 60));
+      // A copy of the scene's own gas, so that a scene change cannot empty the timed parcels.
+      void this.measure(gas, seedGas(engine, PARCELS, Math.random), () => advance(1 / 60));
       return false;
     }
     this.canvas.style.visibility = '';
@@ -99,32 +107,44 @@ export class GasLayer {
     return true;
   }
 
-  private async measure(gas: GpuGas, frame: () => void): Promise<void> {
+  /** Once for a visit: how many parcels fit a frame on this device. */
+  private async measure(gas: GpuGas, parcels: Float32Array<ArrayBuffer>, frame: () => void): Promise<void> {
     this.speed = 'measuring';
+    let cap = 0;
     try {
-      // The first frame builds what the card builds once. Reading back waits for the card.
-      frame();
-      await gas.read();
-      const start = performance.now();
-      for (let i = 0; i < MEASURED; i++) frame();
-      await gas.read();
-      // The layer is gone, or a hidden tab says nothing about the device.
-      if (this.gas !== gas || document.hidden) {
-        this.speed = 'unknown';
-        return;
+      for (const count of CAPS) {
+        gas.load(parcels.subarray(0, count * GAS_STRIDE));
+        // The first frame builds what the card builds once. Reading back waits for the card.
+        frame();
+        await gas.read();
+        let ms = Infinity;
+        for (let window = 0; window < 2; window++) {
+          const start = performance.now();
+          for (let i = 0; i < MEASURED; i++) frame();
+          await gas.read();
+          ms = Math.min(ms, (performance.now() - start) / MEASURED);
+        }
+        if (ms > BUDGET_MS) break;
+        cap = count;
       }
-      this.cap = gasCapFor((performance.now() - start) / MEASURED, this.loaded);
     } catch {
-      // A card that fails here reports the error itself, and the layer stays away.
+      // A card that fails here gets no gas.
+      cap = 0;
     }
-    this.speed = 'known';
-    // Seed again with the count that stays; the timed frames moved this gas.
+    if (this.gas !== gas) return;
+    // A hidden tab says nothing about the device: time it again later.
+    this.speed = document.hidden ? 'unknown' : 'known';
+    // Seed again: the timed parcels are not the scene's.
     this.seeded.clear();
-    if (!this.cap) {
-      this.gas?.destroy();
-      this.gas = null;
-      this.canvas.remove();
+    if (this.speed === 'known') {
+      this.cap = cap;
+      if (!cap) {
+        gas.destroy();
+        this.gas = null;
+        this.canvas.remove();
+      }
     }
+    globalThis.dispatchEvent?.(new Event(GAS_READY));
   }
 
   dispose(): void {

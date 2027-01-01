@@ -9,7 +9,7 @@ let browser: Awaited<ReturnType<typeof chromium.launch>>;
 let page: Page;
 
 const click = (selector: string) => page.evaluate((s) => document.querySelector<HTMLElement>(s)!.click(), selector);
-const shown = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('canvas#gas')].some((c) => c.style.display === 'block'));
+const shown = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('canvas#gas')].some((c) => c.style.display === 'block' && c.style.visibility !== 'hidden'));
 const gasMass = () => page.evaluate(() => {
   const p = (window as unknown as { engine: { particles: { count: number; flags: Uint8Array; mass: Float32Array } } }).engine.particles;
   let total = 0;
@@ -32,6 +32,14 @@ beforeAll(async () => {
   await page.evaluate(`import('/src/physics/engine.ts').then(({ PhysicsEngine }) => {
     const update = PhysicsEngine.prototype.update;
     PhysicsEngine.prototype.update = function (dt) { window.engine = this; return update.call(this, dt); };
+  })`);
+  // A fast card: few parcels on the software adapter, and no time passes while the layer times it.
+  await page.evaluate(`import('/src/render/gas/gpuGas.ts').then(({ GpuGas }) => {
+    const load = GpuGas.prototype.load;
+    GpuGas.prototype.load = function (data) { return load.call(this, data.subarray(0, 8 * 8000)); };
+    const now = performance.now.bind(performance);
+    let still;
+    performance.now = () => document.querySelector('canvas#gas')?.style.visibility === 'hidden' ? (still ??= now()) : ((still = undefined), now());
   })`);
   await page.waitForFunction(() => 'engine' in window);
   const cdp = await page.context().newCDPSession(page);

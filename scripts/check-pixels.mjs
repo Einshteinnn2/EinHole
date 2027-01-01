@@ -148,10 +148,21 @@ async function actions({ page, step, shot, click, set, wheel }, first) {
 async function gas({ page, step, shot, click, set }) {
   await page.waitForFunction(() => window.gasReady, null, { polling: 100, timeout: 60_000 });
   await set('#ctl-pcount', '2000');
+  // The layer times the card while the gas is hidden; the software adapter gets no work for that.
+  await page.evaluate(() => {
+    addEventListener('einhole-gas-ready', () => { window.gasTimed = true; });
+    for (const [encoder, name] of [[GPUComputePassEncoder, 'dispatchWorkgroups'], [GPURenderPassEncoder, 'draw']]) {
+      const run = encoder.prototype[name];
+      encoder.prototype[name] = function (...args) {
+        if (document.querySelector('canvas#gas')?.style.visibility !== 'hidden') run.apply(this, args);
+      };
+    }
+  });
   await click('[data-scene="binary"]');
   await step(12);
   // The layer times its first gas unseen, then seeds again.
-  await page.waitForFunction(() => document.querySelector('canvas#gas')?.style.visibility !== 'hidden', null, { polling: 100, timeout: 60_000 });
+  // A build without that measurement never hides the canvas.
+  await page.waitForFunction(() => window.gasTimed || !document.querySelector('canvas#gas')?.style.visibility, null, { polling: 100, timeout: 60_000 });
   await step(12);
   if (!await page.evaluate(() => document.querySelector('canvas#gas')?.style.display === 'block')) {
     throw new Error('check-pixels did not draw the WebGPU gas');

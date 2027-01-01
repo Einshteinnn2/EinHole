@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createSeededRng, PhysicsEngine } from '../../physics/engine.ts';
 import { PARTICLE_FLAG_TIDAL } from '../../physics/particlePool.ts';
 import { loadScenePreset } from '../../scenes/presets.ts';
-import { GAS_STRIDE, gasCapFor, seedGas } from './seed.ts';
+import { GAS_STRIDE, seedGas } from './seed.ts';
 
 describe('gas seeding for the GPU', () => {
   it('every child keeps the orbit of its parent parcel', () => {
@@ -28,14 +28,5 @@ describe('gas seeding for the GPU', () => {
       if (Math.hypot(x - p.posX[i], z - p.posZ[i]) > 0.05) moved++;
     }
     expect(moved).toBeGreaterThan(1000);
-  });
-
-  it('takes the most parcels whose frame fits half of a frame at 30 a second', () => {
-    expect(gasCapFor(4, 100_000)).toBe(200_000);
-    expect(gasCapFor(12, 100_000)).toBe(100_000);
-    expect(gasCapFor(20, 100_000)).toBe(50_000);
-    expect(gasCapFor(40, 100_000)).toBe(0);
-    // A clock too coarse to see the frame: keep all.
-    expect(gasCapFor(0, 100_000)).toBe(200_000);
   });
 });
