@@ -9,7 +9,16 @@ export interface FallenGas { id: number; mass: number; weighed: number; px: numb
 
 /** Five counts per hole and the ring of a lone hole, then four per star or planet. */
 export const SOLID_COUNTS = 21;
-export const FALLEN_INTS = SOLID_COUNTS + 4 * MAX_MASSIVE_BODIES;
+export const PUSH_COUNTS = SOLID_COUNTS + 4 * MAX_MASSIVE_BODIES;
+/** Then three per hole and three per star or planet: the momentum that the gas gave it (RECOIL). */
+export const FALLEN_INTS = PUSH_COUNTS + 3 * (4 + MAX_MASSIVE_BODIES);
+/**
+ * Counts of momentum: the mass of all the gas at unit speed. One count is then a velocity of 4e-9 of
+ * the whole gas, and the counts hold a velocity of 8 of it between two readbacks.
+ */
+export const PUSH_COUNTS_PER_GAS = 2 ** 28;
+
+export interface GasPush { id: number; px: number; py: number; pz: number }
 
 /**
  * A body keeps its place in the counts: after a merger the counts on the way stay its own. A new body
@@ -57,4 +66,13 @@ export function decodeFallen(n: Int32Array, unit: number, holes: readonly number
     if (weighed) fell.push({ id, mass: 0, weighed, px, py, pz });
   });
   return fell;
+}
+
+/** `step`: the momentum of one count. */
+export function decodePush(n: Int32Array, step: number, holes: readonly number[], solids: readonly number[]): GasPush[] {
+  return [...holes, ...solids].flatMap((id, i) => {
+    const at = PUSH_COUNTS + 3 * (i < holes.length ? i : 4 + i - holes.length);
+    const [px, py, pz] = Array.from(n.subarray(at, at + 3), (x) => x * step);
+    return px || py || pz ? [{ id, px, py, pz }] : [];
+  });
 }

@@ -183,6 +183,7 @@ export class GasLayer {
     for (const f of gas.takeFallen()) {
       engine.gasFell(f.id, f.mass * denser, f.weighed * denser, f.px * denser, f.py * denser, f.pz * denser);
     }
+    for (const f of gas.takePush()) engine.gasPush(f.id, f.px * denser, f.py * denser, f.pz * denser);
     const ring = gas.takeRing();
     if (ring) engine.gasRing(ring.id, ring.flux * denser);
     advance(Math.min(0.2, time - this.simTime));
