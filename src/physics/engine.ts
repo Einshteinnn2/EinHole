@@ -14,7 +14,7 @@ import {
   DEBRIS_BUDGET,
   DEBRIS_LIFE,
 } from './types.ts';
-import { captureRadius, dragShare, gravity, holePotential } from './laws.ts';
+import { captureRadius, dragShare, gravity, holePotential, diskEdge } from './laws.ts';
 import { GasGravity } from './gasGravity.ts';
 import { mainSequenceTemperature } from './mainSequence.ts';
 import { GasCollisions, DENSITY_CELL, mergeDebris } from './collisions.ts';
@@ -1338,8 +1338,13 @@ export class PhysicsEngine {
 
   private respawnInAccretionStream(index: number, bh: MassiveBody): void {
     const rs = Math.max(bh.radius, 0.5);
-    const rMin = rs * Math.max(bh.diskOuterMul * 0.72, 6.0);
-    const rMax = rs * Math.max(bh.diskOuterMul * 1.15, 12.0);
+    let rMin = rs * Math.max(bh.diskOuterMul * 0.72, 6.0);
+    let rMax = rs * Math.max(bh.diskOuterMul * 1.15, 12.0);
+    for (const o of this.bodies) {
+      if (o === bh || !o.active || o.kind !== 'black_hole') continue;
+      rMax = diskEdge(rMax, rs, Math.hypot(o.posX - bh.posX, o.posY - bh.posY, o.posZ - bh.posZ), bh.mass, o.mass);
+      rMin = Math.min(rMin, 0.75 * rMax);
+    }
     const r = rMin + this.rng() * (rMax - rMin);
     const angle = this.rng() * Math.PI * 2;
     const height = (this.rng() - 0.5) * rs * 0.55;

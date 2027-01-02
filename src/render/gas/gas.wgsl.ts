@@ -1,5 +1,5 @@
 import { tgpu } from 'typegpu';
-import { captureRadiusWgsl, dragShareWgsl, holePullWgsl, pairPullWgsl } from '../../physics/laws.ts';
+import { captureRadiusWgsl, diskEdgeWgsl, dragShareWgsl, holePullWgsl, pairPullWgsl } from '../../physics/laws.ts';
 import { DEFAULT_PHYSICS_CONFIG, DISK_ASPECT, MAX_MASSIVE_BODIES, PAIR_DISK_ASPECT, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
 import { FULL } from './seed.ts';
 /**
@@ -16,7 +16,7 @@ const SCALE = 8192;
 export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 32;
 
 /** WGSL of the drag law, made from the function that the engine runs. */
-const LAWS = tgpu.resolve([dragShareWgsl, holePullWgsl, captureRadiusWgsl]);
+const LAWS = tgpu.resolve([dragShareWgsl, holePullWgsl, captureRadiusWgsl, diskEdgeWgsl]);
 const PAIR = tgpu.resolve([pairPullWgsl]);
 
 const COMMON = /* wgsl */ `
@@ -180,9 +180,15 @@ fn random(n: u32) -> f32 {
 fn supplied(id: u32, j: u32) -> Parcel {
   let rs = max(params.motion[j].w, 0.5);
   let outer = params.disks[j].w;
-  let inner = rs * max(outer * 0.72, 6.0);
+  var inner = rs * max(outer * 0.72, 6.0);
+  var edge = rs * max(outer * 1.15, 12.0);
+  for (var k = 0u; k < params.holeCount; k++) {
+    if (k == j) { continue; }
+    edge = diskEdge(edge, rs, length(params.holes[k].xyz - params.holes[j].xyz), params.holes[j].w, params.holes[k].w);
+    inner = min(inner, 0.75 * edge);
+  }
   let seed = (id + params.step * params.parcels) * 3u;
-  let r = inner + random(seed) * (rs * max(outer * 1.15, 12.0) - inner);
+  let r = inner + random(seed) * (edge - inner);
   let angle = 6.2831853 * random(seed + 1u);
   let n = params.disks[j].xyz;
   let side = normalize(cross(select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.y) < 0.9), n));

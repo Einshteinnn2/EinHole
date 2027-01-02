@@ -54,6 +54,20 @@ export function pairPull(G: number, d2: number): number {
 }
 export const pairPullWgsl = tgpu.fn([d.f32, d.f32], d.f32)(pairPull);
 
+/**
+ * Outer edge of a hole's disk, no farther than `edge`, with a companion at distance a: the tidal
+ * truncation radius for a circular pair (Pichardo, Sparke & Aguilar 2005 eq. 6, on the Roche lobe
+ * radius of Eggleton 1983). The floor of 4 rs is our choice: a close pair keeps a narrow disk just
+ * outside the innermost stable orbit (3 rs) instead of none.
+ */
+export function diskEdge(edge: number, rs: number, a: number, own: number, other: number): number {
+  'use gpu';
+  const q = Math.pow(own / other, 1 / 3);
+  const lobe = (a * 0.49 * (q * q)) / (0.6 * (q * q) + Math.log(1 + q));
+  return Math.max(4 * rs, Math.min(edge, lobe * 0.733 * Math.pow(Math.min(own, other) / (own + other), 0.07)));
+}
+export const diskEdgeWgsl = tgpu.fn([d.f32, d.f32, d.f32, d.f32, d.f32], d.f32)(diskEdge);
+
 /** Gas inside this radius is swallowed; `mul` 2 is the marginally bound orbit (arXiv:0904.0913). */
 export function captureRadius(rs: number, mul: number): number {
   'use gpu';
