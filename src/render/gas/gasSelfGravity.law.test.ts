@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const G = 2, SOFTENING = 0.05, PERIOD = 96;
 /** Two periods of uneven steps, as on a device that stalls: one step is twenty times the others. */
-const STEPS = Array.from({ length: 2 * PERIOD }, (_, k) => (k === 30 ? 1e-2 : 5e-4));
+const STEPS = Array.from({ length: 2 * PERIOD }, (_, k): number => (k === 30 ? 1e-2 : 5e-4));
 /** A parcel is kicked at step i % 96 of each period: by then the gas has felt this long a pull. */
 const felt = (i: number) => STEPS.slice(0, PERIOD + (i % PERIOD) + 1).reduce((a, b) => a + b, 0);
 /** The card's own floor of the softening, where parcels stand for a continuous gas. */
@@ -58,12 +58,13 @@ describe('Self-gravity of the gas of the card', () => {
   });
 
   /** The acceleration of each parcel, from the speed it gains at rest. */
-  async function card(list: [number, number, number, number][], denser = 1): Promise<[number, number, number][]> {
+  async function card(list: [number, number, number, number][], denser = 1, dts = STEPS,
+    pulled = felt): Promise<[number, number, number][]> {
     const data = list.flatMap(([x, y, z, m]) => [x, y, z, 1, 0, 0, 0, m]);
     const out = await page.evaluate(([data, model]) => (globalThis as unknown as
       { selfGravity(d: unknown, m: unknown): Promise<number[]> }).selfGravity(data, model),
-    [data, { G, softening: SOFTENING, dts: STEPS, denser }] as const);
-    return list.map((_, i) => [0, 1, 2].map((k) => out[i * 8 + 4 + k] / felt(i)) as [number, number, number]);
+    [data, { G, softening: SOFTENING, dts, denser }] as const);
+    return list.map((_, i) => [0, 1, 2].map((k) => out[i * 8 + 4 + k] / pulled(i)) as [number, number, number]);
   }
 
   it('is the direct sum for a gas of few parcels, over uneven steps, and leaves test gas out', async () => {
@@ -78,6 +79,21 @@ describe('Self-gravity of the gas of the card', () => {
     expect(rms).toBeGreaterThan(1e-3);
     // f32 parcels that move by a*t^2 during the steps.
     expect(worst / rms).toBeLessThan(0.01);
+  }, 60_000);
+
+  it('kicks every parcel within 1.6 s of scene time at ten times the speed', async () => {
+    const list = disk(1500, 2.5);
+    // Ten steps of speed 10 at 60 frames a second, ten phases each: phases 0 to 3 are kicked twice.
+    const dt = 1 / 6;
+    const got = await card(list, 1, Array<number>(10).fill(dt), (i) => {
+      const p = i % PERIOD;
+      return (p < 4 ? 10 : Math.floor(p / 10) + 1) * dt;
+    });
+    const want = list.map((_, i) => exact(list, i));
+    const rms = Math.sqrt(want.reduce((s, a) => s + a[0] ** 2 + a[1] ** 2 + a[2] ** 2, 0) / list.length);
+    const error = got.reduce((s, a, i) => s + a.reduce((t, v, k) => t + (v - want[i][k]) ** 2, 0), 0);
+    // A mean over the parcels: the closest pairs change their pull as they move during 1.7 s.
+    expect(Math.sqrt(error / list.length) / rms).toBeLessThan(0.02);
   }, 60_000);
 
   it('keeps the pull of each ring for a whole disk, where the sources are a sample', async () => {
