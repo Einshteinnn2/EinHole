@@ -6,8 +6,9 @@ import { preview } from 'vite';
 // Usage: node scripts/smoke-demo.mjs [URL] [--only=desktop|phone|settings|controls]
 // [--part=1/2, a share of the control checks]. Without a URL it serves dist/ itself.
 const only = process.argv.find((arg) => arg.startsWith('--only='))?.slice('--only='.length);
-const [part, parts] = (process.argv.find((arg) => arg.startsWith('--part='))?.slice('--part='.length) ?? '1/1').split('/').map(Number);
-assert(part >= 1 && part <= parts, 'A part is given as 1/2');
+const share = process.argv.find((arg) => arg.startsWith('--part='))?.slice('--part='.length) ?? '1/1';
+const [part, parts] = share.split('/').map(Number);
+assert(/^\d+\/\d+$/.test(share) && part >= 1 && part <= parts, 'A part is given as 1/2');
 const target = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
 const server = target
   ? null
