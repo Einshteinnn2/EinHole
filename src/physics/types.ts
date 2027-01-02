@@ -133,6 +133,8 @@ export const DEFAULT_PHYSICS_CONFIG: PhysicsConfig = {
 
 /** Recycling boundary in world units, independent of the decorative sky. */
 export const SCENE_RADIUS = 1000;
+/** Length of a vector. Not Math.hypot: it is several times slower, and the step calls this per parcel. */
+export const norm = (x: number, y: number, z = 0) => Math.sqrt(x * x + y * y + z * z);
 export const MAX_MASSIVE_BODIES = 16;
 /** Seconds after which torn gas counts as old and close parcels of it may merge (our choice). */
 export const DEBRIS_LIFE = 22;

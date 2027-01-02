@@ -1,4 +1,5 @@
 /** What never comes back: outside the scene with escape energy. */
+import { norm } from './types.ts';
 import { holePotential } from './laws.ts';
 import { PARTICLE_FLAG_ALIVE, type ParticlePool } from './particlePool.ts';
 import type { MassiveBody, PhysicsConfig } from './types.ts';
@@ -40,12 +41,12 @@ export function unbound(s: SystemState, bodies: readonly MassiveBody[], config: 
   const dx = x - s.x, dy = y - s.y, dz = z - s.z;
   const ux = vx - s.vx, uy = vy - s.vy, uz = vz - s.vz;
   // Two bodies about their common centre: v²/2 > G (M − m)³ / (M² r).
-  const pull = config.G * rest ** 3 / (s.mass ** 2 * Math.hypot(dx, dy, dz));
+  const pull = config.G * rest ** 3 / (s.mass ** 2 * norm(dx, dy, dz));
   if (dx * ux + dy * uy + dz * uz <= 0 || ux * ux + uy * uy + uz * uz <= 2 * pull) return false;
   return !bodies.some((o) => {
     if (!o.active || o === own) return false;
     const wx = vx - o.velX, wy = vy - o.velY, wz = vz - o.velZ;
-    const d = Math.hypot(x - o.posX, y - o.posY, z - o.posZ);
+    const d = norm(x - o.posX, y - o.posY, z - o.posZ);
     // The same law as the motion: Paczynski-Wiita between a hole and anything else.
     const hole = o.kind === 'black_hole', G = config.G;
     const depth = config.usePaczynskiWiita && hole !== (own?.kind === 'black_hole')

@@ -1,4 +1,5 @@
 /** A star past its tidal limit: overflow through the inner point, or the whole star torn apart. */
+import { norm } from './types.ts';
 import { DENSITY_CELL } from './collisions.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, type ParticlePool } from './particlePool.ts';
 import { tidalField } from './tides.ts';
@@ -76,7 +77,7 @@ export function disruptStars(dt: number, world: Disrupted): void {
     const reach = lobe ? Math.max(1.001 * star.radius,
       tide.distance * innerPoint(star.mass, tide.source.mass)) : star.radius;
     const length = reach;
-    const leg = Math.hypot(tide.x, tide.z);
+    const leg = norm(tide.x, tide.z);
     const ux = leg > 0 ? tide.z / leg : 1;
     const uz = leg > 0 ? -tide.x / leg : 0;
     // A star that overflows its lobe turns with the binary (Lubow & Shu 1975): gas at the
@@ -93,7 +94,7 @@ export function disruptStars(dt: number, world: Disrupted): void {
       // Sound speed over orbital speed. Algol: about 7 km/s over 240 km/s = 0.03, a value
       // used for every pair because scene units carry no temperature scale. Any small value
       // gives nearly the same stream (Lubow & Shu 1975).
-      const sound = 0.03 * Math.hypot(wx, wy, wz) * distance;
+      const sound = 0.03 * norm(wx, wy, wz) * distance;
       cx = sound * x; cy = sound * y; cz = sound * z;
     }
     let emitted = 0;

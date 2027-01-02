@@ -1,4 +1,4 @@
-import {
+import { norm,
   DEFAULT_PHYSICS_CONFIG,
   DEFAULT_PARTICLE_COUNT,
   DISK_ASPECT,
@@ -189,7 +189,7 @@ export class PhysicsEngine {
       radius?: number;
     }
   ): MassiveBody | null {
-    if (!(Math.hypot(partial.posX, partial.posY, partial.posZ) <= SCENE_RADIUS)) return null;
+    if (!(norm(partial.posX, partial.posY, partial.posZ) <= SCENE_RADIUS)) return null;
     let free = this.bodies.findIndex(b => !b.active);
     if (free < 0 && this.bodies.length >= MAX_MASSIVE_BODIES) {
       // Only a body that left for good gives up its slot, and only when one is needed.
@@ -203,7 +203,7 @@ export class PhysicsEngine {
         ? schwarzschildRadius(partial.mass, this.config.G, this.config.c)
         : partial.radius;
 
-    const nLen = Math.hypot(partial.diskNormalX, partial.diskNormalY, partial.diskNormalZ) || 1;
+    const nLen = norm(partial.diskNormalX, partial.diskNormalY, partial.diskNormalZ) || 1;
 
     const body: MassiveBody = {
       id: this.nextBodyId++,
@@ -470,7 +470,7 @@ export class PhysicsEngine {
         }
         if (!a.active || !b.active || a.kind !== 'black_hole' || b.kind !== 'black_hole') continue;
         const x = a.posX - b.posX, y = a.posY - b.posY, z = a.posZ - b.posZ;
-        const r = Math.hypot(x, y, z);
+        const r = norm(x, y, z);
         const M = a.mass + b.mass;
         const touch = a.radius + b.radius;
         if (r <= touch) {
@@ -759,7 +759,7 @@ export class PhysicsEngine {
     let flux = card ?? 0;
     for (let i = 0; i < p.count; i++) {
       if (!(p.flags[i] & counted)) continue;
-      const r = Math.hypot(p.posX[i] - bh.posX, p.posY[i] - bh.posY, p.posZ[i] - bh.posZ);
+      const r = norm(p.posX[i] - bh.posX, p.posY[i] - bh.posY, p.posZ[i] - bh.posZ);
       if (r < inner || r >= outer) continue;
       flux += p.mass[i] * circularOrbitalSpeed(bh.mass, r, G, c, usePaczynskiWiita, true);
     }
@@ -973,16 +973,16 @@ export class PhysicsEngine {
   private viscousDrag(i: number, bh: MassiveBody, holes: MassiveBody[], dt: number): void {
     const p = this.particles;
     const rx = p.posX[i] - bh.posX, ry = p.posY[i] - bh.posY, rz = p.posZ[i] - bh.posZ;
-    const r = Math.hypot(rx, ry, rz);
+    const r = norm(rx, ry, rz);
     for (const other of holes) {
-      if (other !== bh && r > 0.5 * Math.hypot(other.posX - bh.posX, other.posY - bh.posY, other.posZ - bh.posZ)) return;
+      if (other !== bh && r > 0.5 * norm(other.posX - bh.posX, other.posY - bh.posY, other.posZ - bh.posZ)) return;
     }
     const vx = p.velX[i] - bh.velX, vy = p.velY[i] - bh.velY, vz = p.velZ[i] - bh.velZ;
     const radial = (vx * rx + vy * ry + vz * rz) / (r * r);
     const tx = vx - radial * rx, ty = vy - radial * ry, tz = vz - radial * rz;
     // dl/dt = l v_r / (2r) for a Keplerian orbit.
     const aspect = holes.length > 1 ? PAIR_DISK_ASPECT : DISK_ASPECT;
-    const k = dragShare(bh.viscosity ?? this.config.viscosityAlpha, aspect, Math.hypot(tx, ty, tz), dt, r);
+    const k = dragShare(bh.viscosity ?? this.config.viscosityAlpha, aspect, norm(tx, ty, tz), dt, r);
     p.velX[i] -= k * tx;
     p.velY[i] -= k * ty;
     p.velZ[i] -= k * tz;
@@ -1100,7 +1100,7 @@ export class PhysicsEngine {
       momentumX: mx,
       momentumY: my,
       momentumZ: mz,
-      momentumMag: Math.hypot(mx, my, mz),
+      momentumMag: norm(mx, my, mz),
       absorbedTotal: this.absorbedTotal,
       activeParticles: this.particles.aliveCount,
       simTime: this.simTime,

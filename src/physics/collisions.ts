@@ -1,3 +1,4 @@
+import { norm } from './types.ts';
 import { compressionStep, coolingRate } from './laws.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, type ParticlePool } from './particlePool.ts';
 
@@ -300,9 +301,9 @@ export function mergeDebris(p: ParticlePool, age: number, budget: number): void 
     const key = `${Math.floor(posX[i] / MERGE_RANGE)},${Math.floor(posY[i] / MERGE_RANGE)},${Math.floor(posZ[i] / MERGE_RANGE)},${donor[i]}`;
     const j = waiting.get(key);
     if (j === undefined
-      || Math.hypot(posX[i] - posX[j], posY[i] - posY[j], posZ[i] - posZ[j]) > MERGE_RANGE
-      || Math.hypot(velX[i] - velX[j], velY[i] - velY[j], velZ[i] - velZ[j])
-        > MERGE_SPEED * Math.hypot(velX[j], velY[j], velZ[j])) {
+      || norm(posX[i] - posX[j], posY[i] - posY[j], posZ[i] - posZ[j]) > MERGE_RANGE
+      || norm(velX[i] - velX[j], velY[i] - velY[j], velZ[i] - velZ[j])
+        > MERGE_SPEED * norm(velX[j], velY[j], velZ[j])) {
       waiting.set(key, i);
       continue;
     }

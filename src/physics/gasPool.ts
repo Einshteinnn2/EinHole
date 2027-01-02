@@ -1,4 +1,5 @@
 /** The parcel pool apart from any force: the orbit a parcel belongs to, and more or fewer parcels. */
+import { norm } from './types.ts';
 import { PARTICLE_FLAG_ALIVE, type ParticlePool } from './particlePool.ts';
 import type { MassiveBody } from './types.ts';
 
@@ -13,8 +14,8 @@ export function hillOwner(holes: readonly (Frame & { mass: number })[], x: numbe
     if (strength > pull) { pull = strength; owner = j; }
   });
   const o = holes[owner];
-  return o && holes.every((h) => h === o || Math.hypot(x - o.posX, y - o.posY, z - o.posZ)
-    < 0.5 * Math.hypot(h.posX - o.posX, h.posY - o.posY, h.posZ - o.posZ)) ? owner : -1;
+  return o && holes.every((h) => h === o || norm(x - o.posX, y - o.posY, z - o.posZ)
+    < 0.5 * norm(h.posX - o.posX, h.posY - o.posY, h.posZ - o.posZ)) ? owner : -1;
 }
 
 export function barycentre(bodies: readonly (Frame & { mass: number })[]): Frame {
