@@ -237,3 +237,31 @@ test('a slow device changes no setting', async () => {
   await expect.poll(frames, { timeout: 90_000, interval: 500 }).toBeGreaterThan(from + 20);
   expect(await settings(false)).toEqual(before);
 }, 180_000);
+
+test('a deleted saved set is gone, and the same button brings it back', async () => {
+  const names = () => page.evaluate(() => [...document.querySelectorAll('#preset-select option')].map((o) => (o as HTMLOptionElement).value).filter(Boolean));
+  const stored = () => page.evaluate(() => localStorage.getItem('einhole_user_presets_v1'));
+  const label = () => page.evaluate(() => document.querySelector('#btn-preset-delete')!.textContent);
+  await page.evaluate(() => localStorage.clear());
+  await click('#btn-preset-save');
+  const [name] = await names();
+  const kept = await stored();
+  await click('#btn-preset-delete');
+  expect(await names()).toEqual([]);
+  expect(await stored()).toBe('{}');
+  expect(await label()).toBe('Повернути');
+  await click('#btn-preset-delete');
+  expect(await names()).toEqual([name]);
+  expect(await stored()).toBe(kept);
+  expect(await page.evaluate(() => (document.querySelector('#preset-select') as HTMLSelectElement).value)).toBe(name);
+  expect(await label()).toBe('Видалити');
+  // A new save ends the offer to bring the deleted one back.
+  await click('#btn-preset-delete');
+  await click('#btn-preset-save');
+  expect(await label()).toBe('Видалити');
+  // So does a choice in the list.
+  await click('#btn-preset-delete');
+  await page.evaluate(() => document.querySelector('#preset-select')!.dispatchEvent(new Event('change')));
+  expect(await label()).toBe('Видалити');
+  await page.evaluate(() => localStorage.clear());
+}, 120_000);

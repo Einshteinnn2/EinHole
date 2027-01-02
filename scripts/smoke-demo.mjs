@@ -466,7 +466,7 @@ try {
             await set('detail', '0.5');
             await set('drs', false);
           },
-          // Saved sets: a set cannot be deleted, so saving is one-way. Loading is the way back of every setting.
+          // Saved sets: delete is the way back of saving, loading the way back of every setting.
           'btn-preset-save': async () => {
             await open('settings', 'advanced');
             await page.evaluate(() => localStorage.clear());
@@ -481,6 +481,17 @@ try {
             assert(await page.locator('#btn-preset-load').isDisabled(), 'with no set chosen, load is on');
             await page.locator('#preset-select').selectOption(name);
             assert(!await page.locator('#btn-preset-load').isDisabled(), 'a chosen set cannot be loaded');
+            await page.evaluate(() => localStorage.clear());
+          },
+          'btn-preset-delete': async () => {
+            const name = await firstPreset();
+            const kept = await page.evaluate((key) => localStorage.getItem(key), KEY);
+            await click('#btn-preset-delete');
+            assert.equal(await page.evaluate((key) => localStorage.getItem(key), KEY), '{}', 'the set is not deleted');
+            assert.equal(await text('#btn-preset-delete'), 'Повернути', 'no way back from delete');
+            await click('#btn-preset-delete');
+            assert.equal(await page.evaluate((key) => localStorage.getItem(key), KEY), kept, 'the set does not come back');
+            assert.equal(await page.locator('#preset-select').inputValue(), name, 'the set is not chosen again');
             await page.evaluate(() => localStorage.clear());
           },
           'btn-preset-load': async () => restored('temp', async () => {
