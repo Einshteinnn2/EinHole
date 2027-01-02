@@ -11,6 +11,8 @@ export default defineConfig({
     viewport: { width: 960, height: 540 },
     deviceScaleFactor: 0.5,
     trace: 'off',
+    actionTimeout: 30_000,
+    navigationTimeout: 30_000,
     launchOptions: {
       executablePath: process.env.CHROMIUM_PATH, // unset = Playwright's own browser (CI)
       args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
