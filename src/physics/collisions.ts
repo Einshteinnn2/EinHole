@@ -1,3 +1,4 @@
+import { compressionStep, coolingRate } from './laws.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, type ParticlePool } from './particlePool.ts';
 
 /** Edge of one collision cell in scene units. */
@@ -13,15 +14,6 @@ const MIN_PARCELS = 6;
 const STRIDE = 22;
 /** Mean of a parcel's own cloud-in-cell weight squared over all places in a cell: (2/3)³. */
 const SELF = 8 / 27;
-/** γ − 1 of a monatomic gas. */
-const ADIABAT = 2 / 3;
-/** Seconds in which squeezed gas radiates the extra heat away, far from any body. */
-const COOLING = 5;
-/**
- * Near a body the cooling time is BETA / Ω: the 1/Ω form is Gammie's (2001). The small value is
- * our numerical choice, far below the studied β: shear renews the estimate's noise in that time.
- */
-const BETA = 0.035;
 
 /** The part of a body that sets the orbital frequency around it. */
 export interface Attractor { posX: number; posY: number; posZ: number; mass: number; radius: number; active: boolean }
@@ -175,7 +167,7 @@ export class GasCollisions {
         self += w * w;
       }
       rho += mass[i] * (SELF - self);
-      const change = density[i] > 0 && rho > 0 ? (rho / density[i]) ** ADIABAT : 1;
+      const ratio = density[i] > 0 && rho > 0 ? rho / density[i] : 1;
       density[i] = rho;
       let pull = 0;
       for (const b of bodies) {
@@ -183,12 +175,7 @@ export class GasCollisions {
         const d2 = Math.max(b.radius ** 2, (posX[i] - b.posX) ** 2 + (posY[i] - b.posY) ** 2 + (posZ[i] - b.posZ) ** 2);
         if (b.active) pull = Math.max(pull, b.mass / (d2 * Math.sqrt(d2)));
       }
-      const rate = dt * Math.max(1 / COOLING, Math.sqrt(G * pull) / BETA);
-      const kept = Math.exp(-rate);
-      // The squeeze acts over the whole step, so the new heat radiates only for part of it.
-      // A steady compression then heats the same however far apart the passes are; a sudden jump does not.
-      const added = compression[i] * (change - 1) * (rate > 0 ? (1 - kept) / rate : 1);
-      compression[i] = Math.min(8, Math.max(0.25, 1 + (compression[i] - 1) * kept + added));
+      compression[i] = compressionStep(compression[i], ratio, dt * coolingRate(G * pull));
       for (let c = 0; c < 8; c++) nodeHeat[cubeNode[8 * cube + c]] += weight[8 * i + c] * mass[i] * compression[i];
     }
     // One parcel's own estimate is noisy, so the shown factor is the mass mean around it.

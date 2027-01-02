@@ -1,7 +1,7 @@
 /// <reference types="@webgpu/types" />
 import { DONOR_RATE, MAX_MASSIVE_BODIES, type ImpulseParams } from '../../physics/types.ts';
 import { packFrame, type ColumnFrame } from './column.ts';
-import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, GRAVITY, GRAVITY_PERIOD, IMPULSE, KICK_DT, KICKS, MOVE, PARAMS_BYTES, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
+import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, GRAVITY, GRAVITY_PERIOD, HEAT, IMPULSE, KICK_DT, KICKS, MOVE, PARAMS_BYTES, POTENTIAL, SMOOTH, TONEMAP, HEAT_EVERY } from './gas.wgsl.ts';
 import { FEWEST, FULL, GAS_STRIDE } from './seed.ts';
 
 
@@ -50,6 +50,8 @@ const MODES = { directional: 0, attract: 1, repel: 2, swirl: 3 } as const;
 
 /** CSS pixels from which the gas buffer may be smaller than the canvas on the screen. */
 const SHRINK_FROM = 1_000_000;
+/** Places in the pass list of the heat grid's clear, HEAT and SMOOTH. */
+const HEAT_PASSES = [3, 5, 6];
 /** The counts of MOVE: five per hole and the ring of a lone hole. */
 const FALLEN_BYTES = 21 * 4;
 
@@ -64,6 +66,9 @@ export class GpuGas {
   private readonly mass: GPUBuffer;
   private readonly field: GPUBuffer;
   private readonly potential: GPUBuffer;
+  private readonly heatGrid: GPUBuffer;
+  private thermal: GPUBuffer | null = null;
+  private passes: GPUComputePipeline[] = [];
   private parcels: GPUBuffer | null = null;
   private groups: GPUBindGroup[] = [];
   private steps = 0;
@@ -113,6 +118,7 @@ export class GpuGas {
     this.mass = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.field = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.potential = buffer(CELLS * 8, GPUBufferUsage.STORAGE);
+    this.heatGrid = buffer(CELLS * 8, GPUBufferUsage.STORAGE);
     device.addEventListener('uncapturederror', (e) => (this.error ||= (e as GPUUncapturedErrorEvent).error.message));
     void device.lost.then((info) => (this.error ||= `device lost: ${info.message}`));
     this.context = canvas?.getContext('webgpu') ?? null;
@@ -126,7 +132,7 @@ export class GpuGas {
       if (!adapter) return null;
       const device = await adapter.requestDevice();
       const module = (code: string) => device.createShaderModule({ code });
-      const compute = await Promise.all([CLEAR, DEPOSIT, FIELD, POTENTIAL, MOVE, GRAVITY].map((code) =>
+      const compute = await Promise.all([CLEAR, DEPOSIT, FIELD, POTENTIAL, HEAT, SMOOTH, MOVE, GRAVITY].map((code) =>
         device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(code) } })));
       const push = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(IMPULSE) } });
       const bin = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(COLUMN) } });
@@ -173,6 +179,11 @@ export class GpuGas {
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
       });
       this.count = count;
+      this.thermal?.destroy();
+      this.thermal = this.device.createBuffer({
+        size: count * 16,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+      });
       // The grid's bind group holds the parcel buffer just destroyed.
       if (this.grid) this.grid.bind = undefined;
       const bind = (pipeline: GPUComputePipeline | GPURenderPipeline, ...buffers: (GPUBuffer | null)[]) =>
@@ -180,19 +191,26 @@ export class GpuGas {
           layout: pipeline.getBindGroupLayout(0),
           entries: buffers.flatMap((buffer, binding) => (buffer ? [{ binding, resource: { buffer } }] : [])),
         });
-      const [clear, deposit, field, potential, move, gravity] = this.compute;
+      const [clear, deposit, field, potential, heat, smooth, move, gravity] = this.compute;
+      // Passes of a step, in order; the first three alone build the grid of a paused scene.
+      this.passes = [clear, deposit, field, clear, potential, heat, smooth, move, gravity];
       this.groups = [
         bind(clear, this.mass),
         bind(deposit, this.mass, this.parcels, this.params),
         bind(field, this.mass, this.field, this.params),
+        bind(clear, this.heatGrid),
         bind(potential, this.field, this.potential),
+        bind(heat, this.field, this.parcels, this.params, this.thermal, this.heatGrid),
+        bind(smooth, this.heatGrid, this.parcels, this.thermal),
         bind(move, this.potential, this.parcels, this.params, this.due, this.fallen),
         bind(gravity, this.parcels, this.params, this.kicks),
       ];
-      this.drawGroup = bind(this.draw, this.parcels, this.view, this.field);
+      this.drawGroup = bind(this.draw, this.parcels, this.view, this.field, this.thermal);
       this.kickGroup = bind(this.push, this.parcels, this.kick);
     }
     this.device.queue.writeBuffer(this.parcels!, 0, data);
+    // No history: nothing of the new gas was squeezed yet.
+    this.device.queue.writeBuffer(this.thermal!, 0, new Float32Array(count * 4));
     this.fresh = true;
     // Counts of the gas before are void.
     let total = 0;
@@ -278,10 +296,13 @@ export class GpuGas {
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
     // The last pass takes a phase per KICK_DT of the step, and none where no gas weighs.
-    const items = [CELLS * 4, this.count, CELLS, CELLS, this.count, this.weighs && model.G && dt > 0 ? this.writeKicks(dt) : 0];
-    const passes = dt > 0 ? this.compute : this.compute.slice(0, 3);
+    const items = [CELLS * 4, this.count, CELLS, CELLS * 2, CELLS, this.count, this.count, this.count, this.weighs && model.G && dt > 0 ? this.writeKicks(dt) : 0];
+    const passes = dt > 0 ? this.passes : this.passes.slice(0, 3);
     this.fresh = false;
+    // Heat is slow against a step: its three passes run in one step of HEAT_EVERY, as on the CPU.
+    const heating = this.steps % HEAT_EVERY === 1;
     passes.forEach((pipeline, i) => {
+      if (!heating && HEAT_PASSES.includes(i)) return;
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, this.groups[i]);
       pass.dispatchWorkgroups(Math.ceil(items[i] / 64));
@@ -450,12 +471,21 @@ export class GpuGas {
     this.device.queue.submit([encoder.finish()]);
   }
 
+  /** The shown temperature factor of each parcel (HEAT). For checks, not for the frame loop. */
+  async readHeat(): Promise<number[]> {
+    const all = await this.readBuffer(this.thermal!, this.count * 16);
+    return Array.from({ length: this.count }, (_, i) => 1 + all[4 * i + 2]);
+  }
+
   /** Copy the parcels back. For checks, not for the frame loop. */
-  async read(): Promise<Float32Array> {
-    const size = this.count * GAS_STRIDE * 4;
+  read(): Promise<Float32Array> {
+    return this.readBuffer(this.parcels!, this.count * GAS_STRIDE * 4);
+  }
+
+  private async readBuffer(source: GPUBuffer, size: number): Promise<Float32Array> {
     const staging = this.device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     const encoder = this.device.createCommandEncoder();
-    encoder.copyBufferToBuffer(this.parcels!, 0, staging, 0, size);
+    encoder.copyBufferToBuffer(source, 0, staging, 0, size);
     this.device.queue.submit([encoder.finish()]);
     await staging.mapAsync(GPUMapMode.READ);
     const out = new Float32Array(staging.getMappedRange().slice(0));
