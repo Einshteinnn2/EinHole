@@ -557,6 +557,7 @@ export function addDiskAround(engine: PhysicsEngine, hole: MassiveBody, random: 
     { x: hole.posX, y: hole.posY, z: hole.posZ, vx: hole.velX, vy: hole.velY, vz: hole.velZ, mass: hole.mass, isBH: true },
     [hole.diskNormalX, hole.diskNormalY, hole.diskNormalZ], rs * 3.15, rMax, 0.3, hole.spin >= 0 ? 1 : -1,
     random, hole.colorTemp, 0.24 * massScale, slots);
+  for (const slot of slots) engine.thrown.slots.add(slot);
   engine.initializeState();
   return slots.length;
 }
