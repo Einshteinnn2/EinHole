@@ -5,6 +5,8 @@ export default defineConfig({
   testDir: 'e2e',
   timeout: 300_000, // software WebGL pays for every pixel
   forbidOnly: !!process.env.CI,
+  fullyParallel: true,
+  workers: 2,
   reporter: 'list',
   use: {
     baseURL: 'http://localhost:4173',
