@@ -211,14 +211,21 @@ try {
           await drag(-150);
           return moved;
         };
+        const held = async (key, count = 12) => {
+          const frames = () => page.evaluate((n) => new Promise((done) => {
+            const step = () => (n-- ? requestAnimationFrame(step) : done());
+            step();
+          }), count);
+          await page.keyboard.down(key);
+          await frames();
+          await page.keyboard.up(key);
+          await frames();
+        };
         const fly = async (speed) => {
           await set('camspeed', String(speed));
           await camera('free');
           const from = await distance();
-          await page.keyboard.down('KeyS');
-          await page.waitForTimeout(1500);
-          await page.keyboard.up('KeyS');
-          await page.waitForTimeout(600);
+          await held('KeyS');
           const gone = Math.abs(await distance() - from);
           await camera('orbit');
           return gone;
@@ -261,12 +268,13 @@ try {
           await shut();
         };
         // A tool starts from the create panel and ends at the same button of the dock.
-        const tool = (start, cancel) => async () => {
+        const tool = (start, names, cancel) => async () => {
           await shut();
           await open('create');
           if (start === '[data-tool="impulse"]') await page.evaluate(() => { document.querySelector('.tool-details').open = true; });
           await click(start);
           assert(await shown('#placement-banner'), `${start} starts nothing`);
+          assert.equal(await text('#placement-name'), names, `${start} starts another tool`);
           await click(cancel);
           assert(!await shown('#placement-banner'), `${start} is not cancelled by ${cancel}`);
         };
@@ -288,10 +296,16 @@ try {
             localStorage.setItem(key, JSON.stringify({ [name]: Object.values(JSON.parse(value))[0] }));
           }, [KEY, kept]);
           await load();
-          await page.waitForTimeout(300);
-          assert.equal(await saved(), before, 'A saved set does not bring the settings back');
+          // A file is read in the background: ask until it is in.
+          let now = await saved();
+          for (let i = 0; i < 40 && now !== before; i++) {
+            await page.waitForTimeout(250);
+            now = await saved();
+          }
+          assert.equal(now, before, 'A saved set does not bring the settings back');
         };
 
+        const BODY_NAMES = { black_hole: 'Чорна діра', star: 'Зоря', planet: 'Планета' };
         const CONTROLS = {
           'btn-pause': async () => {
             const before = await attr('#btn-pause', 'aria-label');
@@ -328,6 +342,7 @@ try {
             for (const [to, reads] of [['100', '1:40'], ['0', '0:00']]) {
               await page.locator('#ctl-seek').fill(to);
               assert.equal(await text('#seek-now'), reads, 'the seek bar does nothing');
+              assert.equal(await page.evaluate(() => window.musicTime()), Number(to), 'the seek bar does not move the music');
             }
             await shut();
           },
@@ -406,13 +421,11 @@ try {
           },
           'btn-cam-bary': async () => {
             await camera('free');
-            await page.keyboard.down('KeyD');
-            await page.waitForTimeout(1500);
-            await page.keyboard.up('KeyD');
-            await page.waitForTimeout(600);
+            await held('KeyD');
             const away = await picture();
             await open('camera');
             await click('#btn-cam-bary');
+          await shut();
             await differs('"to the centre of mass" does nothing after free flight', away);
             await camera('orbit');
           },
@@ -483,9 +496,9 @@ try {
               .setInputFiles({ name: 'set.json', mimeType: 'application/json', buffer: exported }));
           },
           ...Object.fromEntries(['black_hole', 'star', 'planet']
-            .map((kind) => [`create=${kind}`, tool(`[data-create="${kind}"]`, '[data-open="create"]')])),
-          'tool=impulse': tool('[data-tool="impulse"]', '[data-open="create"]'),
-          'btn-cancel-placement': tool('[data-create="star"]', '#btn-cancel-placement'),
+            .map((kind) => [`create=${kind}`, tool(`[data-create="${kind}"]`, BODY_NAMES[kind], '[data-open="create"]')])),
+          'tool=impulse': tool('[data-tool="impulse"]', 'Імпульс для газу', '[data-open="create"]'),
+          'btn-cancel-placement': tool('[data-create="star"]', BODY_NAMES.star, '#btn-cancel-placement'),
           summary: async () => {
             await shut();
             await open('create');
@@ -502,8 +515,12 @@ try {
             await open('create');
             await page.evaluate(() => { document.querySelector('.tool-details').open = true; });
             for (const mode of ['repel', 'swirl']) {
+              await open('create');
+              await page.evaluate(() => { document.querySelector('.tool-details').open = true; });
               await page.locator('#ctl-tool-sub').selectOption(mode);
-              assert.equal(await page.locator('#ctl-tool-sub').inputValue(), mode);
+              await click('[data-tool="impulse"]');
+              assert.equal(await attr('#placement-banner', 'data-impulse'), mode, 'the chosen impulse does not reach the tool');
+              await click('#btn-cancel-placement');
             }
             await shut();
           },
@@ -910,16 +927,17 @@ try {
       await page.setViewportSize(size);
       // A phone on its side: the hint of a body being placed leaves the black hole in view.
       if (phone) {
-        const side = { width: 844, height: 390 };
-        await page.setViewportSize(side);
-        await page.locator('[data-open="create"]').click();
-        await page.locator('[data-create="star"]').click();
-        await still('#placement-banner');
-        const hint = await page.locator('#placement-banner').evaluate((el) => el.getBoundingClientRect().toJSON());
-        const x = side.width / 2, y = side.height / 2, hole = 36;
-        assert(hint.right < x - hole || hint.left > x + hole || hint.bottom < y - hole || hint.top > y + hole,
-          `phone ${side.width}x${side.height}: the placement hint hides the black hole (${JSON.stringify(hint)})`);
-        await page.locator('#btn-cancel-placement').click();
+        for (const side of [{ width: 844, height: 390 }, { width: 568, height: 320 }]) {
+          await page.setViewportSize(side);
+          await page.locator('[data-open="create"]').click();
+          await page.locator('[data-create="star"]').click();
+          await still('#placement-banner');
+          const hint = await page.locator('#placement-banner').evaluate((el) => el.getBoundingClientRect().toJSON());
+          const x = side.width / 2, y = side.height / 2, hole = 36;
+          assert(hint.right < x - hole || hint.left > x + hole || hint.bottom < y - hole || hint.top > y + hole,
+            `phone ${side.width}x${side.height}: the placement hint hides the black hole (${JSON.stringify(hint)})`);
+          await page.locator('#btn-cancel-placement').click();
+        }
         await page.setViewportSize(size);
       }
       // Buttons are large enough for a finger.

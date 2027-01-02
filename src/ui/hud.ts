@@ -458,6 +458,8 @@ export class HudController {
     const isSpawn = tool === 'spawn';
     const isPointerTool = tool !== 'inspect';
     this.q('#placement-banner').hidden = !isPointerTool;
+    // What the tool holds; the control test reads it.
+    this.q('#placement-banner').dataset.impulse = this.interactCtrl.impulseConfig.mode;
     const create = this.q('[data-open="create"]');
     const label = isPointerTool ? 'Скасувати' : 'Створити';
     create.innerHTML = isPointerTool ? ICONS.close : ICONS.create;

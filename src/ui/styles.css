@@ -450,7 +450,7 @@ input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 1.5px s
   }
   .sheet-header { padding-block: 0; }
   /* The hint of a body being placed stands beside the hole too. */
-  .placement-banner { left: auto; right: var(--edge-right); transform: none; width: 260px; }
+  .placement-banner { left: auto; right: var(--edge-right); transform: none; width: min(260px, calc(50% - 44px - var(--edge-right))); }
 }
 
 /* On the narrowest bar the lag readout takes the gauge's place, so the slider stays long. */
