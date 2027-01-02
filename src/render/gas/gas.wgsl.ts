@@ -1,5 +1,5 @@
 import { tgpu } from 'typegpu';
-import { captureRadiusWgsl, diskEdgeWgsl, dragShareWgsl, holePullWgsl, pairPullWgsl } from '../../physics/laws.ts';
+import { captureRadiusWgsl, diskEdgeWgsl, dragShareWgsl, holePullWgsl, orbitSpeedWgsl, pairPullWgsl } from '../../physics/laws.ts';
 import { DEFAULT_PHYSICS_CONFIG, DISK_ASPECT, MAX_MASSIVE_BODIES, PAIR_DISK_ASPECT, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
 import { FULL } from './seed.ts';
 /**
@@ -16,7 +16,7 @@ const SCALE = 8192;
 export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 48;
 
 /** WGSL of the drag law, made from the function that the engine runs. */
-const LAWS = tgpu.resolve([dragShareWgsl, holePullWgsl, captureRadiusWgsl, diskEdgeWgsl]);
+const LAWS = tgpu.resolve([dragShareWgsl, holePullWgsl, captureRadiusWgsl, diskEdgeWgsl, orbitSpeedWgsl]);
 const PAIR = tgpu.resolve([pairPullWgsl]);
 
 const COMMON = /* wgsl */ `
@@ -29,7 +29,7 @@ struct Params {
   holes: array<vec4f, 4>,     // position, mass
   motion: array<vec4f, 4>,    // velocity, Schwarzschild radius
   dt: f32, substeps: u32, holeCount: u32, parcels: u32,
-  unused: f32,
+  ring: f32,                  // 1: this step counts the jet's ring (MOVE)
   newtonian: f32,             // 1: no pseudo-relativistic correction
   norm: f32,                  // density as for 100 000 parcels
   pressure: f32,              // 1: full gas force; checks use 0 for gravity alone
@@ -170,7 +170,7 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, mass: f32 }
 @group(0) @binding(2) var<uniform> params: Params;
 @group(0) @binding(3) var<storage, read_write> due: atomic<i32>; // parcels the donor returns this step
 // Per hole, since the last readback: all mass that fell in, the weighed part and its momentum, in units.
-@group(0) @binding(4) var<storage, read_write> fallen: array<atomic<i32>, 20>;
+@group(0) @binding(4) var<storage, read_write> fallen: array<atomic<i32>, 21>;
 // PCG hash (Jarzynski & Olano 2020), in [0, 1).
 fn random(n: u32) -> f32 {
   let s = n * 747796405u + 2891336453u;
@@ -335,6 +335,15 @@ fn ringGas(id: u32) -> Parcel {
       atomicAdd(&fallen[at + 2], i32(round(units * fell.x)));
       atomicAdd(&fallen[at + 3], i32(round(units * fell.y)));
       atomicAdd(&fallen[at + 4], i32(round(units * fell.z)));
+    }
+  }
+  // The jet's ring of a lone hole, 3 rs to 6 rs: mass times orbital speed, on the step read back.
+  if (params.ring > 0.0 && params.holeCount == 1u && p.alive != 0.0) {
+    let r = length(p.pos - params.holes[0].xyz);
+    let inner = 3.0 * params.motion[0].w;
+    if (r >= inner && r < 2.0 * inner) {
+      let speed = orbitSpeed(params.holes[0].w, params.motion[0].w * (1.0 - params.newtonian), r);
+      atomicAdd(&fallen[20], i32(round(abs(p.mass) / params.unit * speed)));
     }
   }
   // Gas on a star or planet comes back at the donor's rate only, as on the CPU.

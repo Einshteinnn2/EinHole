@@ -50,6 +50,8 @@ const MODES = { directional: 0, attract: 1, repel: 2, swirl: 3 } as const;
 
 /** CSS pixels from which the gas buffer may be smaller than the canvas on the screen. */
 const SHRINK_FROM = 1_000_000;
+/** The counts of MOVE: five per hole and the ring of a lone hole. */
+const FALLEN_BYTES = 21 * 4;
 
 /** The gas medium on the graphics card. Physics in gas.wgsl.ts. */
 export class GpuGas {
@@ -76,6 +78,7 @@ export class GpuGas {
   private unit = 1;
   private holeIds = [-1, -1, -1, -1];
   private arrived: FallenGas[] = [];
+  private ring: { id: number; flux: number } | null = null;
   private drawGroup: GPUBindGroup | null = null;
   /** The disk grid asked of the card: its buffers, and the last one that came back. */
   private grid: { frame: GPUBuffer; cells: GPUBuffer; back: GPUBuffer; side: number; bind?: GPUBindGroup } | null = null;
@@ -105,8 +108,8 @@ export class GpuGas {
     this.kick = buffer(48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.view = buffer(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.due = buffer(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-    this.fallen = buffer(80, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
-    this.fallenBack = buffer(80, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    this.fallen = buffer(FALLEN_BYTES, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
+    this.fallenBack = buffer(FALLEN_BYTES, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
     this.mass = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.field = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.potential = buffer(CELLS * 8, GPUBufferUsage.STORAGE);
@@ -203,7 +206,8 @@ export class GpuGas {
     this.arrived = [];
     this.column = null;
     this.next = null;
-    this.device.queue.writeBuffer(this.fallen, 0, new Int32Array(20));
+    this.device.queue.writeBuffer(this.fallen, 0, new Int32Array(FALLEN_BYTES / 4));
+    this.ring = null;
   }
 
   /** Choose the phases that this step kicks; returns the invocations of the gravity pass. */
@@ -239,7 +243,9 @@ export class GpuGas {
     u[33] = Math.min(8, Math.max(1, Math.ceil(dt / SUBSTEP)));
     u[34] = Math.min(4, holes.length);
     u[35] = this.count;
-    f.set([0, model.newtonian ? 1 : 0, FULL / this.count, model.pressure ?? 1], 36);
+    // Brought back when the buffer is free; until then the card goes on counting, so nothing is lost.
+    const read = !this.reading && dt > 0;
+    f.set([read ? 1 : 0, model.newtonian ? 1 : 0, FULL / this.count, model.pressure ?? 1], 36);
     holes.slice(0, 4).forEach((h, i) => f.set(h.disk ?? [0, 1, 0, 8], 40 + i * 4));
     holes.slice(0, 4).forEach((h, i) => { f[68 + 8 * MAX_MASSIVE_BODIES + i] = h.viscosity ?? model.viscosity; });
     f[56] = !model.feed ? 0 : model.ringSupply && holes.length === 2 ? 2 : 1;
@@ -281,17 +287,16 @@ export class GpuGas {
       pass.dispatchWorkgroups(Math.ceil(items[i] / 64));
     });
     pass.end();
-    // Brought back when the buffer is free; until then the card goes on counting, so nothing is lost.
-    const read = !this.reading && dt > 0;
     if (read) {
-      encoder.copyBufferToBuffer(this.fallen, 0, this.fallenBack, 0, 80);
+      encoder.copyBufferToBuffer(this.fallen, 0, this.fallenBack, 0, FALLEN_BYTES);
       encoder.clearBuffer(this.fallen);
     }
     this.device.queue.submit([encoder.finish()]);
-    if (read) void this.bringBack([...this.holeIds], this.loads);
+    // The ring is counted for a lone hole only: its id names the measurement.
+    if (read) void this.bringBack([...this.holeIds], this.loads, holes.length === 1 ? holes[0].id ?? 0 : null);
   }
 
-  private async bringBack(ids: readonly number[], loads: number): Promise<void> {
+  private async bringBack(ids: readonly number[], loads: number, lone: number | null): Promise<void> {
     this.reading = true;
     try {
       await this.fallenBack.mapAsync(GPUMapMode.READ);
@@ -301,6 +306,7 @@ export class GpuGas {
           const [mass, weighed, px, py, pz] = Array.from(n.subarray(i * 5, i * 5 + 5), (x) => x * this.unit);
           if (mass) this.arrived.push({ id, mass, weighed, px, py, pz });
         });
+        if (lone !== null) this.ring = { id: lone, flux: n[20] * this.unit };
       }
       this.fallenBack.unmap();
       this.reading = false;
@@ -312,6 +318,13 @@ export class GpuGas {
   /** The counts that have come back since the last call. */
   takeFallen(): FallenGas[] {
     return this.arrived.splice(0);
+  }
+
+  /** The ring of a lone hole that has come back since the last call (MOVE), else null. */
+  takeRing(): { id: number; flux: number } | null {
+    const ring = this.ring;
+    this.ring = null;
+    return ring;
   }
 
   /**
