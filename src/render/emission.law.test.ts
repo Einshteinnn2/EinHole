@@ -29,7 +29,7 @@ async function disk(impacts: number[], height: number) {
         'uBhDiskParams[0]': { type: '4f' as const, value: [3, 9, 6000, 0] },
         uDiskDensity: { type: '1f' as const, value: [1] },
         uDiskTempScale: { type: '1f' as const, value: [1] },
-        uDiskThickness: { type: '1f' as const, value: [0.1] },
+        uDiskThickness: { type: '4f' as const, value: [0.1, 0.1, 0.1, 0.1] },
       },
     };
   }));

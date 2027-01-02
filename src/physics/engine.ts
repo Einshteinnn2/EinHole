@@ -958,7 +958,8 @@ export class PhysicsEngine {
   }
 
   private measureDiskInflow(bh: MassiveBody): number {
-    const { viscosityAlpha, G, c, usePaczynskiWiita } = this.config;
+    const { G, c, usePaczynskiWiita } = this.config;
+    const viscosityAlpha = bh.viscosity ?? this.config.viscosityAlpha;
     if (viscosityAlpha <= 0 || this.bodies.some((b) => b !== bh && b.active && b.kind === 'black_hole')) return 0;
     const p = this.particles, inner = 3 * bh.radius, outer = 2 * inner;
     let flux = 0;
@@ -1079,7 +1080,6 @@ export class PhysicsEngine {
     const blend = Math.min(1, dt * 6 * Math.max(1, this.pairStride / 4));
     const n = endPair ? count : this.tidal.length;
     let survivingTides = 0;
-    const viscosity = this.config.viscosityAlpha;
     const dragDt = dt * (this.pairStride > 1 ? this.pairStride : 4);
     for (let k = 0; k < n; k++) {
       const i = endPair ? k : this.tidal[k];
@@ -1149,7 +1149,7 @@ export class PhysicsEngine {
         p.kill(i);
         owner = null;
       }
-      if (owner && viscosity > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) this.viscousDrag(i, owner, holes, dragDt);
+      if (owner && (owner.viscosity ?? this.config.viscosityAlpha) > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) this.viscousDrag(i, owner, holes, dragDt);
       // A captured slot can be reused for a new tip in this very step.
       if (isTidal && (flags[i] & PARTICLE_FLAG_ALIVE)) this.tidal[survivingTides++] = i;
       if (heat && p.age[i] > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) {
@@ -1203,7 +1203,7 @@ export class PhysicsEngine {
     const tx = vx - radial * rx, ty = vy - radial * ry, tz = vz - radial * rz;
     // dl/dt = l v_r / (2r) for a Keplerian orbit.
     const aspect = holes.length > 1 ? PAIR_DISK_ASPECT : DISK_ASPECT;
-    const k = dragShare(this.config.viscosityAlpha, aspect, Math.hypot(tx, ty, tz), dt, r);
+    const k = dragShare(bh.viscosity ?? this.config.viscosityAlpha, aspect, Math.hypot(tx, ty, tz), dt, r);
     p.velX[i] -= k * tx;
     p.velY[i] -= k * ty;
     p.velZ[i] -= k * tz;

@@ -231,6 +231,24 @@
   // The user's action in the two-hole scene: the impulse tool, one click on the gas, scene paused
   // (gasImpulse.law.test.ts). Real controller, real gas layer; only the renderer is a stand-in.
   window.drag = drag;
+  // One ring round each of two far holes; only the first hole's disk has α.
+  window.ownViscosity = async (alpha) => {
+    const M = 10, RS = 0.2, at = [-40, 40];
+    const holes = at.map((x, i) => ({ id: i + 1, x, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: M, rs: RS,
+      viscosity: i === 0 ? alpha : 0 }));
+    const data = new Float32Array(2 * 64 * GAS_STRIDE);
+    at.forEach((x, i) => {
+      const one = ring(64, M, RS, 6);
+      for (let k = 0; k < 64; k++) one[k * GAS_STRIDE] += x;
+      data.set(one, i * 64 * GAS_STRIDE);
+    });
+    const gas = await GpuGas.create();
+    gas.load(data);
+    for (let s = 0; s < 60; s++) gas.step(holes, 1 / 30, { newtonian: false, viscosity: 0.9, pressure: 0 });
+    const out = await gas.read();
+    gas.destroy();
+    return Array.from(out);
+  };
   window.impulse = async (mode) => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'binary', 2000);
