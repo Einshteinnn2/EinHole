@@ -1,4 +1,5 @@
 /// <reference types="@webgpu/types" />
+import type { GasView } from '../types.ts';
 import { DONOR_RATE, MAX_MASSIVE_BODIES, type ImpulseParams } from '../../physics/types.ts';
 import { packFrame, type ColumnFrame } from './column.ts';
 import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, GRAVITY, GRAVITY_PERIOD, HEAT, IMPULSE, KICK_DT, KICKS, MOVE, PARAMS_BYTES, POTENTIAL, SMOOTH, TONEMAP, HEAT_EVERY } from './gas.wgsl.ts';
@@ -26,19 +27,7 @@ export interface GasBody {
   mass: number; radius: number;
 }
 
-export interface GasView {
-  /** Column-major view-projection matrix, as three.js keeps it. */
-  viewProjection: ArrayLike<number>;
-  camera: { x: number; y: number; z: number };
-  /** The user's particle size and opacity, 1 at the defaults. */
-  size: number;
-  brightness: number;
-  /** The disk sliders: temperature as a factor, Doppler from 0 to 1. */
-  temperature: number;
-  doppler: number;
-  /** Spheres that hide gas behind them: shadows, stars, planets. */
-  occluders: readonly { x: number; y: number; z: number; r: number }[];
-}
+export type { GasView };
 
 /** The settings of the force law that the user can change. */
 export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number; feed?: boolean; ringSupply?: number; softening?: number; G?: number }
@@ -111,7 +100,7 @@ export class GpuGas {
     this.params = buffer(PARAMS_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.kicks = buffer(16 + 4 * KICKS, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.kick = buffer(48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-    this.view = buffer(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.view = buffer(336, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.due = buffer(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     this.fallen = buffer(FALLEN_BYTES, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
     this.fallenBack = buffer(FALLEN_BYTES, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
@@ -439,7 +428,7 @@ export class GpuGas {
         entries: [{ binding: 0, resource: this.light.createView() }],
       });
     }
-    const f = new Float32Array(76);
+    const f = new Float32Array(84);
     f.set(view.viewProjection, 0);
     f.set([view.camera.x, view.camera.y, view.camera.z, Math.min(4, holes.length)], 16);
     holes.slice(0, 4).forEach((h, i) => f.set([h.x, h.y, h.z, h.rs], 20 + i * 4));
@@ -453,6 +442,8 @@ export class GpuGas {
     f[42] = view.temperature;
     f[43] = view.doppler;
     view.occluders.slice(0, 8).forEach((o, i) => f.set([o.x, o.y, o.z, o.r], 44 + i * 4));
+    const disk = view.disk; // absent: no ray-traced disk to leave the gas to
+    f.set([disk?.slab.x ?? 0, disk?.slab.y ?? 1, disk?.slab.z ?? 0, disk?.slab.w ?? 0, disk?.sheet.x ?? 1, disk?.sheet.y ?? 0], 76);
     this.device.queue.writeBuffer(this.view, 0, f);
     const encoder = this.device.createCommandEncoder();
     const attachment = (target: GPUTextureView): GPURenderPassDescriptor => ({

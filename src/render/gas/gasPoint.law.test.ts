@@ -24,7 +24,7 @@ async function card(scale?: number, clientWidth = 390, clientHeight = 844) {
     createCommandEncoder: () => ({ beginRenderPass: () => pass, finish: noop }),
     addEventListener: noop, lost: new Promise(noop),
     queue: { submit: noop, writeBuffer: (_: unknown, __: number, data: Float32Array) => {
-      if (data.length === 76) view = data.slice();
+      if (data.length === 84) view = data.slice();
     } },
   };
   vi.stubGlobal('GPUBufferUsage', {});
