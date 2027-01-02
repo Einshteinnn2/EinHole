@@ -113,20 +113,92 @@ describe('settings store', () => {
   });
 });
 
-it('the engine runs at the speed of the store, through lag, a new scene and a reset', () => {
+/** A scene that records what the store makes of it. */
+function scene() {
+  const log: string[] = [];
+  let mass = 1;
+  const engine = {
+    config: { ...DEFAULT_PHYSICS_CONFIG },
+    syncBlackHoleRadii: () => { log.push('radii'); },
+    scaleGasMass: (f: number) => { mass *= f; },
+    resizeGas: (n: number) => { log.push(`resize ${n}`); },
+    initializeState: () => { log.push('init'); },
+  };
+  const renderer = {
+    settings: { ...DEFAULT_RENDER_SETTINGS },
+    setDetail(v: number) { Object.assign(this.settings, { detail: v, drsMaxScale: v, drsMinScale: Math.min(0.5, v) }); },
+    invalidateDiskGas: () => { log.push('gas'); },
+  };
+  const camera = { moveSpeed: 0 };
   const store = createSettings();
-  const engine = { config: { timeScale: 1 } };
-  bindSettings(store, engine);
-  const s = () => store.getState();
-  expect(engine.config.timeScale).toBe(DEFAULT_TIME_SCALE);
-  s().change({ speed: 5 });
-  expect(engine.config.timeScale).toBe(5);
-  s().capSpeed(2);
-  expect(engine.config.timeScale).toBe(2);
-  s().applyScene('cloud');
-  expect(engine.config.timeScale).toBe(5);
-  // A writer from outside does not survive a reset.
-  engine.config.timeScale = 1;
-  s().reset();
-  expect(engine.config.timeScale).toBe(DEFAULT_TIME_SCALE);
+  const bound = bindSettings(store, engine, renderer, camera);
+  return { store, s: () => store.getState(), engine, renderer, camera, bound, log, mass: () => mass };
+}
+
+describe('only the store writes the running scene', () => {
+  it('runs at the speed of the store, through lag, a new scene and a reset', () => {
+    const { s, engine, bound } = scene();
+    expect(engine.config.timeScale).toBe(DEFAULT_TIME_SCALE);
+    s().change({ speed: 5 });
+    expect(engine.config.timeScale).toBe(5);
+    s().capSpeed(2);
+    expect(engine.config.timeScale).toBe(2);
+    s().applyScene('cloud');
+    expect(engine.config.timeScale).toBe(5);
+    // A writer from outside does not survive a reset.
+    engine.config.timeScale = 1;
+    bound.reset();
+    expect(engine.config.timeScale).toBe(DEFAULT_TIME_SCALE);
+  });
+
+  it('writes a setting and takes it back', () => {
+    const { s, engine, renderer, camera, log } = scene();
+    expect(engine.config.viscosityAlpha).toBe(0.25);
+    expect(camera.moveSpeed).toBe(DEFAULT_CAMERA_SPEED);
+    s().change({ physics: { G: 2, usePaczynskiWiita: false }, render: { fov: 70 }, cameraSpeed: 5, particleCount: 4000 });
+    expect([engine.config.G, engine.config.usePaczynskiWiita, renderer.settings.fov, camera.moveSpeed]).toEqual([2, false, 70, 5]);
+    expect(log).toEqual(['radii', 'resize 4000', 'gas']);
+    s().change({ physics: { G: 1 }, render: { fov: 55 } });
+    expect([engine.config.G, renderer.settings.fov]).toEqual([1, 55]);
+  });
+
+  it('sets the render scale together with the detail', () => {
+    const { s, renderer } = scene();
+    s().change({ render: { detail: 0.4 } });
+    expect([renderer.settings.drsMaxScale, renderer.settings.drsMinScale]).toEqual([0.4, 0.4]);
+    // An imported set may carry bounds of its own: the detail decides.
+    s().change({ render: { drsMaxScale: 2 } });
+    expect(renderer.settings.drsMaxScale).toBe(0.4);
+  });
+
+  it('recomputes the accelerations when a change is final', () => {
+    const { s, log } = scene();
+    s().commit();
+    expect(log).toEqual(['radii', 'init']);
+  });
+
+  it('keeps the gas mass in step with the density, also after a new scene and a reset', () => {
+    const { s, bound, mass } = scene();
+    s().change({ render: { diskDensity: 2 } });
+    expect(mass()).toBe(2);
+    // The cloud takes no density on load: its gas stands for the setting it was made at.
+    s().applyScene('cloud');
+    bound.sceneLoaded();
+    expect(mass()).toBe(2);
+    s().change({ render: { diskDensity: 4 } });
+    expect(mass()).toBe(4);
+    bound.reset();
+    expect(mass()).toBe(2);
+  });
+
+  it('gives the gas of a loaded scene the chosen density, and its own physics back', () => {
+    const { s, engine, bound, mass } = scene();
+    s().change({ render: { diskDensity: 0.5 }, physics: { enableGravitationalWaves: false } });
+    s().applyScene('gargantua');
+    engine.config.enableGravitationalWaves = true; // the scene loader does this
+    bound.sceneLoaded();
+    expect(engine.config.enableGravitationalWaves).toBe(false);
+    // 0.5 for the slider on the old gas, 0.5 for the new gas.
+    expect(mass()).toBe(0.25);
+  });
 });

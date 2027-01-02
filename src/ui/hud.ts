@@ -11,8 +11,7 @@ import { DEFAULT_VOLUME } from '../audio/tracks.ts';
 import { BODIES, hudMarkup, ICONS, type Sheet } from './hudMarkup.ts';
 import { SoundPanel } from './soundPanel.ts';
 
-const DEFAULT_CAMERA_SPEED = 18;
-import { chosenSpeedOf, timeScaleOf, type SettingsStore } from '../state/settings.ts';
+import { chosenSpeedOf, DEFAULT_CAMERA_SPEED, timeScaleOf, type SettingsStore } from '../state/settings.ts';
 
 const STORAGE_KEY = 'einhole_user_presets_v1';
 
@@ -223,7 +222,6 @@ export class HudController {
       this.editedMasses.clear();
       this.cb.onResetSettings();
       this.sound.setVolume(DEFAULT_VOLUME);
-      this.cameraCtrl.moveSpeed = DEFAULT_CAMERA_SPEED;
       (this.q('#ctl-camspeed') as HTMLInputElement).value = String(DEFAULT_CAMERA_SPEED);
       this.q('#val-camspeed').textContent = String(DEFAULT_CAMERA_SPEED);
       this.syncPhysicsControls();
@@ -255,16 +253,14 @@ export class HudController {
       }
     });
     bindRange('#ctl-detail', '#val-detail', (v) => `${Math.round(v * 100)}%`, (v) => {
-      this.renderer.setDetail(v);
+      this.settings.getState().change({ render: { detail: v } });
       this.speedScale(10);
     });
     bindRange('#ctl-density', '#val-density', (v) => `${v.toFixed(2)}×`, (v) => {
-      this.engine.scaleGasMass(v / this.renderer.settings.diskDensity);
-      this.renderer.settings.diskDensity = v;
-      this.renderer.invalidateDiskGas();
+      this.settings.getState().change({ render: { diskDensity: v } });
     });
     bindRange('#ctl-visc', '#val-visc', (v) => v.toFixed(2), (v) => {
-      this.engine.config.viscosityAlpha = v;
+      this.settings.getState().change({ physics: { viscosityAlpha: v } });
     });
     bindRange('#ctl-pcount', '#val-pcount', (v) => Math.round(v).toLocaleString('uk-UA'), () => {});
     this.q('#ctl-pcount').addEventListener('change', (e) => {
@@ -273,50 +269,50 @@ export class HudController {
       this.cb.onParticleCountChange(Math.round(Number((e.target as HTMLInputElement).value)));
     });
     bindRange('#ctl-temp', '#val-temp', (v) => `${Math.round(v * 100)}%`, (v) => {
-      this.renderer.settings.diskTemperature = v;
+      this.settings.getState().change({ render: { diskTemperature: v } });
     });
     bindRange('#ctl-doppler', '#val-doppler', (v) => `${Math.round(v * 100)}%`, (v) => {
-      this.renderer.settings.dopplerStrength = v;
+      this.settings.getState().change({ render: { dopplerStrength: v } });
     });
     bindRange('#ctl-bloom', '#val-bloom', (v) => v.toFixed(2), (v) => {
-      this.renderer.settings.glareShare = v;
+      this.settings.getState().change({ render: { glareShare: v } });
     });
     bindRange('#ctl-g', '#val-g', (v) => v.toFixed(2), (v) => {
-      this.engine.config.G = v;
-      this.engine.syncBlackHoleRadii();
+      this.settings.getState().change({ physics: { G: v } });
     });
     bindRange('#ctl-nebula', '#val-nebula', (v) => v.toFixed(2), (v) => {
-      this.renderer.settings.nebulaBrightness = v;
+      this.settings.getState().change({ render: { nebulaBrightness: v } });
     });
     bindRange('#ctl-stars', '#val-stars', (v) => v.toFixed(2), (v) => {
-      this.renderer.settings.starBrightness = v;
+      this.settings.getState().change({ render: { starBrightness: v } });
     });
     bindRange('#ctl-fov', '#val-fov', (v) => `${Math.round(v)}°`, (v) => {
-      this.renderer.settings.fov = v;
+      this.settings.getState().change({ render: { fov: v } });
     });
     bindRange('#ctl-camspeed', '#val-camspeed', (v) => `${Math.round(v)}`, (v) => {
-      this.cameraCtrl.moveSpeed = v;
+      this.settings.getState().change({ cameraSpeed: v });
     });
     // Recompute accelerations before the next half-kick, including manual
     // stepping from pause. Only do the full solve on committed slider edits.
-    for (const id of ['#ctl-mass', '#ctl-g', '#ctl-density']) {
-      this.q(id).addEventListener('change', () => this.engine.initializeState());
+    this.q('#ctl-mass').addEventListener('change', () => this.engine.initializeState());
+    for (const id of ['#ctl-g', '#ctl-density']) {
+      this.q(id).addEventListener('change', () => this.settings.getState().commit());
     }
     (this.q('#ctl-pw') as HTMLInputElement).addEventListener('change', (e) => {
-      this.engine.config.usePaczynskiWiita = (e.target as HTMLInputElement).checked;
-      this.engine.initializeState();
+      this.settings.getState().change({ physics: { usePaczynskiWiita: (e.target as HTMLInputElement).checked } });
+      this.settings.getState().commit();
     });
     (this.q('#ctl-feed') as HTMLInputElement).addEventListener('change', (e) => {
-      this.engine.config.enableAccretionFeed = (e.target as HTMLInputElement).checked;
+      this.settings.getState().change({ physics: { enableAccretionFeed: (e.target as HTMLInputElement).checked } });
     });
     (this.q('#ctl-tidal') as HTMLInputElement).addEventListener('change', (e) => {
-      this.engine.config.enableTidalDisruption = (e.target as HTMLInputElement).checked;
+      this.settings.getState().change({ physics: { enableTidalDisruption: (e.target as HTMLInputElement).checked } });
     });
     (this.q('#ctl-gw') as HTMLInputElement).addEventListener('change', (e) => {
-      this.engine.config.enableGravitationalWaves = (e.target as HTMLInputElement).checked;
+      this.settings.getState().change({ physics: { enableGravitationalWaves: (e.target as HTMLInputElement).checked } });
     });
     (this.q('#ctl-drs') as HTMLInputElement).addEventListener('change', (e) => {
-      this.renderer.settings.drsEnabled = (e.target as HTMLInputElement).checked;
+      this.settings.getState().change({ render: { drsEnabled: (e.target as HTMLInputElement).checked } });
     });
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-scene]').forEach((button) => {
@@ -672,19 +668,15 @@ export class HudController {
 
   private applyPresetPayload(payload: UserPresetPayload): void {
     const { timeScale, ...physics } = payload.physics;
-    // The preset's speed is the new choice: an older capped one must not come back over it.
-    this.settings.getState().change({ speed: timeScale });
-    // Orbit speeds depend on G and the force law, so they go in before the load.
-    Object.assign(this.engine.config, physics);
-    Object.assign(this.renderer.settings, payload.render, { horizonScale: 1, diskThickness: 1 });
-    this.renderer.setDetail(this.renderer.settings.detail);
+    // Orbit speeds depend on G and the force law, so they go in before the load. The preset's
+    // speed is the new choice: an older capped one must not come back over it.
+    this.settings.getState().change({ physics, render: { ...payload.render, horizonScale: 1, diskThickness: 1 }, speed: timeScale });
     this.setActiveScene(payload.sceneId);
     this.cb.onSelectScene(payload.sceneId);
     this.cb.onParticleCountChange(payload.particleCount);
     // Loading a scene sets its own regime and speed, so the saved ones go on top.
-    Object.assign(this.engine.config, physics);
-    this.settings.getState().change({ speed: timeScale });
-    this.engine.initializeState();
+    this.settings.getState().change({ physics, speed: timeScale });
+    this.settings.getState().commit();
     this.syncPhysicsControls();
   }
 
