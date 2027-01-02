@@ -16,6 +16,8 @@
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from './engine.ts';
 import { hole } from './law.fixture.ts';
+import { collideStars } from './starCollision.ts';
+import type { MassiveBody } from './types.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
 
 const R = 1.83, M = 1.5;
@@ -148,5 +150,26 @@ describe('Star collision', () => {
       expect(stars).toHaveLength(2);
       expect(gas).toBe(0);
     }
+  });
+});
+
+describe('the merger law without an engine step', () => {
+  const star = (posX: number): MassiveBody => ({
+    id: posX, active: true, name: 'star', kind: 'star' as const, mass: M, radius: R, posX, posY: 0, posZ: 0,
+    velX: 0, velY: 0, velZ: 0, colorTemp: 7000, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0,
+    diskInnerMul: 2, diskOuterMul: 4, spin: 0, accX: 0, accY: 0, accZ: 0, flareEnergy: 0, absorbedCount: 0,
+  });
+
+  it('leaves stars that do not touch, and keeps the mass of stars that do', () => {
+    const e = new PhysicsEngine();
+    const apart = [star(-2 * R), star(2 * R)];
+    expect(collideStars(apart[0], apart[1], e.particles, e.config, [])).toBe(false);
+    const a = star(-0.9 * R), b = star(0.9 * R);
+    const tidal: number[] = [];
+    expect(collideStars(a, b, e.particles, e.config, tidal)).toBe(true);
+    const shed = tidal.reduce((sum, i) => sum + e.particles.mass[i], 0);
+    expect(shed).toBeGreaterThan(0);
+    expect(a.mass + shed).toBeCloseTo(2 * M, 5);
+    expect(b.active).toBe(false);
   });
 });
