@@ -136,6 +136,8 @@ export class PhysicsEngine {
   ringSupply = 0;
   /** Product of the factors of scaleGasMass, for gas that the card got before a change. */
   gasScale = 1;
+  /** Since the card last got parcels: disk slots of thrown holes, and the boost of recentre(). */
+  readonly thrown = { slots: new Set<number>(), vx: 0, vy: 0, vz: 0 };
   /** True while the gas of the graphics card runs: it then counts what falls into the holes. */
   cardGas = false;
   /** The engine's copy of the gas while the card runs it. */
@@ -174,6 +176,7 @@ export class PhysicsEngine {
     this.cardGas = false;
     this.slept.clear();
     this.gasScale = 1;
+    this.gasReloaded();
     this.accumulator = 0;
     this.initialEnergy = 0;
     this.energyInitialized = false;
@@ -711,6 +714,8 @@ export class PhysicsEngine {
   gasReloaded(): void {
     this.cardRing.clear();
     this.diskRate.clear();
+    this.thrown.slots.clear();
+    this.thrown.vx = this.thrown.vy = this.thrown.vz = 0;
   }
 
   private feedJet(bh: MassiveBody, mass: number): void {
@@ -788,7 +793,7 @@ export class PhysicsEngine {
 
   /** Give the sleeping gas back to the engine. */
   wakeGas(): void {
-    this.slept.wake(this.bodies, this.particles);
+    this.slept.wake(this.bodies, this.particles, this.thrown.slots);
   }
 
   /** Momentum that the card's gas gave a body: the opposite of what the body gave the gas. */
@@ -1059,6 +1064,7 @@ export class PhysicsEngine {
     // A lone hole keeps its motion: there is no pair to keep in frame.
     if (holes < 2) return;
     vx /= mass; vy /= mass; vz /= mass;
+    this.thrown.vx += vx; this.thrown.vy += vy; this.thrown.vz += vz;
     for (const b of this.bodies) {
       if (!b.active) continue;
       b.velX -= vx; b.velY -= vy; b.velZ -= vz;

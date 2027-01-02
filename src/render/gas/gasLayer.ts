@@ -2,7 +2,7 @@ import type { PhysicsEngine } from '../../physics/engine.ts';
 import { MAX_PARTICLES, type MassiveBody } from '../../physics/types.ts';
 import { GpuGas, type GasBody, type GasHole, type GasModel, type GasView } from './gpuGas.ts';
 import type { ColumnFrame } from './column.ts';
-import { FEWEST, FULL, seedGas } from './seed.ts';
+import { carryGas, FEWEST, FULL, seedGas } from './seed.ts';
 
 /** Most GPU parcels; four to a CPU parcel, so the particle slider still counts. */
 const PARCELS = 4 * MAX_PARTICLES;
@@ -73,6 +73,9 @@ export class GasLayer {
   private simTime = 0;
   private speed: 'unknown' | 'measuring' | 'known' = 'unknown';
 
+  /** The card's parcels on their way back, before the disk of a thrown hole joins them. */
+  private carried: { card?: { data: Float32Array; thermal: Float32Array } } | null = null;
+
   /** True while the gas of the card is the gas of the scene (the last frame said so). */
   private live = false;
   private denser = 1;
@@ -137,7 +140,15 @@ export class GasLayer {
     // A new hole brings new gas; a reloaded scene restarts the clock; the
     // particle slider changes the parcel count.
     const resized = engine.targetParticleCount !== this.target;
-    if (time < this.simTime - 0.05 || resized || (performance.now() >= this.retryAt && holes.some((h) => !this.seeded.has(h)))) {
+    const rewound = time < this.simTime - 0.05;
+    const joined = holes.some((h) => !this.seeded.has(h));
+    // A hole thrown into card gas: the gas stays on the card (carryGas). The CPU copy is from the
+    // moment the card took over, so a new seed from it would set the scene back.
+    const carry = !rewound && !resized && joined && holes.length >= 2 && holes.length <= 4 && holes.some((h) => this.seeded.has(h));
+    if (carry) {
+      this.carried ??= this.fetch(gas);
+    } else if (rewound || resized || !holes.length || (performance.now() >= this.retryAt && joined)) {
+      this.carried = null;
       this.seeded.clear();
       // One hole has its continuous painted disk already. The shader holds four.
       if (holes.length >= 2 && holes.length <= 4) {
@@ -166,9 +177,12 @@ export class GasLayer {
     }
     this.canvas.style.display = 'block';
     const { holes: states, solids, model } = gasForces(engine, engine.gasScale / this.seededScale);
-    const advance = (dt: number) => {
+    /** Step the gas by dt, to the moment `ago` before the drawn time. */
+    const advance = (dt: number, ago = 0) => {
       for (const push of pushes.splice(0)) gas.impulse(push);
-      gas.step(states, dt, model, solids);
+      const then = <T extends GasHole | GasBody>(b: T): T =>
+        (ago ? { ...b, x: b.x - ago * b.vx, y: b.y - ago * b.vy, z: b.z - ago * b.vz } : b);
+      gas.step(states.map(then), dt, model, solids.map(then));
       gas.render(view, drawnHoles);
     };
     if (this.speed !== 'known') {
@@ -184,14 +198,45 @@ export class GasLayer {
     this.live = true;
     const denser = (this.denser = engine.gasScale / this.seededScale);
     for (const f of gas.takeFallen()) {
-      engine.gasFell(f.id, f.mass * denser, f.weighed * denser, f.px * denser, f.py * denser, f.pz * denser);
+      // Counted before a recentre(): the same boost as the bodies took.
+      const { vx, vy, vz } = engine.thrown;
+      engine.gasFell(f.id, f.mass * denser, f.weighed * denser,
+        (f.px - f.weighed * vx) * denser, (f.py - f.weighed * vy) * denser, (f.pz - f.weighed * vz) * denser);
     }
     for (const f of gas.takePush()) engine.gasPush(f.id, f.px * denser, f.py * denser, f.pz * denser);
     const ring = gas.takeRing();
     if (ring) engine.gasRing(ring.id, ring.flux * denser);
+    const back = this.carried?.card;
+    if (back) {
+      // The scene ran on while the card answered: the gas catches up, a second at most.
+      const wait = Math.min(1, time - this.simTime);
+      const { data, thermal } = carryGas(engine, back.data, back.thermal, denser, Math.random, wait);
+      gas.load(data, thermal);
+      holes.forEach((h) => this.seeded.add(h));
+      this.carried = null;
+      for (this.simTime = time - wait; time - this.simTime > 0.2; this.simTime += 0.2) {
+        advance(0.2, time - this.simTime - 0.2);
+      }
+    }
+    if (this.carried) {
+      // Drawn but not stepped while it is read: the step after the load covers the wait.
+      engine.impulses.unshift(...pushes);
+      gas.render(view, drawnHoles);
+      return true;
+    }
     advance(Math.min(0.2, time - this.simTime));
     this.simTime = Math.max(this.simTime, time);
     return true;
+  }
+
+  /** Ask the card for its parcels; GAS_READY makes a paused scene take them too. */
+  private fetch(gas: GpuGas): NonNullable<GasLayer['carried']> {
+    const carried: NonNullable<GasLayer['carried']> = {};
+    void Promise.all([gas.read(), gas.readThermal(), gas.settle()]).then(([data, thermal]) => {
+      carried.card = { data, thermal };
+      globalThis.dispatchEvent?.(new Event(GAS_READY));
+    }, () => { /* The device is gone, and the gas with it. */ });
+    return carried;
   }
 
   /** Once for a visit: how many parcels fit a frame on this device. */
