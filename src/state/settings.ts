@@ -14,11 +14,10 @@ const PAIR_SCENES: readonly ScenePresetId[] = ['binary', 'merger', 'tidal_collis
 export type PhysicsSettings = Pick<PhysicsConfig, 'G' | 'usePaczynskiWiita' | 'enableAccretionFeed'
   | 'enableTidalDisruption' | 'enableGravitationalWaves' | 'viscosityAlpha'>;
 
-/** The user's speed, the speed-up of the scene above it, and what a slow device still reaches. */
+/** The user's speed and the speed-up of the scene above it. A slow device changes neither. */
 interface Speed {
   chosen: number;
   scene: number | null;
-  cap: number | null;
 }
 
 interface SettingsValues {
@@ -37,7 +36,7 @@ interface SettingsPatch {
   render?: Partial<RenderSettings>;
   particleCount?: number;
   cameraSpeed?: number;
-  /** A speed the user chose. It lifts the scene's speed-up and the cap of lag. */
+  /** A speed the user chose. It lifts the scene's speed-up. */
   speed?: number;
 }
 
@@ -49,15 +48,12 @@ export interface Settings extends SettingsValues {
   applyScene: (id: ScenePresetId) => void;
   /** Time goes at least this fast; a faster choice of the user stays. */
   speedUp: (to: number) => void;
-  /** Lag ends the speed here. Nothing else changes. */
-  capSpeed: (end: number) => void;
   /** Every default, on the running scene. */
   reset: () => void;
 }
 
-/** The speed of the user or the scene, also while a slow device holds it down. */
-export const chosenSpeedOf = ({ speed }: Pick<Settings, 'speed'>): number => speed.scene ?? speed.chosen;
-export const timeScaleOf = (state: Pick<Settings, 'speed'>): number => state.speed.cap ?? chosenSpeedOf(state);
+/** The speed of the user, or of the scene above it. */
+export const timeScaleOf = ({ speed }: Pick<Settings, 'speed'>): number => speed.scene ?? speed.chosen;
 
 /** What a scene decides for itself; everything else is the user's. */
 function regime(id: ScenePresetId): Partial<PhysicsSettings> {
@@ -79,7 +75,7 @@ function defaults(id: ScenePresetId): Omit<SettingsValues, 'revision'> {
     render: { ...DEFAULT_RENDER_SETTINGS },
     particleCount: DEFAULT_PARTICLE_COUNT,
     cameraSpeed: DEFAULT_CAMERA_SPEED,
-    speed: { chosen: DEFAULT_TIME_SCALE, scene: PAIR_SCENES.includes(id) ? PAIR_TIME_SCALE : null, cap: null },
+    speed: { chosen: DEFAULT_TIME_SCALE, scene: PAIR_SCENES.includes(id) ? PAIR_TIME_SCALE : null },
   };
 }
 
@@ -91,7 +87,7 @@ export function createSettings() {
       ...rest,
       physics: physics ? { ...s.physics, ...physics } : s.physics,
       render: render ? { ...s.render, ...render } : s.render,
-      speed: speed === undefined ? s.speed : { chosen: speed, scene: null, cap: null },
+      speed: speed === undefined ? s.speed : { chosen: speed, scene: null },
     })),
     commit: () => set((s) => ({ revision: s.revision + 1 })),
     applyScene: (id) => set((s) => {
@@ -102,13 +98,12 @@ export function createSettings() {
       return {
         sceneId: id,
         physics: same ? s.physics : { ...s.physics, ...regime(id) },
-        speed: { chosen: s.speed.chosen, scene: speedUp ? PAIR_TIME_SCALE : null, cap: null },
+        speed: { chosen: s.speed.chosen, scene: speedUp ? PAIR_TIME_SCALE : null },
       };
     }),
     speedUp: (to) => set((s) => (
-      chosenSpeedOf(s) >= to ? s : { speed: { chosen: s.speed.chosen, scene: to, cap: null } }
+      timeScaleOf(s) >= to ? s : { speed: { chosen: s.speed.chosen, scene: to } }
     )),
-    capSpeed: (end) => set((s) => ({ speed: { ...s.speed, cap: end } })),
     reset: () => set((s) => ({ ...defaults(s.sceneId), revision: s.revision + 1 })),
   })));
 }
