@@ -6,10 +6,13 @@
  *      Tolerance: here a crossing sweeps 0.2% of the star's mass (mean surface density
  *      times its cross-section), so one revolution keeps more than 93% of the angular momentum.
  * Source: https://doi.org/10.1086/147861
- *      A hole added beside the hole gets a bound orbit and shrinks it only by gravitational
- *      radiation (Peters 1964): by his formula an orbit from 30 in to 11 with masses 25 and
- *      12 lasts 408 scene seconds at c = 5.
  * Source: https://doi.org/10.1093/mnras/250.3.505
+ *
+ *      A hole added beside the hole gets a bound orbit. Its orbit shrinks by gravitational
+ *      radiation (Peters 1964) and by the energy that the disk and the star take. By his formula
+ *      an orbit from 30 in to 11 with masses 25 and 12 lasts 408 scene seconds at c = 5.
+ *      Tolerance: no merger in half of that time, never closer than 1.5 times touching,
+ *      never farther than 1.5 times the distance of the click.
  * Source: https://doi.org/10.1103/PhysRev.136.B1224
  */
 import { describe, expect, it } from 'vitest';
@@ -82,12 +85,15 @@ describe('a star in the one-hole scene with its disk', () => {
     const added = engine.addBody({ ...hole, name: 'added', mass, radius: 0.6, posX: x, posY: 0, posZ: z,
       velX, velY, velZ })!;
     addDiskAround(engine, added, createSeededRng(2));
-    let closest = Infinity;
+    let closest = Infinity, farthest = 0;
     for (let i = 0; i < 204 / engine.config.fixedDt; i++) {
       engine.step(engine.config.fixedDt);
-      closest = Math.min(closest, Math.hypot(added.posX - hole.posX, added.posY - hole.posY, added.posZ - hole.posZ));
+      const distance = Math.hypot(added.posX - hole.posX, added.posY - hole.posY, added.posZ - hole.posZ);
+      closest = Math.min(closest, distance);
+      farthest = Math.max(farthest, distance);
     }
     expect(engine.mergers).toBe(0);
     expect(closest).toBeGreaterThan(1.5 * (hole.radius + added.radius));
+    expect(farthest).toBeLessThan(45);
   }, 900_000);
 });
