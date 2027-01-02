@@ -204,10 +204,9 @@ export class GpuGas {
     this.device.queue.writeBuffer(this.fallen, 0, new Int32Array(20));
   }
 
-  /** Advance by dt. Hole states are those at the end of the interval. */
   /** Choose the phases that this step kicks; returns the invocations of the gravity pass. */
   private writeKicks(dt: number): number {
-    const count = Math.min(KICKS, Math.max(1, Math.ceil(dt / KICK_DT - 1e-6)));
+    const count = Math.min(KICKS, Math.max(1, Math.round(dt / KICK_DT)));
     const per = Math.ceil(this.count / GRAVITY_PERIOD);
     const data = new ArrayBuffer(16 + 4 * KICKS);
     new Uint32Array(data).set([this.kicked, count, per]);
@@ -222,6 +221,7 @@ export class GpuGas {
     return count * per;
   }
 
+  /** Advance by dt. Hole states are those at the end of the interval. */
   step(holes: readonly GasHole[], dt: number, model: GasModel = { newtonian: false, viscosity: 0 },
     solids: readonly GasBody[] = []): void {
     // A paused scene does not move, but new parcels still need their density to be drawn.
