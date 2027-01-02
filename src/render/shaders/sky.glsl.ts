@@ -13,10 +13,11 @@ uniform sampler2D uStars;    // equirectangular, equatorial coordinates
 uniform sampler2D uMilkyWay;
 
 // World direction to map coordinates. The galactic centre lies just behind
-// the first view, the galactic plane tilted across it.
+// the first views of the hole scenes (they look down at them), the galactic plane tilted across it, so the
+// lensed band shows how space is curved around each hole.
 vec2 skyUv(vec3 dir) {
-  const vec3 centre = vec3(-0.1203, -0.0301, -0.9923);   // world direction of Sgr A*
-  const vec3 north = vec3(-0.6104, 0.7905, 0.0500);     // world galactic north
+  const vec3 centre = vec3(-0.1300, -0.3700, -0.9199);   // world direction of Sgr A*
+  const vec3 north = vec3(-0.6669, 0.7192, -0.1950);     // world galactic north
   vec3 galactic = vec3(dot(dir, centre), dot(dir, cross(north, centre)), dot(dir, north));
   // Columns: galactic centre, l = 90 and the north pole in equatorial axes.
   vec3 q = mat3(-0.054876, -0.873437, -0.483835,
