@@ -59,6 +59,18 @@
       }
     },
     {
+      "name": "state-holds-values-only",
+      "severity": "error",
+      "from": {
+        "path": "^src/state/",
+        "pathNot": "\\.test\\.ts$"
+      },
+      "to": {
+        "path": "^src/",
+        "pathNot": "^src/(state|scenes)/|^src/(physics|render)/types\\.ts$"
+      }
+    },
+    {
       "name": "engine-and-renderer-are-injected",
       "severity": "error",
       "from": {
@@ -89,7 +101,7 @@
       "severity": "error",
       "from": {
         "path": "^src/[^/]+/",
-        "pathNot": "^src/(physics|scenes|render|audio|controls|ui)/"
+        "pathNot": "^src/(physics|scenes|render|audio|controls|ui|state)/"
       },
       "to": {}
     },

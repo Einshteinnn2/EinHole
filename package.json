@@ -26,7 +26,8 @@
   "dependencies": {
     "es-toolkit": "^1.54.0",
     "three": "^0.188.0",
-    "typegpu": "^0.12.12"
+    "typegpu": "^0.12.12",
+    "zustand": "5.1.1"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
