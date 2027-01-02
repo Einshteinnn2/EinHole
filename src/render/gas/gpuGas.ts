@@ -13,6 +13,8 @@ export interface GasHole {
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   mass: number; rs: number;
+  /** α of this hole's disk; without it the model's. */
+  viscosity?: number;
   /** Spin axis of the hole's disk and its outer edge in Rs, for the feed. */
   disk?: readonly [x: number, y: number, z: number, outer: number];
 }
@@ -237,8 +239,9 @@ export class GpuGas {
     u[33] = Math.min(8, Math.max(1, Math.ceil(dt / SUBSTEP)));
     u[34] = Math.min(4, holes.length);
     u[35] = this.count;
-    f.set([model.viscosity, model.newtonian ? 1 : 0, FULL / this.count, model.pressure ?? 1], 36);
+    f.set([0, model.newtonian ? 1 : 0, FULL / this.count, model.pressure ?? 1], 36);
     holes.slice(0, 4).forEach((h, i) => f.set(h.disk ?? [0, 1, 0, 8], 40 + i * 4));
+    holes.slice(0, 4).forEach((h, i) => { f[68 + 8 * MAX_MASSIVE_BODIES + i] = h.viscosity ?? model.viscosity; });
     f[56] = !model.feed ? 0 : model.ringSupply && holes.length === 2 ? 2 : 1;
     f[58] = model.ringSupply ?? 0;
     u[57] = this.steps++;

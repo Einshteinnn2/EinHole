@@ -237,7 +237,7 @@ export class RelativisticRenderer {
         uRingdown: { value: this.ringdown },
         uBhDiskNormalSpin: { value: this.bhDiskNormalSpin },
         uBhDiskParams: { value: this.bhDiskParams },
-        uDiskThickness: { value: this.settings.diskThickness },
+        uDiskThickness: { value: new THREE.Vector4() },
         uDiskTempScale: { value: this.settings.diskTemperature },
         uDiskDensity: { value: this.settings.diskDensity },
         uDopplerStrength: { value: this.settings.dopplerStrength },
@@ -840,12 +840,15 @@ export class RelativisticRenderer {
           this.bhDiskParams[bhCount].set(
             visualRs * b.diskInnerMul,
             Math.max(visualRs * b.diskInnerMul * 1.15, outer),
-            b.colorTemp,
+            // A hole's own disk temperature, as a share of the scene's scale that the shader applies.
+            b.colorTemp * ((b.diskTemperature ?? this.settings.diskTemperature) / this.settings.diskTemperature),
             b.flareEnergy
           );
+          (this.pass1Material.uniforms.uDiskThickness.value as THREE.Vector4).setComponent(bhCount,
+            this.settings.diskThickness * Math.sqrt(b.diskTemperature ?? this.settings.diskTemperature));
           // The mid disk is about half as hot as its inner-edge setting.
           this.diskLight = this.lightCount;
-          this.addLight(b, b.colorTemp * this.settings.diskTemperature * 0.5,
+          this.addLight(b, b.colorTemp * (b.diskTemperature ?? this.settings.diskTemperature) * 0.5,
             Math.min(1, this.settings.diskDensity));
           // A freshly merged hole swings until it settles.
           const merger = engine.lastMerger;
@@ -923,7 +926,6 @@ export class RelativisticRenderer {
     if (bhCount === 1) this.updateDiskGas(engine);
     else this.invalidateDiskGas();
     // Pressure holds a disk up: H / r = c_s / v_K, and c_s grows as sqrt(T).
-    p1u.uDiskThickness.value = this.settings.diskThickness * Math.sqrt(this.settings.diskTemperature);
     // A lone hole lights a planet only as much as it has gas, known only now.
     if (bhCount === 1 && this.diskLight >= 0) {
       this.lightPower.setComponent(this.diskLight, Math.min(1, this.settings.diskDensity * this.diskMassFactor));

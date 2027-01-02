@@ -13,7 +13,7 @@ export const CELLS = GRID[0] * GRID[1] * GRID[2];
 /** Fixed-point scale of the atomic grid: 2^31 / SCALE parcel masses per node. */
 const SCALE = 8192;
 /** Size of the Params uniform: holes and settings, then MAX_MASSIVE_BODIES stars and planets. */
-export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 32;
+export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 48;
 
 /** WGSL of the drag law, made from the function that the engine runs. */
 const LAWS = tgpu.resolve([dragShareWgsl, holePullWgsl, captureRadiusWgsl]);
@@ -29,7 +29,7 @@ struct Params {
   holes: array<vec4f, 4>,     // position, mass
   motion: array<vec4f, 4>,    // velocity, Schwarzschild radius
   dt: f32, substeps: u32, holeCount: u32, parcels: u32,
-  viscosity: f32,             // α of the disk
+  unused: f32,
   newtonian: f32,             // 1: no pseudo-relativistic correction
   norm: f32,                  // density as for 100 000 parcels
   pressure: f32,              // 1: full gas force; checks use 0 for gravity alone
@@ -44,6 +44,7 @@ struct Params {
   unit: f32,                  // mass of one count of the fallen gas
   G: f32,                     // gravity between the parcels; 0: none
   slots: vec4u,               // where each hole's fallen gas is counted; a hole keeps its place
+  alphas: vec4f,              // α of each hole's disk
 }
 fn nodeIndex(c: vec3i) -> u32 { return u32((c.x * GRID.y + c.y) * GRID.z + c.z); }
 fn inside(c: vec3i) -> bool { return all(c >= vec3i(0)) && all(c < GRID - 1); }
@@ -289,7 +290,7 @@ fn ringGas(id: u32) -> Parcel {
     }
     // α-viscosity, as on the CPU: torques of the owning hole's disk drain
     // angular momentum, only inside its Hill sphere.
-    if (params.viscosity > 0.0) {
+    if (any(params.alphas > vec4f(0.0))) {
       var owner = 0u;
       var strongest = 0.0;
       for (var j = 0u; j < params.holeCount; j++) {
@@ -308,7 +309,7 @@ fn ringGas(id: u32) -> Parcel {
         let tangent = v - out * (dot(v, out) / (r * r));
         // The disks of a pair are thinner than a single disk (check-gas.mjs).
         let aspect = select(${DISK_ASPECT}, ${PAIR_DISK_ASPECT}, params.holeCount > 1u);
-        p.vel -= dragShare(params.viscosity, aspect, length(tangent), h, r) * tangent;
+        p.vel -= dragShare(params.alphas[owner], aspect, length(tangent), h, r) * tangent;
       }
     }
     p.vel += h * accel;
