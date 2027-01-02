@@ -12,6 +12,8 @@ import { BODIES, hudMarkup, ICONS, type Sheet } from './hudMarkup.ts';
 import { SoundPanel } from './soundPanel.ts';
 
 const DEFAULT_CAMERA_SPEED = 18;
+import { chosenSpeedOf, timeScaleOf, type SettingsStore } from '../state/settings.ts';
+
 const STORAGE_KEY = 'einhole_user_presets_v1';
 
 export interface UserPresetPayload {
@@ -48,6 +50,7 @@ export class HudController {
   private readonly cameraCtrl: CameraController;
   private readonly interactCtrl: InteractionController;
   private readonly music: MusicPlayer;
+  private readonly settings: SettingsStore;
   private readonly cb: HudCallbacks;
 
   private activeSceneId: ScenePresetId = 'gargantua';
@@ -75,8 +78,6 @@ export class HudController {
   private paused = false;
   private readonly timeRate = new TimeRate();
   private elPresetSelect!: HTMLSelectElement;
-  /** The speed the user chose, while a slow device holds the scene below it. */
-  private cappedFrom: number | null = null;
   /** Counts the user's scene and setting choices: a file read that one of them overtakes is dropped. */
   private choices = 0;
 
@@ -89,6 +90,7 @@ export class HudController {
     cameraCtrl: CameraController,
     interactCtrl: InteractionController,
     music: MusicPlayer,
+    settings: SettingsStore,
     cb: HudCallbacks
   ) {
     this.root = root;
@@ -97,12 +99,15 @@ export class HudController {
     this.cameraCtrl = cameraCtrl;
     this.interactCtrl = interactCtrl;
     this.music = music;
+    this.settings = settings;
     this.cb = cb;
 
     this.buildDom();
     this.bindEvents();
     this.setPaused(false);
     this.paintRanges();
+    settings.subscribe((s) => s.speed, () => this.renderSpeed());
+    this.renderSpeed();
 
     this.onKeyDownBound = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
@@ -236,8 +241,7 @@ export class HudController {
     };
 
     bindRange('#ctl-timescale', '#val-timescale', (v) => `${v}×`, (v) => {
-      this.engine.config.timeScale = v;
-      this.cappedFrom = null;
+      this.settings.getState().change({ speed: v });
       this.timeRate.pick(v);
     });
     bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(4), (v) => {
@@ -549,7 +553,6 @@ export class HudController {
     const r = this.renderer.settings;
     const percent = (v: number) => `${Math.round(v * 100)}%`;
     set('g', c.G, c.G.toFixed(2));
-    this.speedScale(10);
     set('pcount', this.engine.targetParticleCount, this.engine.targetParticleCount.toLocaleString('uk-UA'));
     set('detail', r.detail, percent(r.detail));
     set('density', r.diskDensity, `${r.diskDensity.toFixed(2)}×`);
@@ -563,9 +566,19 @@ export class HudController {
     (this.q('#ctl-tidal') as HTMLInputElement).checked = c.enableTidalDisruption;
     (this.q('#ctl-drs') as HTMLInputElement).checked = r.drsEnabled;
     set('visc', c.viscosityAlpha, c.viscosityAlpha.toFixed(2));
-    set('timescale', c.timeScale, `${c.timeScale}×`);
     (this.q('#ctl-feed') as HTMLInputElement).checked = c.enableAccretionFeed;
     (this.q('#ctl-gw') as HTMLInputElement).checked = c.enableGravitationalWaves;
+    this.renderSpeed();
+  }
+
+  /** The slider shows the running speed and ends where this device really gets. */
+  private renderSpeed(): void {
+    const state = this.settings.getState();
+    const speed = timeScaleOf(state);
+    const max = state.speed.cap ?? 10;
+    this.speedScale(max);
+    (this.q('#ctl-timescale') as HTMLInputElement).value = String(speed);
+    this.q('#val-timescale').textContent = `${speed}×`;
     this.paintRanges();
   }
 
@@ -577,30 +590,12 @@ export class HudController {
     this.paintRanges();
   }
 
-  /** A speed the user asked for ends where this device really gets; a new scene opens it again. */
-  private endSpeedAt(end: number): void {
-    this.cappedFrom = this.engine.config.timeScale;
-    (this.q('#ctl-timescale') as HTMLInputElement).value = String(end);
-    this.speedScale(end);
-    this.engine.config.timeScale = end;
-  }
-
-  /** The speed of the user or the scene, also while a slow device holds it down. */
-  get chosenSpeed(): number {
-    return this.cappedFrom ?? this.engine.config.timeScale;
-  }
-
-  /** The cap belongs to the scene that lagged: the next one starts from the chosen speed. */
-  liftSpeedCap(): void {
-    if (this.cappedFrom !== null) this.engine.config.timeScale = this.cappedFrom;
-    this.cappedFrom = null;
-  }
-
   updateTelemetry(fps: number): void {
     const metrics = this.engine.computeMetrics();
     this.markClipped();
     const slow = this.timeRate.read(this.engine.simTime, performance.now(), this.engine.config.timeScale, this.paused);
-    if (this.timeRate.end !== null) this.endSpeedAt(this.timeRate.end);
+    // A speed the user asked for ends where this device really gets; a new scene opens it again.
+    if (this.timeRate.end !== null) this.settings.getState().capSpeed(this.timeRate.end);
     const readout = this.q('#val-timescale');
     readout.hidden = !slow;
     if (slow) readout.textContent = slow;
@@ -669,24 +664,26 @@ export class HudController {
         enableTidalDisruption: this.engine.config.enableTidalDisruption,
         enableGravitationalWaves: this.engine.config.enableGravitationalWaves,
         viscosityAlpha: this.engine.config.viscosityAlpha,
-        timeScale: this.cappedFrom ?? this.engine.config.timeScale,
+        timeScale: chosenSpeedOf(this.settings.getState()),
       },
       render: { ...this.renderer.settings },
     };
   }
 
   private applyPresetPayload(payload: UserPresetPayload): void {
+    const { timeScale, ...physics } = payload.physics;
     // The preset's speed is the new choice: an older capped one must not come back over it.
-    this.cappedFrom = null;
+    this.settings.getState().change({ speed: timeScale });
     // Orbit speeds depend on G and the force law, so they go in before the load.
-    Object.assign(this.engine.config, payload.physics);
+    Object.assign(this.engine.config, physics);
     Object.assign(this.renderer.settings, payload.render, { horizonScale: 1, diskThickness: 1 });
     this.renderer.setDetail(this.renderer.settings.detail);
     this.setActiveScene(payload.sceneId);
     this.cb.onSelectScene(payload.sceneId);
     this.cb.onParticleCountChange(payload.particleCount);
-    // Loading a scene sets its own regime, so the saved physics goes on top.
-    Object.assign(this.engine.config, payload.physics);
+    // Loading a scene sets its own regime and speed, so the saved ones go on top.
+    Object.assign(this.engine.config, physics);
+    this.settings.getState().change({ speed: timeScale });
     this.engine.initializeState();
     this.syncPhysicsControls();
   }
