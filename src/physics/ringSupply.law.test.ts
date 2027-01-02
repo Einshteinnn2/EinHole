@@ -30,6 +30,8 @@ import { describe, expect, it } from 'vitest';
 import { loadScenePreset, SCENE_PRESETS, SUPPLIED_SCENES } from '../scenes/presets.ts';
 import { PhysicsEngine } from './engine.ts';
 import { copyAlongOrbit, regrid } from './gasPool.ts';
+import { ringStream } from './supply.ts';
+import { RING_SUPPLY_RADIUS } from './types.ts';
 import { ParticlePool } from './particlePool.ts';
 
 const COUNT = 2000;
@@ -300,5 +302,22 @@ describe('the gas pool resize without an engine', () => {
     expect(regrid(p, 20, (from, slot) => copyAlongOrbit(p, from, slot, [], () => 0.25))).toBe(true);
     expect(p.aliveCount).toBe(20);
     expect(total()).toBeCloseTo(before, 5);
+  });
+});
+
+describe('the ring supply law without an engine', () => {
+  it('starts a parcel at the Keplerian speed of both masses about their centre', () => {
+    const engine = new PhysicsEngine();
+    const hole = (posX: number, mass: number) => engine.addBody({
+      name: 'hole', kind: 'black_hole', mass, radius: 0, posX, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0,
+      colorTemp: 6000, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 3, diskOuterMul: 8, spin: 0,
+    })!;
+    const one = hole(-3, 2), two = hole(2, 3);
+    const p = new ParticlePool(4);
+    p.setParticle(0, 0, 0, 0, 0, 0, 0, 0, 0.25);
+    expect(ringStream(p, 0, one, two, 5, engine.config.G, () => 0.5)).toBeCloseTo(0.25, 6);
+    const r = Math.hypot(p.posX[0], p.posZ[0]);
+    expect(r).toBeCloseTo(5 * RING_SUPPLY_RADIUS, 5);
+    expect(Math.hypot(p.velX[0], p.velZ[0])).toBeCloseTo(Math.sqrt((engine.config.G * 5) / r), 5);
   });
 });

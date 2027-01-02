@@ -4,7 +4,6 @@ import {
   DISK_ASPECT,
   PAIR_DISK_ASPECT,
   RING_ESCAPE_RADIUS,
-  RING_SUPPLY_RADIUS,
   MAX_MASSIVE_BODIES,
   MAX_PARTICLES,
   SCENE_RADIUS,
@@ -14,7 +13,7 @@ import {
   DEBRIS_BUDGET,
   DEBRIS_LIFE,
 } from './types.ts';
-import { captureRadius, dragShare, gravity, diskEdge } from './laws.ts';
+import { captureRadius, dragShare, gravity } from './laws.ts';
 import { GasGravity } from './gasGravity.ts';
 import { GasCollisions, mergeDebris } from './collisions.ts';
 import type {
@@ -36,6 +35,7 @@ import { systemEnergy, systemMomentum } from './energy.ts';
 import { tidalField } from './tides.ts';
 import { launchVelocity } from './launch.ts';
 import { collideStars } from './starCollision.ts';
+import { diskStream, ringStream } from './supply.ts';
 import { barycentre, copyAlongOrbit, hillOwner, regrid, type Frame } from './gasPool.ts';
 import { sumSystem, unbound } from './escape.ts';
 import { disruptStars, measureDonors } from './disruption.ts';
@@ -1051,101 +1051,12 @@ export class PhysicsEngine {
     if (regrid(p, goal, (from, slot) => copyAlongOrbit(p, from, slot, this.bodies, this.rng))) this.initializeState();
   }
 
-  /**
-   * Supply of the common ring: a circle about the pair's centre of mass at the Keplerian speed of
-   * both masses, in the ring's plane. Gravity alone then shapes the streams.
-   */
   private respawnInRing(index: number, one: MassiveBody, two: MassiveBody): void {
-    const total = one.mass + two.mass;
-    const mean = (a: number, b: number) => (a * one.mass + b * two.mass) / total;
-    const dx = two.posX - one.posX, dz = two.posZ - one.posZ;
-    const r = RING_SUPPLY_RADIUS * Math.min(this.ringSupply, Math.hypot(dx, dz));
-    const turn = Math.sign(dx * (two.velZ - one.velZ) - dz * (two.velX - one.velX)) || 1;
-    const angle = this.rng() * Math.PI * 2, height = (this.rng() - 0.5) * 0.04 * r;
-    const ca = Math.cos(angle), sa = Math.sin(angle), speed = turn * Math.sqrt((this.config.G * total) / r);
-    const p = this.particles;
-    this.suppliedMass += p.mass[index];
-    this.placeSupplied(index,
-      mean(one.posX, two.posX) + r * ca, mean(one.posY, two.posY) + height, mean(one.posZ, two.posZ) + r * sa,
-      mean(one.velX, two.velX) - speed * sa, mean(one.velY, two.velY), mean(one.velZ, two.velZ) + speed * ca);
-    p.donor[index] = SUPPLIED_GAS;
-  }
-
-  /** The slot now holds new gas: nothing was measured on it yet. */
-  private placeSupplied(index: number, x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
-    const p = this.particles;
-    p.posX[index] = x; p.posY[index] = y; p.posZ[index] = z;
-    p.velX[index] = vx; p.velY[index] = vy; p.velZ[index] = vz;
-    p.accX[index] = 0; p.accY[index] = 0; p.accZ[index] = 0;
-    p.temp[index] = 3600 + this.rng() * 1400;
-    p.density[index] = -1;
-    p.compression[index] = 1;
-    p.squeeze[index] = 1;
-    p.donor[index] = 0;
-    p.age[index] = 0;
-    p.flags[index] = PARTICLE_FLAG_ALIVE;
+    this.suppliedMass += ringStream(this.particles, index, one, two, this.ringSupply, this.config.G, this.rng);
   }
 
   private respawnInAccretionStream(index: number, bh: MassiveBody): void {
-    const rs = Math.max(bh.radius, 0.5);
-    let rMin = rs * Math.max(bh.diskOuterMul * 0.72, 6.0);
-    let rMax = rs * Math.max(bh.diskOuterMul * 1.15, 12.0);
-    for (const o of this.bodies) {
-      if (o === bh || !o.active || o.kind !== 'black_hole') continue;
-      rMax = diskEdge(rMax, rs, Math.hypot(o.posX - bh.posX, o.posY - bh.posY, o.posZ - bh.posZ), bh.mass, o.mass);
-      // Our choice: a cut disk is fed in its outer quarter.
-      rMin = Math.min(rMin, 0.75 * rMax);
-    }
-    if (rMax === 0) return this.particles.kill(index); // no disk to feed: the gas is gone
-    const r = rMin + this.rng() * (rMax - rMin);
-    const angle = this.rng() * Math.PI * 2;
-    const height = (this.rng() - 0.5) * rs * 0.55;
-
-    const nx = bh.diskNormalX;
-    const ny = bh.diskNormalY;
-    const nz = bh.diskNormalZ;
-    const ux = Math.abs(ny) < 0.9 ? 0 : 1;
-    const uy = Math.abs(ny) < 0.9 ? 1 : 0;
-    const uz = 0;
-
-    let t1x = uy * nz - uz * ny;
-    let t1y = uz * nx - ux * nz;
-    let t1z = ux * ny - uy * nx;
-    const t1Len = Math.hypot(t1x, t1y, t1z) || 1;
-    t1x /= t1Len;
-    t1y /= t1Len;
-    t1z /= t1Len;
-
-    const t2x = ny * t1z - nz * t1y;
-    const t2y = nz * t1x - nx * t1z;
-    const t2z = nx * t1y - ny * t1x;
-
-    const ca = Math.cos(angle);
-    const sa = Math.sin(angle);
-    const rx = (ca * t1x + sa * t2x) * r + nx * height;
-    const ry = (ca * t1y + sa * t2y) * r + ny * height;
-    const rz = (ca * t1z + sa * t2z) * r + nz * height;
-
-    const speed = circularOrbitalSpeed(
-      bh.mass,
-      r,
-      this.config.G,
-      this.config.c,
-      this.config.usePaczynskiWiita,
-      true
-    );
-    const dir = bh.spin >= 0 ? 1 : -1;
-    const tx = (-sa * t1x + ca * t2x) * dir;
-    const ty = (-sa * t1y + ca * t2y) * dir;
-    const tz = (-sa * t1z + ca * t2z) * dir;
-
-    const p = this.particles;
-    this.suppliedMass += p.mass[index];
-    const jitter = () => 0.97 + this.rng() * 0.06;
-    this.placeSupplied(index, bh.posX + rx, bh.posY + ry, bh.posZ + rz,
-      bh.velX + tx * speed * jitter(), bh.velY + ty * speed * jitter(), bh.velZ + tz * speed * jitter());
-    // Test particles, as in the ring supply: an endless supply with weight would grow the hole.
-    p.donor[index] = SUPPLIED_GAS;
+    this.suppliedMass += diskStream(this.particles, index, bh, this.bodies, this.config, this.rng);
   }
 
   tidalField(star: MassiveBody): TidalField | null {
