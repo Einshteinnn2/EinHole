@@ -13,7 +13,7 @@ export const CELLS = GRID[0] * GRID[1] * GRID[2];
 /** Fixed-point scale of the atomic grid: 2^31 / SCALE parcel masses per node. */
 const SCALE = 8192;
 /** Size of the Params uniform: holes and settings, then MAX_MASSIVE_BODIES stars and planets. */
-export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 16;
+export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 32;
 
 /** WGSL of the drag law, made from the function that the engine runs. */
 const LAWS = tgpu.resolve([dragShareWgsl, holePullWgsl, captureRadiusWgsl]);
@@ -41,6 +41,7 @@ struct Params {
   solidMotion: array<vec4f, ${MAX_MASSIVE_BODIES}>, // velocity, radius
   solidCount: u32,
   unit: f32,                  // mass of one count of the fallen gas
+  slots: vec4u,               // where each hole's fallen gas is counted; a hole keeps its place
 }
 fn nodeIndex(c: vec3i) -> u32 { return u32((c.x * GRID.y + c.y) * GRID.z + c.z); }
 fn inside(c: vec3i) -> bool { return all(c >= vec3i(0)) && all(c < GRID - 1); }
@@ -275,7 +276,7 @@ fn ringGas(id: u32) -> Parcel {
   }
   if (took >= 0) {
     let units = abs(p.mass) / params.unit;
-    let at = took * 5;
+    let at = params.slots[took] * 5u;
     atomicAdd(&fallen[at], i32(round(units)));
     if (p.mass > 0.0) {
       atomicAdd(&fallen[at + 1], i32(round(units)));

@@ -70,7 +70,7 @@ export class GpuGas {
   private reading = false;
   private loads = 0;
   private unit = 1;
-  private readonly holeIds = [0, 0, 0, 0];
+  private holeIds = [-1, -1, -1, -1];
   private arrived: FallenGas[] = [];
   private drawGroup: GPUBindGroup | null = null;
   private readonly kick: GPUBuffer;
@@ -174,6 +174,7 @@ export class GpuGas {
     for (let i = 7; i < data.length; i += GAS_STRIDE) total += Math.abs(data[i]);
     this.unit = total / count / 1024 || 1;
     this.loads++;
+    this.holeIds = [-1, -1, -1, -1];
     this.arrived = [];
     this.device.queue.writeBuffer(this.fallen, 0, new Int32Array(20));
   }
@@ -208,6 +209,14 @@ export class GpuGas {
     });
     u[60 + 8 * MAX_MASSIVE_BODIES] = bodies.length;
     f[61 + 8 * MAX_MASSIVE_BODIES] = this.unit;
+    // A hole keeps its place in the counts: after a merger the counts on the way stay its own.
+    const ids = holes.slice(0, 4).map((h) => h.id ?? 0);
+    ids.forEach((id, i) => {
+      let slot = this.holeIds.indexOf(id);
+      if (slot < 0) slot = this.holeIds.findIndex((other) => !ids.includes(other));
+      this.holeIds[slot] = id;
+      u[64 + 8 * MAX_MASSIVE_BODIES + i] = slot;
+    });
     this.device.queue.writeBuffer(this.params, 0, data);
     // The donor's rate, whole parcels at a time (ringSupply.law.test.ts).
     this.donorDue = model.feed && holes.length ? this.donorDue + DONOR_RATE * this.count * dt : 0;
@@ -226,7 +235,6 @@ export class GpuGas {
     });
     pass.end();
     // Brought back when the buffer is free; until then the card goes on counting, so nothing is lost.
-    holes.slice(0, 4).forEach((h, i) => (this.holeIds[i] = h.id ?? 0));
     const read = !this.reading && dt > 0;
     if (read) {
       encoder.copyBufferToBuffer(this.fallen, 0, this.fallenBack, 0, 80);

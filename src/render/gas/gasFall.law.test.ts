@@ -60,7 +60,8 @@ describe('Gas mass into a hole', () => {
       await page.goto(new URL('/scripts/gas-check.html', server.resolvedUrls!.local[0]).href);
       await page.waitForFunction(() => 'fallen' in globalThis, null, { timeout: 30_000 });
       const out = await page.evaluate('window.fallen()') as Record<'off' | 'again' | 'on', {
-        fell: { id: number; mass: number; weighed: number; px: number }[]; left: number; total: number }>;
+        fell: { id: number; mass: number; weighed: number; px: number }[]; left: number; total: number }>
+        & { merged: { id: number; mass: number }[] };
       // Each hole: 300 weighed parcels of 0.5 with vx 0.1 and 100 supplied of 0.25 inside 2 r_s.
       for (const [k, id] of [7, 9].entries()) {
         const f = out.off.fell[k];
@@ -74,6 +75,8 @@ describe('Gas mass into a hole', () => {
       // With the supply on the swallowed parcels come back weightless and keep their mass.
       expect(out.on.fell.reduce((sum, f) => sum + f.mass, 0)).toBeCloseTo(350, 0);
       expect(out.on.left).toBeCloseTo(out.on.total, 0);
+      expect(out.merged.map((f) => f.id)).toEqual([5]);
+      expect(out.merged[0]!.mass).toBeCloseTo(50, 0);
     } finally {
       await browser.close();
       await server.close();

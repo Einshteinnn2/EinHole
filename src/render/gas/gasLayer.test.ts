@@ -77,6 +77,20 @@ describe('what the gas layer hands the graphics card', () => {
     expect(gas.destroy).not.toHaveBeenCalled();
   });
 
+  it('gives what fell on the card to the engine, at the gas density of now', async () => {
+    const { gas, layer, engine, measured } = await start(25_000);
+    await measured();
+    const fell = vi.spyOn(engine, 'gasFell');
+    gas.takeFallen.mockReturnValue([{ id: 7, mass: 4, weighed: 2, px: 1, py: 0, pz: 0 }] as never);
+    expect(layer.frame(engine, {} as never, [])).toBe(true);
+    expect(engine.cardGas).toBe(true);
+    expect(fell).toHaveBeenLastCalledWith(7, 4, 2, 1, 0, 0);
+    // The density slider after the card was loaded.
+    engine.scaleGasMass(3);
+    layer.frame(engine, {} as never, []);
+    expect(fell).toHaveBeenLastCalledWith(7, 12, 6, 3, 0, 0);
+  });
+
   it('a browser that cannot run the gas keeps the disk of the CPU', async () => {
     const { gas, layer, engine, measured } = await start(25_000);
     gas.read.mockRejectedValue(new Error('no such card'));

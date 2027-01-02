@@ -189,6 +189,8 @@ export class PhysicsEngine {
   /** Two holes inside a common ring: their separation when the scene made it, 0 without a ring.
    *  Swallowed and flung-out gas comes back at the ring's inner side. A scene sets this. */
   ringSupply = 0;
+  /** Product of the factors of scaleGasMass, for gas that the card got before a change. */
+  gasScale = 1;
   /** True while the gas of the graphics card runs: it then counts what falls into the holes. */
   cardGas = false;
 
@@ -222,6 +224,7 @@ export class PhysicsEngine {
     this.diskParcelMass = 0;
     this.ringSupply = 0;
     this.cardGas = false;
+    this.gasScale = 1;
     this.accumulator = 0;
     this.initialEnergy = 0;
     this.energyInitialized = false;
@@ -1136,6 +1139,7 @@ export class PhysicsEngine {
     if (!(factor > 0) || factor === 1) return;
     for (let i = 0; i < count; i++) mass[i] *= factor;
     this.diskParcelMass *= factor;
+    this.gasScale *= factor;
     for (const [id, rho] of this.donorDensity) this.donorDensity.set(id, rho * factor);
     // New masses are not a compression: the next pass measures the density afresh.
     this.particles.density.fill(-1);

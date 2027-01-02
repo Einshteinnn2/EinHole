@@ -376,7 +376,25 @@
     gas.load(parcels);
     const off = await once(false), again = await once(false);
     gas.load(parcels);
-    return { off, again, on: await once(true) };
+    const on = await once(true);
+    // A merger while a readback is on its way: counts of the hole that stays are still its own.
+    const three = [-30, 0, 30].map((x, i) => ({ ...holes[0], x, id: [4, 5, 6][i] }));
+    const late = new Float32Array(100 * GAS_STRIDE);
+    // Parcels of the middle hole: just outside 2 r_s, falling in at the second step.
+    for (let n = 0; n < 100; n++) {
+      const a = (2 * Math.PI * n) / 100;
+      late.set([2.75 * Math.cos(a), 0, 2.75 * Math.sin(a), 1, -6 * Math.cos(a), 0, -6 * Math.sin(a), 0.5], n * GAS_STRIDE);
+    }
+    gas.load(late);
+    const model = { newtonian: false, viscosity: 0, pressure: 0 };
+    gas.step(three, 1 / 30, model);
+    gas.step(three, 1 / 30, model);
+    gas.step(three.slice(1), 1 / 30, model);
+    await gas.read();
+    const merged = gas.takeFallen();
+    gas.step(three.slice(1), 1 / 30, model);
+    await gas.read();
+    return { off, again, on, merged: [...merged, ...gas.takeFallen()] };
   };
 
   window.run = async () => {
