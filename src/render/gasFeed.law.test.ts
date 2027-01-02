@@ -2,6 +2,8 @@
  * @law A circular orbit in the Paczyński–Wiita potential Φ = −GM/(r − rs) has speed √(GM·r)/(r − rs).
  *      Gas that the feed returns to a disk starts on such an orbit.
  * Source: https://arxiv.org/abs/0904.0913 (Abramowicz 2009, the Paczyński–Wiita potential)
+ * @law A companion cuts a hole's disk at R = a · R_Egg(q)/a · 0.733 μ^0.07 (circle; μ = lighter mass / total).
+ * Source: https://doi.org/10.1111/j.1365-2966.2005.08905.x (Pichardo, Sparke & Aguilar 2005, eq. 6)
  */
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
@@ -10,7 +12,7 @@ import { CELLS, MOVE, PARAMS_BYTES } from './gas/gas.wgsl.ts';
 const GM = 16, RS = 1.28, OUTER = 8, N = 64;
 
 /** One gas step of the real shader, every parcel swallowed by a second hole at x = 100. */
-async function swallow(feed: number, rs = RS): Promise<number[]> {
+async function swallow(feed: number, rs = RS, far = 100): Promise<number[]> {
   const browser = await chromium.launch({
     executablePath: import.meta.env.CHROMIUM_PATH,
     args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader',
@@ -21,14 +23,14 @@ async function swallow(feed: number, rs = RS): Promise<number[]> {
     // WebGPU needs a secure page; this one is served from memory.
     await page.route('http://localhost/law', (route) => route.fulfill({ contentType: 'text/html', body: '' }));
     await page.goto('http://localhost/law');
-    return await page.evaluate(async ({ code, bytes, cells, feed, GM, RS, OUTER, N }) => {
+    return await page.evaluate(async ({ code, bytes, cells, feed, GM, RS, OUTER, N, far }) => {
       const device = await (await navigator.gpu.requestAdapter())!.requestDevice();
       const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
       const params = new ArrayBuffer(bytes);
       const f = new Float32Array(params), u = new Uint32Array(params);
       f.set([0, 0, 0, GM], 0);
       f.set([0, 0, 0, RS], 20);
-      f.set([100, 0, 0, GM], 4);
+      f.set([far, 0, 0, GM], 4);
       f.set([0, 0, 0, RS], 16);
       f[32] = 0.01;
       u.set([1, 2, N], 33);
@@ -36,7 +38,7 @@ async function swallow(feed: number, rs = RS): Promise<number[]> {
       f.set([0, 1, 0, OUTER], 44);
       f[56] = feed;
       const parcels = new Float32Array(8 * N);
-      for (let i = 0; i < N; i++) parcels.set([100 + RS, 0, 0, 1], 8 * i);
+      for (let i = 0; i < N; i++) parcels.set([far + RS, 0, 0, 1], 8 * i);
       const uniform = buffer(bytes, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       const potential = buffer(cells * 4, GPUBufferUsage.STORAGE);
       const store = buffer(parcels.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
@@ -59,7 +61,7 @@ async function swallow(feed: number, rs = RS): Promise<number[]> {
       device.queue.submit([encoder.finish()]);
       await read.mapAsync(GPUMapMode.READ);
       return Array.from(new Float32Array(read.getMappedRange()));
-    }, { code: MOVE, bytes: PARAMS_BYTES, cells: CELLS, feed, GM, RS: rs, OUTER, N });
+    }, { code: MOVE, bytes: PARAMS_BYTES, cells: CELLS, feed, GM, RS: rs, OUTER, N, far });
   } finally {
     await browser.close();
   }
@@ -96,5 +98,25 @@ describe('GPU gas disk feed', () => {
       angles.push(Math.atan2(z, x));
     }
     expect(new Set(angles.map((a) => Math.floor((a + Math.PI) / (Math.PI / 2)))).size).toBe(4);
+  }, 120_000);
+
+  it('with a companion near: parcels return inside the tidal truncation radius', async () => {
+    const a = 20, out = await swallow(1, RS, a);
+    // Equal masses: Eggleton 1983 gives 0.3789 a for the Roche lobe, μ is 1/2.
+    const limit = a * 0.3789 * 0.733 * 0.5 ** 0.07;
+    for (let i = 0; i < N; i++) {
+      const [px, , z, alive] = out.slice(8 * i, 8 * i + 4);
+      expect(alive).toBe(1);
+      expect(Math.hypot(px - a, z)).toBeLessThan(limit + 0.01);
+    }
+  }, 120_000);
+
+  it('with a companion too near for a disk: parcels stay gone', async () => {
+    const a = 8, out = await swallow(1, RS, a);
+    for (let i = 0; i < N; i++) {
+      expect(out[8 * i + 3]).toBe(0);
+      // A step that did not run reads back as zeros.
+      expect(out[8 * i]).not.toBe(0);
+    }
   }, 120_000);
 });
