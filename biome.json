@@ -2,9 +2,25 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "linter": {
     "rules": {
-      "preset": "none",
-      "suspicious": { "noSkippedTests": "error", "noFocusedTests": "error" },
-      "style": { "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 500 } } }
+      "preset": "recommended",
+      "complexity": { "noImportantStyles": "off", "useOptionalChain": "off" },
+      "correctness": { "noVoidTypeReturn": "off" },
+      "suspicious": {
+        "noSkippedTests": "error",
+        "noFocusedTests": "error",
+        "noAssignInExpressions": "off",
+        "noDuplicateTestHooks": "off",
+        "useIterableCallbackReturn": "off"
+      },
+      "style": {
+        "noDescendingSpecificity": "off",
+        "noNonNullAssertion": "off",
+        "useConst": "off",
+        "useExponentiationOperator": "off",
+        "useTemplate": "off",
+        "useImportType": "off",
+        "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 500 } }
+      }
     }
   },
   "overrides": [
