@@ -13,6 +13,12 @@ function writes(view: PhysicsView): void {
   view.bodies[0].mass = 0;
   // @ts-expect-error no changed setting
   view.config.G = 0;
+  // @ts-expect-error no moved merger
+  view.lastMerger!.time = 0;
+  // @ts-expect-error no changed density
+  view.donorDensity.set(0, 0);
+  // @ts-expect-error no body behind a tide
+  view.tidalField(view.bodies[0])!.source.mass = 0;
   // @ts-expect-error no clock
   view.simTime = 0;
   // @ts-expect-error no stepping
