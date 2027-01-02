@@ -1,6 +1,7 @@
 import type { PhysicsEngine } from '../physics/engine.ts';
 import { mainSequenceTemperature } from '../physics/mainSequence.ts';
 import { TimeRate } from './time-rate';
+import { objectShown, setHoleSetting, syncObjectPanel } from './objectPanel.ts';
 import { SCENE_RADIUS, type BodyKind, type ImpulseMode, type MassiveBody } from '../physics/types.ts';
 import type { RelativisticRenderer } from '../render/pipeline.ts';
 import type { ScenePresetId } from '../scenes/presets.ts';
@@ -12,7 +13,7 @@ import { BODIES, hudMarkup, ICONS, type Sheet } from './hudMarkup.ts';
 import { SoundPanel } from './soundPanel.ts';
 import { PresetPanel, type UserPresetPayload } from './presetPanel.ts';
 
-import { chosenSpeedOf, DEFAULT_CAMERA_SPEED, timeScaleOf, type Settings, type SettingsStore } from '../state/settings.ts';
+import { chosenSpeedOf, DEFAULT_CAMERA_SPEED, timeScaleOf, type SettingsStore } from '../state/settings.ts';
 
 export interface HudCallbacks {
   onSelectScene: (id: ScenePresetId) => void;
@@ -227,7 +228,7 @@ export class HudController {
       this.timeRate.pick(v);
     });
     bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(4), (v) => {
-      const target = this.objectShown();
+      const target = objectShown(this.engine, this.selectedBody);
       if (target) {
         if (!this.editedMasses.has(target)) this.editedMasses.set(target, [target.mass, target.colorTemp]);
         target.mass = v;
@@ -243,7 +244,7 @@ export class HudController {
       this.settings.getState().change({ render: { diskDensity: v } });
     });
     bindRange('#ctl-visc', '#val-visc', (v) => v.toFixed(2), (v) => {
-      this.setHoleSetting('viscosity', v, { physics: { viscosityAlpha: v } });
+      if (setHoleSetting(this.engine, this.selectedBody, 'viscosity', v)) this.settings.getState().change({ physics: { viscosityAlpha: v } });
     });
     bindRange('#ctl-pcount', '#val-pcount', (v) => Math.round(v).toLocaleString('uk-UA'), () => {});
     this.q('#ctl-pcount').addEventListener('change', (e) => {
@@ -252,7 +253,7 @@ export class HudController {
       this.cb.onParticleCountChange(Math.round(Number((e.target as HTMLInputElement).value)));
     });
     bindRange('#ctl-temp', '#val-temp', (v) => `${Math.round(v * 100)}%`, (v) => {
-      this.setHoleSetting('diskTemperature', v, { render: { diskTemperature: v } });
+      if (setHoleSetting(this.engine, this.selectedBody, 'diskTemperature', v)) this.settings.getState().change({ render: { diskTemperature: v } });
     });
     bindRange('#ctl-doppler', '#val-doppler', (v) => `${Math.round(v * 100)}%`, (v) => {
       this.settings.getState().change({ render: { dopplerStrength: v } });
@@ -491,47 +492,13 @@ export class HudController {
     this.syncMatterControls();
   }
 
-  /** The object whose settings the panel shows: the selected one, else the first hole. */
-  private objectShown(): MassiveBody | undefined {
-    return this.selectedBody?.active ? this.selectedBody : this.engine.bodies.find((b) => b.active && b.kind === 'black_hole');
-  }
-
-  /** Beside other holes the value belongs to the shown hole alone. A lone hole's disk is the scene's, so presets keep it. */
-  private setHoleSetting(key: 'diskTemperature' | 'viscosity', value: number, scene: Parameters<Settings['change']>[0]): void {
-    const hole = this.objectShown();
-    if (hole?.kind !== 'black_hole') return;
-    if (this.engine.bodies.some((b) => b !== hole && b.active && b.kind === 'black_hole')) {
-      hole[key] = value;
-    } else {
-      delete hole[key];
-      this.settings.getState().change(scene);
-    }
-  }
-
   private syncMatterControls(): void {
     const hole = this.engine.bodies.find((b) => b.active && b.kind === 'black_hole');
-    const body = this.objectShown();
-    const mass = this.q('#ctl-mass') as HTMLInputElement;
-    const stellar = body && body.kind !== 'black_hole';
-    this.q('#object-title').textContent = body ? `Обʼєкт: ${body.name}` : 'Обʼєкт не вибрано';
-    mass.min = stellar ? '0.01' : '5';
-    mass.step = stellar ? '0.01' : '0.5';
-    mass.value = String(body?.mass ?? 5);
-    this.q('#val-mass').textContent = body?.mass.toFixed(4) ?? '—';
-    this.paintRanges();
-    this.lock('mass', !body);
+    const scene = { temperature: this.renderer.settings.diskTemperature, viscosity: this.engine.config.viscosityAlpha };
+    syncObjectPanel((sel) => this.q(sel), objectShown(this.engine, this.selectedBody), scene, (id, locked) => this.lock(id, locked));
     for (const id of ['density', 'doppler', 'feed', 'tidal', 'pw', 'gw']) {
       this.lock(id, !hole);
     }
-    const disk = body?.kind === 'black_hole' ? body : undefined;
-    const temperature = disk?.diskTemperature ?? this.renderer.settings.diskTemperature;
-    const viscosity = disk?.viscosity ?? this.engine.config.viscosityAlpha;
-    (this.q('#ctl-temp') as HTMLInputElement).value = String(temperature);
-    this.q('#val-temp').textContent = `${Math.round(temperature * 100)}%`;
-    (this.q('#ctl-visc') as HTMLInputElement).value = String(viscosity);
-    this.q('#val-visc').textContent = viscosity.toFixed(2);
-    this.lock('temp', !disk);
-    this.lock('visc', !disk);
     this.paintRanges();
   }
 
