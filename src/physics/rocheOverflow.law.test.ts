@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from './engine.ts';
 import { hole } from './law.fixture.ts';
+import { disruptStars } from './disruption.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
 import { rocheLobe } from './tides.ts';
 
@@ -98,5 +99,26 @@ describe('Roche overflow bookkeeping', () => {
       engine.addBody({ ...bh, name: 'planet', kind: 'planet', mass: 0.001, radius: 0.1, posX: -planetAt });
       expect(engine.tidalField(star)!.source).toBe(bh);
     }
+  });
+});
+
+describe('the overflow law without an engine step', () => {
+  it('keeps the mass and the momentum of the donor and its lost gas', () => {
+    const { engine, light } = binary(1.1);
+    const { bodies, config, particles } = engine;
+    const momentum = () => [light.velX * light.mass, light.velZ * light.mass];
+    const before = momentum(), tidal: number[] = [];
+    disruptStars(1, { bodies, config, particles, rng: () => 0.5, tidal, unmeasured: new Map() });
+    expect(tidal.length).toBeGreaterThan(0);
+    const after = momentum();
+    let shed = 0;
+    for (const i of tidal) {
+      shed += particles.mass[i];
+      after[0] += particles.velX[i] * particles.mass[i];
+      after[1] += particles.velZ[i] * particles.mass[i];
+    }
+    expect(light.mass + shed).toBeCloseTo(LIGHT, 5);
+    expect(after[0]).toBeCloseTo(before[0], 4);
+    expect(after[1]).toBeCloseTo(before[1], 4);
   });
 });
