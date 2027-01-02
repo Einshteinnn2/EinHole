@@ -10,6 +10,8 @@ import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from '../../physics/engine.ts';
 import { PARTICLE_FLAG_TIDAL } from '../../physics/particlePool.ts';
+import { dragShare } from '../../physics/laws.ts';
+import { DISK_ASPECT } from '../../physics/types.ts';
 import { Places } from './fallen.ts';
 
 function nearHole(cardGas: boolean) {
@@ -34,7 +36,9 @@ describe('Gas mass into a hole', () => {
     const card = nearHole(true);
     expect(card.gained).toBe(0);
     expect(card.engine.jetPower(card.hole.id)).toBe(0);
-    expect(card.hole.absorbedCount).toBe(1);
+    // The parcel sleeps: the card reports it (gasAsleep.law.test.ts).
+    expect(card.engine.gasAsleep).toBe(true);
+    expect(card.hole.absorbedCount).toBe(0);
   });
 
   it('gives the card count its weight to the hole and all of it to the jet', () => {
@@ -152,6 +156,19 @@ describe('Gas mass into a hole', () => {
           expect(got).toBeCloseTo(want!, 0);
         }
       }
+      // Newton's third law: each body takes m M dt / r^2 toward the gas with mass, none toward test gas.
+      type Push = { id: number; px: number; py: number; pz: number };
+      const { gravity: push, heavy, drag, light } = await page.evaluate('window.push()') as
+        { gravity: Push[]; heavy: Push[]; drag: number; light: Push[] };
+      expect(push.map((p) => p.id)).toEqual([7, 11]);
+      for (const [k, px] of [100 * 0.5 * 16 / 10 ** 2 / 240, -100 * 0.5 * 2 / 20 ** 2 / 240].entries()) {
+        expect(push[k]!.px / px).toBeCloseTo(1, 2);
+        expect(Math.hypot(push[k]!.py, push[k]!.pz)).toBeLessThan(Math.abs(px) * 0.01);
+      }
+      expect(heavy[0]!.px / (100 * 0.5 * 10000 / 10 ** 2 / 100)).toBeCloseTo(1, 2);
+      // The hole takes what its disk takes from the gas (single disk, its aspect ratio).
+      expect(drag / (100 * 0.5 * 2 * dragShare(0.5, DISK_ASPECT, 2, 1 / 240, 10))).toBeCloseTo(1, 2);
+      expect(light[0]!.px / (-12800 * 0.5 * 0.02 / 30 ** 2 / 120)).toBeCloseTo(1, 1);
       // The jet's ring of a lone hole: 300 parcels of 0.5 at r = 5, each times its orbital speed.
       await page.waitForFunction(() => 'inflowRing' in globalThis);
       const ring = await page.evaluate('window.inflowRing()') as { id: number; flux: number };

@@ -25,7 +25,6 @@ import type {
 } from './types.ts';
 import {
   PARTICLE_FLAG_ALIVE,
-  PARTICLE_FLAG_ASLEEP,
   PARTICLE_FLAG_TIDAL,
   ParticlePool,
   SUPPLIED_GAS,
@@ -36,7 +35,8 @@ import { tidalField } from './tides.ts';
 import { launchVelocity } from './launch.ts';
 import { collideStars } from './starCollision.ts';
 import { diskStream, ringStream } from './supply.ts';
-import { barycentre, copyAlongOrbit, hillOwner, regrid, type Frame } from './gasPool.ts';
+import { copyAlongOrbit, regrid } from './gasPool.ts';
+import { SleptGas } from './gasSleep.ts';
 import { sumSystem, unbound } from './escape.ts';
 import { disruptStars, measureDonors } from './disruption.ts';
 import { gain, gasHeir } from './gain.ts';
@@ -138,10 +138,8 @@ export class PhysicsEngine {
   gasScale = 1;
   /** True while the gas of the graphics card runs: it then counts what falls into the holes. */
   cardGas = false;
-  /** The holes as they were when the card took the test gas, or null while the engine steps it. */
-  private sleptHoles: (Frame & { id: number; mass: number })[] | null = null;
-  /** Mass of card-counted test gas not yet a whole parcel in the tally. */
-  private sleptFallen = 0;
+  /** The engine's copy of the gas while the card runs it. */
+  private readonly slept = new SleptGas();
 
   constructor(config?: Partial<PhysicsConfig>, particleCapacity: number = MAX_PARTICLES) {
     this.config = { ...DEFAULT_PHYSICS_CONFIG, ...config };
@@ -174,8 +172,7 @@ export class PhysicsEngine {
     this.diskParcelMass = 0;
     this.ringSupply = 0;
     this.cardGas = false;
-    this.sleptHoles = null;
-    this.sleptFallen = 0;
+    this.slept.clear();
     this.gasScale = 1;
     this.accumulator = 0;
     this.initialEnergy = 0;
@@ -619,8 +616,8 @@ export class PhysicsEngine {
         accX[i] += dx * pull;
         accY[i] += dy * pull;
         accZ[i] += dz * pull;
-        // Supplied gas is made of test particles: it does not pull a body back.
-        const recoil = donor[i] === SUPPLIED_GAS ? 0 : mass[i] * kernel;
+        // Supplied gas is made of test particles, and the card pushes for its own gas (gasPush).
+        const recoil = donor[i] === SUPPLIED_GAS || (this.cardGas && !(flags[i] & PARTICLE_FLAG_TIDAL)) ? 0 : mass[i] * kernel;
         ax -= dx * recoil;
         ay -= dy * recoil;
         az -= dz * recoil;
@@ -682,29 +679,24 @@ export class PhysicsEngine {
   /**
    * Gas that the graphics card took. Into a hole: the weighed part gives the hole mass and
    * momentum, all of it (`mass`) flares and feeds the jet. Onto a star or planet: only the weighed part.
-   * A hole that has merged since passes it to the heaviest; a star or planet that is gone, see gasHeir.
+   * A body that is gone since passes it on (gasHeir).
    */
   gasFell(holeId: number, mass: number, weighed: number, px: number, py: number, pz: number): void {
-    const heir = gasHeir(this.bodies, holeId);
-    if (heir && heir.kind !== 'black_hole') {
-      if (weighed > 0) gain(heir, weighed, px / weighed, py / weighed, pz / weighed);
+    const bh = gasHeir(this.bodies, holeId);
+    if (bh && bh.kind !== 'black_hole') {
+      if (weighed <= 0) return;
+      this.slept.fell(0, weighed, this.diskParcelMass);
+      gain(bh, weighed, px / weighed, py / weighed, pz / weighed);
       return;
     }
-    const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
-    const bh = holes.find((b) => b.id === heir?.id) ?? holes.sort((a, b) => b.mass - a.mass)[0];
     if (!bh) return;
     if (weighed > 0) {
       gain(bh, weighed, px / weighed, py / weighed, pz / weighed);
       bh.radius = schwarzschildRadius(bh.mass, this.config.G, this.config.c);
     }
-    if (this.sleptHoles && this.diskParcelMass) {
-      // The engine did not see this gas fall: the mass that does not weigh is counted here in parcels.
-      this.sleptFallen += Math.max(0, mass - weighed);
-      const parcels = Math.floor(this.sleptFallen / this.diskParcelMass + 1e-6);
-      this.sleptFallen -= parcels * this.diskParcelMass;
-      bh.absorbedCount += parcels;
-      this.absorbedTotal += parcels;
-    }
+    const parcels = this.slept.fell(mass, weighed, this.diskParcelMass);
+    bh.absorbedCount += parcels;
+    this.absorbedTotal += parcels;
     bh.flareEnergy = Math.min(3, bh.flareEnergy + 80 * mass);
     this.feedJet(bh, mass);
   }
@@ -777,59 +769,36 @@ export class PhysicsEngine {
   }
 
 
-  /** True while the engine leaves the test gas to the card (gasAsleep.law.test.ts). */
+  /** True while the engine leaves the gas to the card (gasAsleep.law.test.ts). */
   get gasAsleep(): boolean {
-    return this.sleptHoles !== null;
+    return this.slept.asleep;
   }
 
   /**
-   * Where the card draws the gas of two or more holes and of nothing else, no one sees or feels the
-   * engine's copy of the test gas: it is not stepped. A star, a planet or torn gas can take it, so
-   * with one of them the engine steps everything.
+   * Where the card draws the gas, it alone moves it: the engine's copy is not stepped. Torn gas
+   * lives on the processor only, so while some flies the engine steps everything.
    */
   private sleepOrWake(): void {
-    const bodies = this.bodies.filter((b) => b.active);
-    const sleep = this.cardGas && bodies.length >= 2 && !this.tidal.length && bodies.every((b) => b.kind === 'black_hole');
-    if (!sleep) return this.wakeGas();
-    if (this.sleptHoles) return;
+    const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
+    if (!this.cardGas || this.tidal.length || !holes.length) return this.wakeGas();
+    if (this.slept.asleep) return;
     this.flushBulkDrift();
-    this.sleptHoles = bodies.map((b) => ({ ...b }));
-    const p = this.particles;
-    for (let i = 0; i < p.count; i++) {
-      if (p.flags[i] !== PARTICLE_FLAG_ALIVE || p.donor[i] !== SUPPLIED_GAS) continue;
-      p.flags[i] = PARTICLE_FLAG_ASLEEP;
-      // The kick loop runs over every slot: a sleeping parcel must have none left.
-      p.accX[i] = p.accY[i] = p.accZ[i] = 0;
-    }
+    this.slept.sleep(holes, this.particles);
   }
 
-  /**
-   * Give the sleeping test gas back: gas inside a hole's region moves with that hole, the rest
-   * with the pair's common centre.
-   */
+  /** Give the sleeping gas back to the engine. */
   wakeGas(): void {
-    const slept = this.sleptHoles;
-    if (!slept) return;
-    this.sleptHoles = null;
-    const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole').sort((a, b) => b.mass - a.mass);
-    // A hole that merged away left its gas to the heaviest one.
-    const now = slept.map((then) => holes.find((b) => b.id === then.id) ?? holes[0]);
-    const pairThen = barycentre(slept), pairNow = barycentre([...new Set(now.filter(Boolean))]);
-    const p = this.particles;
-    for (let i = 0; i < p.count; i++) {
-      if (p.flags[i] !== PARTICLE_FLAG_ASLEEP) continue;
-      p.flags[i] = PARTICLE_FLAG_ALIVE;
-      const owner = hillOwner(slept, p.posX[i], p.posY[i], p.posZ[i]);
-      const from = owner < 0 ? pairThen : slept[owner], to = owner < 0 ? pairNow : now[owner];
-      if (!to) continue;
-      p.posX[i] += to.posX - from.posX;
-      p.posY[i] += to.posY - from.posY;
-      p.posZ[i] += to.posZ - from.posZ;
-      p.velX[i] += to.velX - from.velX;
-      p.velY[i] += to.velY - from.velY;
-      p.velZ[i] += to.velZ - from.velZ;
-    }
-    p.density.fill(-1);
+    this.slept.wake(this.bodies, this.particles);
+  }
+
+  /** Momentum that the card's gas gave a body: the opposite of what the body gave the gas. */
+  gasPush(id: number, px: number, py: number, pz: number): void {
+    // Without the card the engine's own copy pushes the bodies.
+    const b = this.cardGas && gasHeir(this.bodies, id);
+    if (!b) return;
+    b.velX += px / b.mass;
+    b.velY += py / b.mass;
+    b.velZ += pz / b.mass;
   }
 
   /** Finish pending inertial motion before an input changes the state. */
@@ -1012,8 +981,8 @@ export class PhysicsEngine {
     p.velX[i] -= k * tx;
     p.velY[i] -= k * ty;
     p.velZ[i] -= k * tz;
-    // The hole takes the reaction, so linear momentum is conserved.
-    const share = p.donor[i] === SUPPLIED_GAS ? 0 : (k * p.mass[i]) / bh.mass;
+    // The hole takes the reaction, so linear momentum is conserved. For its own gas the card does.
+    const share = p.donor[i] === SUPPLIED_GAS || (this.cardGas && !(p.flags[i] & PARTICLE_FLAG_TIDAL)) ? 0 : (k * p.mass[i]) / bh.mass;
     bh.velX += share * tx;
     bh.velY += share * ty;
     bh.velZ += share * tz;

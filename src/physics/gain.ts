@@ -1,12 +1,16 @@
 import type { MassiveBody } from './types.ts';
 
 /**
- * Who takes the gas that the card counted under this id. A star or planet that is gone (merged, torn,
- * swallowed) leaves it to the body nearest to where it was: the counts are only frames old.
+ * Who takes the gas that the card counted under this id: the counts are only frames old. A hole that
+ * merged away leaves it to the heaviest hole. A star or planet that is gone (merged, torn,
+ * swallowed) leaves it to the body nearest to where it was.
  */
 export function gasHeir(bodies: readonly MassiveBody[], id: number): MassiveBody | undefined {
   const named = bodies.find((b) => b.id === id);
-  if (!named || named.active || named.kind === 'black_hole') return named;
+  if (named?.active) return named;
+  if (!named || named.kind === 'black_hole') {
+    return bodies.filter((b) => b.active && b.kind === 'black_hole').sort((a, b) => b.mass - a.mass)[0];
+  }
   const far = (b: MassiveBody) => (b.posX - named.posX) ** 2 + (b.posY - named.posY) ** 2 + (b.posZ - named.posZ) ** 2;
   return bodies.filter((b) => b.active).sort((a, b) => far(a) - far(b))[0];
 }

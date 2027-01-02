@@ -398,6 +398,44 @@
     return Array.from(gas.takeColumn());
   };
 
+  // Gas with mass beside a hole and a star; supplied gas weighs nothing and pushes nothing.
+  window.push = async () => {
+    const gas = await GpuGas.create();
+    const hole = { id: 7, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: 16, rs: 1.28 };
+    const star = { id: 11, x: 30, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: 2, radius: 4 };
+    const parcels = new Float32Array(200 * GAS_STRIDE);
+    for (let n = 0; n < 200; n++) {
+      parcels.set(n < 100 ? [10, 0, 0, 1, 0, 0, 0, 0.5] : [0, 0, 10, 1, 0, 0, 0, -0.5], n * GAS_STRIDE);
+    }
+    gas.load(parcels);
+    gas.step([hole], 1 / 240, { newtonian: true, viscosity: 0, pressure: 0 }, [star]);
+    await gas.read();
+    const gravity = gas.takePush();
+    // A hole so heavy that all the gas gains half a unit of speed in one step.
+    gas.load(parcels);
+    gas.step([{ ...hole, mass: 10000 }], 1 / 100, { newtonian: true, viscosity: 0, pressure: 0 });
+    await gas.read();
+    const heavy = gas.takePush();
+    // Gas that turns on a circle about a viscous disk: only the drag along y is along the circle.
+    const turning = new Float32Array(100 * GAS_STRIDE);
+    for (let n = 0; n < 100; n++) turning.set([10, 0, 0, 1, 0, 0, 2, 0.5], n * GAS_STRIDE);
+    const turn = async (viscosity) => {
+      gas.load(turning);
+      gas.step([hole], 1 / 240, { newtonian: true, viscosity, pressure: 0 });
+      await gas.read();
+      return gas.takePush()[0].pz;
+    };
+    // The same step without viscosity: what is left is the pull alone.
+    const drag = await turn(0.5) - await turn(0);
+    // A light planet far from much gas: each of 200 groups of parcels gives it a quarter of a count.
+    const many = new Float32Array(12800 * GAS_STRIDE);
+    for (let n = 0; n < 12800; n++) many.set([0, 0, 0, 1, 0, 0, 0, 0.5], n * GAS_STRIDE);
+    gas.load(many);
+    gas.step([], 1 / 120, { newtonian: true, viscosity: 0, pressure: 0 }, [{ ...star, id: 12, mass: 0.02 }]);
+    await gas.read();
+    return { gravity, heavy, drag, light: gas.takePush() };
+  };
+
   window.fallen = async () => {
     const gas = await GpuGas.create();
     const holes = [[-30, 7], [30, 9]].map(([x, id]) => ({ id, x, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: 16, rs: 1.28 }));

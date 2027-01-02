@@ -15,7 +15,7 @@ async function start(particles: number, { fixed = 0, per = 0, stall = 0 } = {}) 
     // The stall falls in the first timed window.
     step: vi.fn((..._args: unknown[]) => { now += fixed + (per * count) / 100_000 + (++frames === 3 ? stall : 0); }),
     render: vi.fn(), destroy: vi.fn(),
-    read: vi.fn(async () => new Float32Array()), takeFallen: vi.fn(() => []), takeRing: vi.fn(() => null), error: false,
+    read: vi.fn(async () => new Float32Array()), takeFallen: vi.fn(() => []), takeRing: vi.fn(() => null), takePush: vi.fn(() => []), error: false,
   };
   vi.spyOn(GpuGas, 'create').mockResolvedValue(gas as unknown as GpuGas);
   vi.stubGlobal('document', { createElement: () => ({ style: {}, remove: () => {} }) });

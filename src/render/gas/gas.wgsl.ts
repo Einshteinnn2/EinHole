@@ -1,4 +1,4 @@
-import { FALLEN_INTS, SOLID_COUNTS } from './fallen.ts';
+import { FALLEN_INTS, PUSH_COUNTS, PUSH_COUNTS_PER_GAS, SOLID_COUNTS } from './fallen.ts';
 import { tgpu } from 'typegpu';
 import { captureRadiusWgsl, compressionStepWgsl, coolingRateWgsl, diskEdgeWgsl, dragShareWgsl, gravityWgsl, orbitSpeedWgsl, pairPullWgsl } from '../../physics/laws.ts';
 import { DEFAULT_PHYSICS_CONFIG, DISK_ASPECT, MAX_MASSIVE_BODIES, PAIR_DISK_ASPECT, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
@@ -167,8 +167,82 @@ const SOFT = 0.25;
   parcels[i].vel += pull * (f32(stride) * kicks.lags[batch / 4u][batch % 4u]);
 }`;
 
+/**
+ * α-viscosity, as on the CPU: torques of the owning hole's disk drain angular momentum, only inside
+ * its Hill sphere. One law for the gas (MOVE) and for the hole that takes the reaction (RECOIL).
+ */
+const VISCOUS = /* wgsl */ `
+// xyz: the velocity that the disk takes from the parcel in a time h; w: the hole of that disk.
+fn viscousPull(pos: vec3f, vel: vec3f, back: f32, h: f32) -> vec4f {
+  if (!any(params.alphas > vec4f(0.0))) { return vec4f(0.0); }
+  var owner = 0u;
+  var strongest = 0.0;
+  for (var j = 0u; j < params.holeCount; j++) {
+    let d = params.holes[j].xyz - params.motion[j].xyz * back - pos;
+    let strength = params.holes[j].w / max(dot(d, d), 1e-6);
+    if (strength > strongest) { strongest = strength; owner = j; }
+  }
+  let out = pos - (params.holes[owner].xyz - params.motion[owner].xyz * back);
+  let r = max(length(out), 1e-3);
+  for (var j = 0u; j < params.holeCount; j++) {
+    if (j != owner && r > 0.5 * distance(params.holes[j].xyz, params.holes[owner].xyz)) { return vec4f(0.0); }
+  }
+  let v = vel - params.motion[owner].xyz;
+  let tangent = v - out * (dot(v, out) / (r * r));
+  // The disks of a pair are thinner than a single disk (check-gas.mjs).
+  let aspect = select(${DISK_ASPECT}, ${PAIR_DISK_ASPECT}, params.holeCount > 1u);
+  return vec4f(dragShare(params.alphas[owner], aspect, length(tangent), h, r) * tangent, f32(owner));
+}
+`;
+
+/**
+ * The momentum that gas with mass gives each hole, star and planet in a step: the opposite of the
+ * pull and drag of MOVE on the gas (Newton's third law). One invocation sums 64 parcels for one body.
+ */
+export const RECOIL = COMMON + LAWS + VISCOUS + /* wgsl */ `
+struct Parcel { pos: vec3f, alive: f32, vel: vec3f, mass: f32 }
+@group(0) @binding(0) var<storage, read> parcels: array<Parcel>;
+@group(0) @binding(1) var<uniform> params: Params;
+@group(0) @binding(2) var<storage, read_write> fallen: array<atomic<i32>, ${FALLEN_INTS}>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let body = id.y;
+  if (body >= params.holeCount + params.solidCount) { return; }
+  let solid = body - min(body, params.holeCount);
+  var sum = vec3f(0.0);
+  var drag = vec3f(0.0);
+  for (var i = id.x * 64u; i < min(id.x * 64u + 64u, params.parcels); i++) {
+    let p = parcels[i];
+    if (p.alive == 0.0 || p.mass <= 0.0) { continue; }
+    if (body < params.holeCount) {
+      let d = params.holes[body].xyz - p.pos;
+      let horizon = params.motion[body].w * (1.0 - params.newtonian);
+      sum -= p.mass * params.holes[body].w * gravity(1.0, horizon, max(dot(d, d), 1e-6), params.soft) * d;
+      let taken = viscousPull(p.pos, p.vel, 0.0, params.dt);
+      if (u32(taken.w) == body) { drag += p.mass * taken.xyz; }
+    } else {
+      let d = params.solids[solid].xyz - p.pos;
+      let radius = params.solidMotion[solid].w;
+      let inv = inverseSqrt(max(dot(d, d), radius * radius) + params.soft);
+      sum -= p.mass * params.solids[solid].w * inv * inv * inv * d;
+    }
+  }
+  var slot = 0u;
+  if (body < params.holeCount) { slot = params.slots[body]; }
+  else { slot = 4u + params.solidSlots[solid / 4u][solid % 4u]; }
+  // The unit is 1/1024 of the mean parcel (GpuGas.load), so this is all the gas.
+  let gas = params.unit * 1024.0 * f32(params.parcels);
+  // A light body gets less than a count from a group: the offset, spread evenly over [0, 1) through
+  // the groups and steps, keeps the sum right where round() would give nothing.
+  let offset = fract(f32(id.x) * 0.618034 + f32(params.step % 4096u) * 0.754878);
+  let units = vec3i(floor((sum * params.dt + drag) * (${PUSH_COUNTS_PER_GAS}.0 / gas) + offset));
+  let at = ${PUSH_COUNTS}u + 3u * slot;
+  atomicAdd(&fallen[at], units.x);
+  atomicAdd(&fallen[at + 1u], units.y);
+  atomicAdd(&fallen[at + 2u], units.z);
+}`;
+
 /** Gas force from the grid, then the gravity of all bodies in short substeps. */
-export const MOVE = COMMON + LAWS + /* wgsl */ `
+export const MOVE = COMMON + LAWS + VISCOUS + /* wgsl */ `
 // mass: the parcel's mass, above zero where it weighs on a hole, below zero for supplied test gas.
 struct Parcel { pos: vec3f, alive: f32, vel: vec3f, mass: f32 }
 @group(0) @binding(0) var<storage, read> potential: array<vec2f>;
@@ -301,30 +375,7 @@ fn ringGas(id: u32) -> Parcel {
       let inv = inverseSqrt(max(r2, radius2) + params.soft);
       accel += params.solids[j].w * inv * inv * inv * d;
     }
-    // α-viscosity, as on the CPU: torques of the owning hole's disk drain
-    // angular momentum, only inside its Hill sphere.
-    if (any(params.alphas > vec4f(0.0))) {
-      var owner = 0u;
-      var strongest = 0.0;
-      for (var j = 0u; j < params.holeCount; j++) {
-        let d = params.holes[j].xyz - params.motion[j].xyz * back - p.pos;
-        let strength = params.holes[j].w / max(dot(d, d), 1e-6);
-        if (strength > strongest) { strongest = strength; owner = j; }
-      }
-      let out = p.pos - (params.holes[owner].xyz - params.motion[owner].xyz * back);
-      let r = max(length(out), 1e-3);
-      var bound = true;
-      for (var j = 0u; j < params.holeCount; j++) {
-        if (j != owner && r > 0.5 * distance(params.holes[j].xyz, params.holes[owner].xyz)) { bound = false; }
-      }
-      if (bound) {
-        let v = p.vel - params.motion[owner].xyz;
-        let tangent = v - out * (dot(v, out) / (r * r));
-        // The disks of a pair are thinner than a single disk (check-gas.mjs).
-        let aspect = select(${DISK_ASPECT}, ${PAIR_DISK_ASPECT}, params.holeCount > 1u);
-        p.vel -= dragShare(params.alphas[owner], aspect, length(tangent), h, r) * tangent;
-      }
-    }
+    p.vel -= viscousPull(p.pos, p.vel, back, h).xyz;
     p.vel += h * accel;
     p.pos += h * p.vel;
   }

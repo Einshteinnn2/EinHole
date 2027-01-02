@@ -1,9 +1,9 @@
 /// <reference types="@webgpu/types" />
-import { decodeFallen, FALLEN_INTS, Places, type FallenGas } from './fallen.ts';
+import { decodeFallen, decodePush, FALLEN_INTS, Places, PUSH_COUNTS_PER_GAS, type FallenGas, type GasPush } from './fallen.ts';
 import type { GasView } from '../types.ts';
 import { DONOR_RATE, MAX_MASSIVE_BODIES, type ImpulseParams } from '../../physics/types.ts';
 import { packFrame, type ColumnFrame } from './column.ts';
-import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, GRAVITY, GRAVITY_PERIOD, HEAT, IMPULSE, KICK_DT, KICKS, MOVE, PARAMS_BYTES, POTENTIAL, SMOOTH, TONEMAP, HEAT_EVERY } from './gas.wgsl.ts';
+import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, GRAVITY, GRAVITY_PERIOD, HEAT, IMPULSE, KICK_DT, KICKS, MOVE, PARAMS_BYTES, POTENTIAL, RECOIL, SMOOTH, TONEMAP, HEAT_EVERY } from './gas.wgsl.ts';
 import { FEWEST, FULL, GAS_STRIDE } from './seed.ts';
 
 export type { FallenGas };
@@ -72,6 +72,8 @@ export class GpuGas {
   private readonly holePlaces = new Places(4);
   private readonly solidPlaces = new Places(MAX_MASSIVE_BODIES);
   private arrived: FallenGas[] = [];
+  private pushed: GasPush[] = [];
+  private recoil: GPUBindGroup | null = null;
   private ring: { id: number; flux: number } | null = null;
   private drawGroup: GPUBindGroup | null = null;
   /** The disk grid asked of the card: its buffers, and the last one that came back. */
@@ -121,7 +123,7 @@ export class GpuGas {
       if (!adapter) return null;
       const device = await adapter.requestDevice();
       const module = (code: string) => device.createShaderModule({ code });
-      const compute = await Promise.all([CLEAR, DEPOSIT, FIELD, POTENTIAL, HEAT, SMOOTH, MOVE, GRAVITY].map((code) =>
+      const compute = await Promise.all([CLEAR, DEPOSIT, FIELD, POTENTIAL, HEAT, SMOOTH, MOVE, GRAVITY, RECOIL].map((code) =>
         device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(code) } })));
       const push = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(IMPULSE) } });
       const bin = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(COLUMN) } });
@@ -180,7 +182,7 @@ export class GpuGas {
           layout: pipeline.getBindGroupLayout(0),
           entries: buffers.flatMap((buffer, binding) => (buffer ? [{ binding, resource: { buffer } }] : [])),
         });
-      const [clear, deposit, field, potential, heat, smooth, move, gravity] = this.compute;
+      const [clear, deposit, field, potential, heat, smooth, move, gravity, recoil] = this.compute;
       // Passes of a step, in order; the first three alone build the grid of a paused scene.
       this.passes = [clear, deposit, field, clear, potential, heat, smooth, move, gravity];
       this.groups = [
@@ -194,6 +196,7 @@ export class GpuGas {
         bind(move, this.potential, this.parcels, this.params, this.due, this.fallen),
         bind(gravity, this.parcels, this.params, this.kicks),
       ];
+      this.recoil = bind(recoil, this.parcels, this.params, this.fallen);
       this.drawGroup = bind(this.draw, this.parcels, this.view, this.field, this.thermal);
       this.kickGroup = bind(this.push, this.parcels, this.kick);
     }
@@ -212,6 +215,7 @@ export class GpuGas {
     this.holePlaces.clear();
     this.solidPlaces.clear();
     this.arrived = [];
+    this.pushed = [];
     this.column = null;
     this.next = null;
     this.device.queue.writeBuffer(this.fallen, 0, new Int32Array(FALLEN_BYTES / 4));
@@ -291,6 +295,12 @@ export class GpuGas {
       pass.setBindGroup(0, this.groups[i]);
       pass.dispatchWorkgroups(Math.ceil(items[i] / 64));
     });
+    // Gas with mass pushes the bodies back (RECOIL).
+    if (this.weighs && dt > 0) {
+      pass.setPipeline(this.compute[8]);
+      pass.setBindGroup(0, this.recoil);
+      pass.dispatchWorkgroups(Math.ceil(this.count / 4096), u[34] + bodies.length);
+    }
     pass.end();
     if (read) {
       encoder.copyBufferToBuffer(this.fallen, 0, this.fallenBack, 0, FALLEN_BYTES);
@@ -309,6 +319,7 @@ export class GpuGas {
       const n = new Int32Array(this.fallenBack.getMappedRange());
       if (loads === this.loads) {
         this.arrived.push(...decodeFallen(n, this.unit, holes, solids));
+        this.pushed.push(...decodePush(n, this.unit * 1024 * this.count / PUSH_COUNTS_PER_GAS, holes, solids));
         if (lone !== null) this.ring = { id: lone, flux: n[20] * this.unit };
       }
       this.fallenBack.unmap();
@@ -319,6 +330,10 @@ export class GpuGas {
   }
 
   /** The counts that have come back since the last call. */
+  takePush(): GasPush[] {
+    return this.pushed.splice(0);
+  }
+
   takeFallen(): FallenGas[] {
     return this.arrived.splice(0);
   }
