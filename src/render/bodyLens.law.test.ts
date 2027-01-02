@@ -86,4 +86,27 @@ describe('light of a body behind holes', () => {
         expect(Math.abs(edge - c.law.images[k][e]), `${c.name}, image ${k}`).toBeLessThan(c.tol)));
     }
   }, 120_000);
+
+  // Only light that passes the hole is bent. From beside the hole half of the path is left, which moves
+  // the image by rs / (2 distance) (1.5 rs b^3 / (x^2 + b^2)^(5/2), weighted to the source); from in front still less. Nothing is pushed out of the way.
+  it('shows a body in front of the hole or beside it where it stands', async () => {
+    const cases = [
+      { name: 'behind', z: L, x: 200 },
+      { name: 'beside', z: 0, x: 200 },
+      { name: 'in front', z: -L / 2, x: 100 },
+    ];
+    const rows = await renderRows(GEODESIC_RAYMARCH_FRAG, cases.map((c) => ({
+      uniforms: uniforms([hole], [{ at: [c.x, 0, c.z], map: 0, radius: RADIUS }]), width: WIDTH, output: 0,
+    })));
+    const [behindShift, besideShift, frontShift] = cases.map((c, i) => {
+      // The image on the side of the body; the weak second image lies on the other side.
+      const run = images(rows[i]).filter((r) => r[0] > 0).at(-1)!;
+      const seen = (run[0] + run[1]) / 2, stands = Math.atan(c.x / (D + c.z));
+      console.log(c.name, 'engine', stands.toFixed(6), 'screen', seen.toFixed(6), 'shift', (seen - stands).toExponential(1));
+      return seen - stands;
+    });
+    expect(behindShift).toBeGreaterThan(1e-3);
+    expect(Math.abs(besideShift - 1 / (2 * D))).toBeLessThan(1e-5);
+    expect(Math.abs(frontShift)).toBeLessThan(2e-5);
+  }, 120_000);
 });
