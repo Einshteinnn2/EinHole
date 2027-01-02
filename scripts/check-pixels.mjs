@@ -5,9 +5,10 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { build, preview } from 'vite';
+import { partViews } from './law-gate.mjs';
 
 // Proves that this tree draws the same pixels as a base commit, on a fixed clock and seed.
-// Usage: node scripts/check-pixels.mjs <base-ref>
+// Usage: node scripts/check-pixels.mjs <base-ref> [--part=k/3] (one view: desktop, portrait, gas)
 const profiles = {
   desktop: { viewport: { width: 320, height: 200 } },
   // A plain portrait screen. Phone emulation gave other pixels on each run of a CI runner.
@@ -172,7 +173,7 @@ async function gas({ page, step, shot, click, set }) {
   await shot('gas');
 }
 
-async function shoot(browsers, root, work, canaryOnly) {
+async function shoot(browsers, root, work, views, canaryOnly) {
   const outDir = join(work, `dist-${Math.random().toString(36).slice(2)}`);
   await build({ root, logLevel: 'error', build: { outDir, emptyOutDir: true } });
   const server = await preview({ root, logLevel: 'error', build: { outDir }, preview: { port: 0 } });
@@ -180,12 +181,13 @@ async function shoot(browsers, root, work, canaryOnly) {
   const shots = new Map();
   try {
     for (const [profile, options] of Object.entries(profiles)) {
+      if (!views.includes(profile)) continue;
       const view = await open(browsers.webgl, url, options, profile, shots);
       const ids = await scenes(view, canaryOnly);
       if (!canaryOnly) await actions(view, ids[0]);
       await view.page.close();
     }
-    if (!canaryOnly) {
+    if (!canaryOnly && views.includes('gas')) {
       const view = await open(browsers.webgpu, url, profiles.desktop, 'desktop', shots);
       await gas(view);
       await view.page.close();
@@ -199,6 +201,7 @@ async function shoot(browsers, root, work, canaryOnly) {
 const differing = (a, b) => [...b.keys()].filter((key) => !a.get(key)?.equals(b.get(key)));
 
 export async function samePixels(base) {
+  const views = partViews(process.argv);
   const work = mkdtempSync(join(tmpdir(), 'einhole-pixels-'));
   const before = join(work, 'base');
   const mutated = join(work, 'canary');
@@ -214,8 +217,8 @@ export async function samePixels(base) {
   execFileSync('git', ['worktree', 'add', '--quiet', '--detach', before, base]);
   try {
     symlinkSync(resolve('node_modules'), join(before, 'node_modules'), 'junction');
-    const expected = await shoot(browsers, before, work);
-    const actual = await shoot(browsers, process.cwd(), work);
+    const expected = await shoot(browsers, before, work, views);
+    const actual = await shoot(browsers, process.cwd(), work, views);
     const changed = differing(expected, actual);
     if (changed.length) {
       console.error(`Pixels differ from ${base.slice(0, 7)}: ${changed.join(', ')}`);
@@ -228,6 +231,12 @@ export async function samePixels(base) {
       }
       return false;
     }
+    const proven = `Pixels: ${actual.size} images of ${views.join(', ')} identical to ${base.slice(0, 7)}`;
+    // The gas view has no canary.
+    if (!views.some((view) => view in profiles)) {
+      console.log(`${proven}.`);
+      return true;
+    }
     // The comparison must see a small change of look, or its "same" means nothing.
     for (const path of ['src', 'index.html', 'package.json', 'tsconfig.json', 'vite.config.ts']) {
       cpSync(path, join(mutated, path), { recursive: true });
@@ -237,9 +246,9 @@ export async function samePixels(base) {
     const source = readFileSync(target, 'utf8');
     if (!source.includes(canary.from)) throw new Error(`check-pixels canary is stale: ${canary.file}`);
     writeFileSync(target, source.replace(canary.from, canary.to));
-    const dimmed = await shoot(browsers, mutated, work, true);
+    const dimmed = await shoot(browsers, mutated, work, views, true);
     if (differing(expected, dimmed).length !== dimmed.size) throw new Error('check-pixels missed a 2% change of look');
-    console.log(`Pixels: ${actual.size} images identical to ${base.slice(0, 7)}; a 2% dimming is caught.`);
+    console.log(`${proven}; a 2% dimming is caught.`);
     return true;
   } finally {
     await Promise.all([browsers.webgl.close(), browsers.webgpu.close()]);
@@ -249,5 +258,5 @@ export async function samePixels(base) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  process.exit(await samePixels(process.argv[2] ?? 'origin/main') ? 0 : 1);
+  process.exit(await samePixels(process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? 'origin/main') ? 0 : 1);
 }
