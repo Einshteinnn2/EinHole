@@ -27,7 +27,7 @@ If you lack write access, fork the repository. Start a branch from the latest
   [shaders](src/render/shaders). [Gas](src/render/gas/gasLayer.ts) can also
   use WebGPU.
 - [Controls](src/controls) handle camera movement and pointer tools.
-  The [HUD](src/ui/hud.ts) binds buttons and shortcuts and displays metrics.
+  The [HUD](src/ui/hud.ts) binds buttons and shortcuts and displays metrics; [settings controls](src/ui/settingsControls.ts) bind the sliders and switches.
 
 ## Check your change
 
