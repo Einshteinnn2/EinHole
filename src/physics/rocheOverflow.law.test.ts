@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from './engine.ts';
 import { hole } from './law.fixture.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
+import { rocheLobe } from './tides.ts';
 
 const LIGHT = 0.5, HEAVY = 2, A = 6;
 const q = LIGHT / HEAVY;
@@ -28,6 +29,12 @@ function binary(fill: number) {
   engine.initializeState();
   return { engine, heavy, light };
 }
+
+describe('Roche lobe radius', () => {
+  it('is 0.379 of the separation for two equal masses', () => {
+    expect(rocheLobe(1)).toBeCloseTo(0.3789, 4);
+  });
+});
 
 describe('Roche overflow between stars', () => {
   it('starts when the light star overfills its lobe by 2%, not 2% below', () => {
