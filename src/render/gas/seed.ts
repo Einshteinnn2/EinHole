@@ -15,6 +15,7 @@ const SPREAD = 0.24;
  * and orbital plane stay the same.
  */
 export function seedGas(engine: PhysicsEngine, count: number, random: () => number): Float32Array<ArrayBuffer> {
+  engine.wakeGas();
   const p = engine.particles;
   const holes = engine.bodies.filter((b) => b.active && b.kind === 'black_hole');
   const parents: number[] = [];

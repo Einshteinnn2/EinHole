@@ -547,7 +547,7 @@ export function addDiskAround(engine: PhysicsEngine, hole: MassiveBody, random: 
   const slots: number[] = [];
   while (slots.length < wanted && p.aliveCount + slots.length < p.capacity) {
     const slot = p.acquireSlot(p.capacity);
-    if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
+    if (p.flags[slot]) break;
     slots.push(slot);
   }
   if (!slots.length) return 0;
