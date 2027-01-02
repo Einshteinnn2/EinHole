@@ -4,6 +4,7 @@
  * Source: https://doi.org/10.1086/154033 (Cunningham 1975; here with the spin set to zero)
  *      Gravitational time dilation at rest: a clock at r runs at √(1 − rs/r) of a far clock, so the
  *      light of a body there arrives red-shifted by that factor (measured by Pound & Rebka 1960).
+ *      Tolerance: 5e-6 (32-bit float of the shader). Only lapseAt with one hole is checked.
  * Source: https://doi.org/10.1103/PhysRevLett.4.337
  */
 import { describe, expect, it } from 'vitest';

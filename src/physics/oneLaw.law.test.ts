@@ -1,11 +1,12 @@
 /**
  * @law One law for every body, by mass and density:
  *      1. The pull grows towards a hole: a = GM / (r − rs)² (Paczynski & Wiita 1980).
- *      2. Tides: a body's stretch and its Roche limit d = 2.44 R (M/m)^(1/3) depend on its mean
- *         density only. Equal densities: the same limit and shape. A thinner body is torn first.
+ *      2. Tides: a body's stretch and its Roche limit d = 2.455 R (M/m)^(1/3) depend on its mean
+ *         density only. The engine uses Roche's 2.44, 0.6% inside that value. Equal densities: the same limit and shape. A thinner body is torn first.
  *      3. Gravity assist: a light body that passes a moving mass keeps its speed relative to that
  *         mass and changes only direction, so in the outside frame it is thrown out faster (Broucke 1988).
- *      Tolerance: 1e-4 for the pull; 1% for the relative speed (leapfrog step of the engine).
+ *      Tolerance: 5e-5 for the pull; 1% for the Roche coefficient; 5e-10 for equal densities;
+ *      0.5% for the relative speed (leapfrog step of the engine).
  * Source: https://arxiv.org/abs/0904.0913 (Abramowicz 2009)
  * Source: https://doi.org/10.1086/147716 (Chandrasekhar 1963)
  * Source: https://doi.org/10.2514/6.1988-4220 (Broucke 1988)
@@ -46,6 +47,7 @@ describe('tides act by density', () => {
 
   it('gives two stars of equal density the same limit and shape', () => {
     const small = star(1, 1, distance), big = star(8, 2, distance);
+    expect(Math.abs(small.roche / (2.455 * Math.cbrt(64)) - 1)).toBeLessThan(0.01);
     expect(big.roche).toBeCloseTo(small.roche, 9);
     expect(big.stretch).toBeCloseTo(small.stretch, 9);
     expect([small.lost, big.lost]).toEqual([0, 0]);
