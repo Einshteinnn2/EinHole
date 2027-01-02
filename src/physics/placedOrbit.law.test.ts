@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from './engine.ts';
 import { hole } from './law.fixture.ts';
+import { launchVelocity } from './launch.ts';
 import type { BodyKind } from './types.ts';
 
 /** Places a light body as a tap does, then follows it for one reference period. */
@@ -108,5 +109,16 @@ describe('a placed body', () => {
   it('circles after a finger that trembles', () => {
     const { r0, min } = orbit(14, 8, 0.5);
     expect(min / r0).toBeGreaterThan(0.98);
+  });
+});
+
+describe('the launch law without an engine step', () => {
+  it('gives a tapped light body the circular speed of the Paczynski-Wiita potential', () => {
+    const engine = new PhysicsEngine();
+    engine.reset(5);
+    const bh = hole(engine, 25, 0, 0);
+    const r = 12;
+    const v = launchVelocity(engine.bodies, engine.config, r, 0, 0, 0, 0, 0);
+    expect(Math.hypot(...v)).toBeCloseTo(Math.sqrt(engine.config.G * bh.mass * r) / (r - bh.radius), 6);
   });
 });
