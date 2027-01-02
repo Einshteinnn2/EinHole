@@ -1,3 +1,4 @@
+import type { ParticlePool } from './particlePool.ts';
 import { holePotential } from './laws.ts';
 import type { MassiveBody, PhysicsConfig } from './types.ts';
 
@@ -35,4 +36,30 @@ export function systemEnergy(bodies: readonly MassiveBody[], config: PhysicsConf
     potentialEnergy,
     totalEnergy: kineticEnergy + potentialEnergy,
   };
+}
+
+/** Linear momentum of bodies and gas. */
+export function systemMomentum(bodies: readonly MassiveBody[], particles: ParticlePool): [number, number, number] {
+  let mx = 0;
+  let my = 0;
+  let mz = 0;
+
+  for (let i = 0; i < bodies.length; i++) {
+    const b = bodies[i];
+    if (!b.active) continue;
+    mx += b.mass * b.velX;
+    my += b.mass * b.velY;
+    mz += b.mass * b.velZ;
+  }
+
+  const p = particles;
+  for (let i = 0; i < p.count; i++) {
+    if (!p.flags[i]) continue;
+    const pm = p.mass[i];
+    mx += pm * p.velX[i];
+    my += pm * p.velY[i];
+    mz += pm * p.velZ[i];
+  }
+
+  return [mx, my, mz];
 }

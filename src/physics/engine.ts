@@ -14,7 +14,7 @@ import {
   DEBRIS_BUDGET,
   DEBRIS_LIFE,
 } from './types.ts';
-import { captureRadius, dragShare, gravity, holePotential, diskEdge } from './laws.ts';
+import { captureRadius, dragShare, gravity, diskEdge } from './laws.ts';
 import { GasGravity } from './gasGravity.ts';
 import { GasCollisions, mergeDebris } from './collisions.ts';
 import type {
@@ -32,10 +32,11 @@ import {
   SUPPLIED_GAS,
 } from './particlePool.ts';
 import { createSeededRng } from './rng.ts';
-import { systemEnergy } from './energy.ts';
+import { systemEnergy, systemMomentum } from './energy.ts';
 import { tidalField } from './tides.ts';
 import { launchVelocity } from './launch.ts';
 import { collideStars } from './starCollision.ts';
+import { sumSystem, unbound } from './escape.ts';
 import { disruptStars, measureDonors } from './disruption.ts';
 import { pushGas } from './impulse.ts';
 import { predictTrajectory, type CandidateBody } from './trajectory.ts';
@@ -674,57 +675,16 @@ export class PhysicsEngine {
     return x * x + y * y + z * z >= SCENE_RADIUS ** 2 && this.unbound(x, y, z, vx, vy, vz, own);
   }
 
-  /**
-   * Moving away with escape energy, both about the centre of mass of everything
-   * in the scene and relative to every body that could hold it.
-   */
-  private unbound(x: number, y: number, z: number, vx: number, vy: number, vz: number, own?: MassiveBody) {
-    const s = this.systemNow();
-    const m = own?.mass ?? 0;
-    const rest = s.mass - m;
-    // A body that is the whole system has nothing to escape from.
-    if (rest <= s.mass * 1e-9) return false;
-    const dx = x - s.x, dy = y - s.y, dz = z - s.z;
-    const ux = vx - s.vx, uy = vy - s.vy, uz = vz - s.vz;
-    // Two bodies about their common centre: v²/2 > G (M − m)³ / (M² r).
-    const pull = this.config.G * rest ** 3 / (s.mass ** 2 * Math.hypot(dx, dy, dz));
-    if (dx * ux + dy * uy + dz * uz <= 0 || ux * ux + uy * uy + uz * uz <= 2 * pull) return false;
-    return !this.bodies.some((o) => {
-      if (!o.active || o === own) return false;
-      const wx = vx - o.velX, wy = vy - o.velY, wz = vz - o.velZ;
-      const d = Math.hypot(x - o.posX, y - o.posY, z - o.posZ);
-      // The same law as the motion: Paczynski-Wiita between a hole and anything else.
-      const hole = o.kind === 'black_hole', G = this.config.G;
-      const depth = this.config.usePaczynskiWiita && hole !== (own?.kind === 'black_hole')
-        ? -holePotential(G, o.radius, d) : G / d;
-      return wx * wx + wy * wy + wz * wz <= 2 * (o.mass + m) * depth;
-    });
-  }
-
-  /** Mass, centre and mean velocity of bodies and gas; summed only when something is outside. */
+  /** The sum of bodies and gas, taken only when something is outside. */
   private systemNow() {
     const s = this.system;
-    if (s.fresh) return s;
+    if (!s.fresh) sumSystem(s, this.bodies, this.particles);
     s.fresh = true;
-    s.mass = s.x = s.y = s.z = s.vx = s.vy = s.vz = 0;
-    const add = (m: number, x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
-      s.mass += m;
-      s.x += m * x; s.y += m * y; s.z += m * z;
-      s.vx += m * vx; s.vy += m * vy; s.vz += m * vz;
-    };
-    for (const b of this.bodies) {
-      if (b.active) add(b.mass, b.posX, b.posY, b.posZ, b.velX, b.velY, b.velZ);
-    }
-    const p = this.particles;
-    for (let i = 0; i < p.count; i++) {
-      if (p.flags[i] & PARTICLE_FLAG_ALIVE) {
-        add(p.mass[i], p.posX[i], p.posY[i], p.posZ[i], p.velX[i], p.velY[i], p.velZ[i]);
-      }
-    }
-    const inverse = s.mass > 0 ? 1 / s.mass : 0;
-    s.x *= inverse; s.y *= inverse; s.z *= inverse;
-    s.vx *= inverse; s.vy *= inverse; s.vz *= inverse;
     return s;
+  }
+
+  private unbound(x: number, y: number, z: number, vx: number, vy: number, vz: number, own?: MassiveBody) {
+    return unbound(this.systemNow(), this.bodies, this.config, x, y, z, vx, vy, vz, own);
   }
 
   /** Mass and momentum of a parcel pass to the body that it falls on. */
@@ -1324,26 +1284,7 @@ export class PhysicsEngine {
   computeMetrics(): SystemMetrics {
     const { kineticEnergy, potentialEnergy, totalEnergy } = systemEnergy(this.bodies, this.config);
 
-    let mx = 0;
-    let my = 0;
-    let mz = 0;
-
-    for (let i = 0; i < this.bodies.length; i++) {
-      const b = this.bodies[i];
-      if (!b.active) continue;
-      mx += b.mass * b.velX;
-      my += b.mass * b.velY;
-      mz += b.mass * b.velZ;
-    }
-
-    const p = this.particles;
-    for (let i = 0; i < p.count; i++) {
-      if (!p.flags[i]) continue;
-      const pm = p.mass[i];
-      mx += pm * p.velX[i];
-      my += pm * p.velY[i];
-      mz += pm * p.velZ[i];
-    }
+    const [mx, my, mz] = systemMomentum(this.bodies, this.particles);
 
     const denom = Math.max(Math.abs(this.initialEnergy), 1e-12);
     const relativeEnergyDrift = this.energyInitialized
@@ -1361,7 +1302,7 @@ export class PhysicsEngine {
       momentumZ: mz,
       momentumMag: Math.hypot(mx, my, mz),
       absorbedTotal: this.absorbedTotal,
-      activeParticles: p.aliveCount,
+      activeParticles: this.particles.aliveCount,
       simTime: this.simTime,
       stepCount: this.stepCount,
     };
