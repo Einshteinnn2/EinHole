@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from './engine.ts';
+import { unbound } from './escape.ts';
 import { MAX_MASSIVE_BODIES, SCENE_RADIUS } from './types.ts';
 
 const MASS = 25;
@@ -159,5 +160,15 @@ describe('the edge of the scene', () => {
     engine.initializeState();
     for (let i = 0; i < 10; i++) engine.step(engine.config.fixedDt);
     expect(p.aliveCount).toBe(1);
+  });
+});
+
+describe('the escape law without an engine step', () => {
+  it('turns at the escape speed sqrt(2 G M / r)', () => {
+    const { config } = new PhysicsEngine();
+    const centre = { mass: MASS, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
+    const gone = (speed: number) => unbound(centre, [], config, SCENE_RADIUS, 0, 0, speed, 0, 0);
+    expect(gone(0.999 * ESCAPE)).toBe(false);
+    expect(gone(1.001 * ESCAPE)).toBe(true);
   });
 });
