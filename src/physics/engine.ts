@@ -162,6 +162,8 @@ export class PhysicsEngine {
   private system = { fresh: false, mass: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
   /** Per hole id: gas swallowed in this step, and the averaged inflow rate. */
   private readonly inflow = new Map<number, { eaten: number; rate: number }>();
+  /** Per hole id: the ring that the card measured last (gasRing). */
+  private readonly cardRing = new Map<number, number>();
   /** Per hole id: the last disk inflow and the step that measured it. */
   private readonly diskRate = new Map<number, { step: number; rate: number }>();
   private readonly gas: GasGravity;
@@ -208,6 +210,7 @@ export class PhysicsEngine {
     this.particles.clear();
     this.bulkElapsed = 0;
     this.inflow.clear();
+    this.cardRing.clear();
     this.diskRate.clear();
     this.tidal.length = 0;
     this.donorDensity.clear();
@@ -900,6 +903,11 @@ export class PhysicsEngine {
     this.feedJet(bh, mass);
   }
 
+  /** The card's sum of mass times orbital speed in the ring from 3 rs to 6 rs of a lone hole. */
+  gasRing(holeId: number, flux: number): void {
+    this.cardRing.set(holeId, flux);
+  }
+
   private feedJet(bh: MassiveBody, mass: number): void {
     let fed = this.inflow.get(bh.id);
     if (!fed) this.inflow.set(bh.id, fed = { eaten: 0, rate: 0 });
@@ -921,6 +929,9 @@ export class PhysicsEngine {
    * over the width of that ring. With two or more holes the gas solver owns the disks.
    */
   private diskInflow(bh: MassiveBody): number {
+    // Where the card draws the gas, its measurement counts: the parcels here are not that gas.
+    const flux = this.cardGas ? this.cardRing.get(bh.id) : undefined;
+    if (flux !== undefined) return this.ringInflow(bh, flux);
     // A pass over all parcels costs about 1 ms at 25,000: measured again after 30 steps.
     const last = this.diskRate.get(bh.id);
     if (last && this.stepCount - last.step < 30) return last.rate;
@@ -932,7 +943,7 @@ export class PhysicsEngine {
   private measureDiskInflow(bh: MassiveBody): number {
     const { G, c, usePaczynskiWiita } = this.config;
     const viscosityAlpha = bh.viscosity ?? this.config.viscosityAlpha;
-    if (viscosityAlpha <= 0 || this.bodies.some((b) => b !== bh && b.active && b.kind === 'black_hole')) return 0;
+    if (viscosityAlpha <= 0) return 0;
     const p = this.particles, inner = 3 * bh.radius, outer = 2 * inner;
     let flux = 0;
     for (let i = 0; i < p.count; i++) {
@@ -941,7 +952,14 @@ export class PhysicsEngine {
       if (r < inner || r >= outer) continue;
       flux += p.mass[i] * circularOrbitalSpeed(bh.mass, r, G, c, usePaczynskiWiita, true);
     }
-    return 1.5 * viscosityAlpha * DISK_ASPECT ** 2 * flux / inner;
+    return this.ringInflow(bh, flux);
+  }
+
+  /** Inflow of the ring whose parcels sum to `flux` of mass times orbital speed. */
+  private ringInflow(bh: MassiveBody, flux: number): number {
+    const viscosityAlpha = bh.viscosity ?? this.config.viscosityAlpha;
+    if (viscosityAlpha <= 0 || this.bodies.some((b) => b !== bh && b.active && b.kind === 'black_hole')) return 0;
+    return 1.5 * viscosityAlpha * DISK_ASPECT ** 2 * flux / (3 * bh.radius);
   }
 
 

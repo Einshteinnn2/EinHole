@@ -45,7 +45,7 @@ async function swallow(feed: number, rs = RS, far = 100): Promise<number[]> {
       // The donor's budget for gas that was already gone: none here, these parcels die in this step.
       const due = buffer(4, GPUBufferUsage.STORAGE);
       // Where the shader counts the mass that falls in (gas/gasFall.law.test.ts).
-      const fallen = buffer(80, GPUBufferUsage.STORAGE);
+      const fallen = buffer(84, GPUBufferUsage.STORAGE);
       const read = buffer(parcels.byteLength, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
       device.queue.writeBuffer(uniform, 0, params);
       device.queue.writeBuffer(store, 0, parcels);
