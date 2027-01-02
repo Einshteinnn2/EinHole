@@ -57,7 +57,13 @@ beforeAll(async () => {
     const update = PhysicsEngine.prototype.update;
     PhysicsEngine.prototype.update = function (dt) { window.engine = this; return update.call(this, dt); };
     const render = RelativisticRenderer.prototype.render;
-    RelativisticRenderer.prototype.render = function (...args) { window.camera = this.camera; window.thickness = this.pass1Material.uniforms.uDiskThickness.value; return render.apply(this, args); };
+    RelativisticRenderer.prototype.render = function (...args) { window.camera = this.camera; window.thickness = this.pass1Material.uniforms.uDiskThickness.value;
+      const out = render.apply(this, args);
+      const view = String(this.camera.matrixWorldInverse.elements);
+      window.still = view === window.view ? window.still + 1 : 0;
+      window.view = view;
+      return out;
+    };
   })`);
   await page.waitForFunction(() => 'engine' in window && 'camera' in window, undefined, { timeout: 90_000 });
 }, 150_000);
@@ -70,7 +76,9 @@ afterAll(async () => {
 test('a change to one hole leaves the other hole as it was', async () => {
   await click('[data-scene="binary"]');
   await click('#btn-pause');
-  await page.waitForTimeout(500);
+  // A tap aims by the drawn camera: wait until the new scene is drawn from a camera that rests.
+  await page.evaluate(() => { (window as unknown as { still: number }).still = 0; });
+  await page.waitForFunction(() => (window as unknown as { still: number }).still >= 5, undefined, { timeout: 90_000 });
   const [first, second] = await holes();
   await tap(1);
   const before = await panel();
