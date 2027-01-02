@@ -806,7 +806,7 @@ describe('recurring infall', () => {
     expect(p.aliveCount).toBe(before + added);
   });
 
-  it('a clicked hole swings around on an ellipse and pulls gas off the first disk', () => {
+  it('a clicked hole circles the first one and pulls gas off its disk', () => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'gargantua', 6000);
     engine.bodies[1].active = false;
@@ -830,8 +830,7 @@ describe('recurring infall', () => {
       last = angle;
     }
     expect(engine.mergers).toBe(0);
-    expect(nearest).toBeGreaterThan(4);
-    expect(nearest).toBeLessThan(14);
+    expect(nearest).toBeGreaterThan(24);
     expect(Math.abs(swept)).toBeGreaterThan(Math.PI);
     let taken = 0;
     for (let i = 0; i < own; i++) {

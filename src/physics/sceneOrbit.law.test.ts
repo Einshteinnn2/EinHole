@@ -10,8 +10,8 @@
  *
  *      A hole added beside the hole gets a bound orbit. Its orbit shrinks by gravitational
  *      radiation (Peters 1964) and by the energy that the disk and the star take. By his formula
- *      an orbit from 30 in to 11 with masses 25 and 12 lasts 408 scene seconds at c = 5.
- *      Tolerance: no merger in half of that time, never closer than 1.5 times touching,
+ *      a circle of radius 30 with masses 25 and 12 lasts 4454 scene seconds at c = 5.
+ *      Tolerance: no merger in the first 204 seconds, never closer than 1.5 times touching,
  *      never farther than 1.5 times the distance of the click.
  * Source: https://doi.org/10.1103/PhysRev.136.B1224
  */
@@ -77,7 +77,6 @@ describe('a star in the one-hole scene with its disk', () => {
     expect(kept).toBeGreaterThan(0.93);
   }, 600_000);
 
-  // The disk and the star take energy too, so the bound is half of the Peters time.
   it('a hole that the user adds orbits the hole and does not fall into it', () => {
     const { engine, hole } = scene();
     const mass = 12, x = hole.posX - 30, z = hole.posZ;
