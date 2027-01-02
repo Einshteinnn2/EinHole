@@ -21,7 +21,6 @@ import { GasCollisions, DENSITY_CELL, mergeDebris } from './collisions.ts';
 import type {
   ImpulseParams,
   MassiveBody,
-  BodyKind,
   PhysicsConfig,
   SystemMetrics,
   TidalField,
@@ -34,6 +33,9 @@ import {
   SUPPLIED_GAS,
 } from './particlePool.ts';
 import { createSeededRng } from './rng.ts';
+import { systemEnergy } from './energy.ts';
+import { rocheLobe, tidalField } from './tides.ts';
+import { predictTrajectory, type CandidateBody } from './trajectory.ts';
 
 /**
  * Pure TypeScript, headless-testable gravitational physics engine.
@@ -42,8 +44,6 @@ import { createSeededRng } from './rng.ts';
  *   pseudo-Newtonian potential near black holes (capture of gas and bodies at 2 R_s,
  *   the marginally bound orbit).
  */
-/** Length/width of an n = 3/2 star at Roche contact (Antonetti & Goodman 2022, Table 1, q = 1e-4). */
-const CONTACT_STRETCH = (10.686 / 6.902) ** (2 / 3);
 /** Mirrored parcel pairs a fully disrupted star breaks into. */
 const DISRUPTION_PAIRS = 1200;
 /** Gas parcels each star sheds in a merger. Our choice: enough to show the tails. */
@@ -77,12 +77,6 @@ export const DISK_ROOM = 0.88;
 /** Seconds of scene time over which the inflow into a hole is averaged. Our choice: long against
  *  the arrival of single parcels, short against the draining of a disk. */
 const INFLOW_TIME = 5;
-
-/** Roche lobe radius of a star with q = its mass / companion mass, per separation. */
-function rocheLobe(q: number): number {
-  const k = Math.cbrt(q);
-  return 0.49 * k * k / (0.6 * k * k + Math.log(1 + k));
-}
 
 /** Distance of the inner Lagrange point from the donor, per separation: where the two pulls
  *  and the centrifugal force cancel on the line between the stars (circular orbit). */
@@ -326,7 +320,7 @@ export class PhysicsEngine {
     this.gasPhase = 0;
     this.computeParticleAccelerations();
     if (this.particles.count) this.gas.compute(this.particles, this.config.G, this.config.softening);
-    const { totalEnergy } = this.computeEnergyRaw();
+    const { totalEnergy } = systemEnergy(this.bodies, this.config);
     this.initialEnergy = totalEnergy;
     this.energyInitialized = true;
   }
@@ -1376,52 +1370,8 @@ export class PhysicsEngine {
     p.donor[index] = SUPPLIED_GAS;
   }
 
-  /**
-   * Stretch along the strongest radial tide. Compare 2GM/r³ to the star's
-   * restoring frequency squared Gm/R³. This is a bounded equilibrium model,
-   * not a fluid solver. The renderer compresses both short axes by 1/√stretch.
-   */
   tidalField(star: MassiveBody): TidalField | null {
-    if (!this.config.enableTidalDisruption || !star.active || star.kind === 'black_hole' ||
-        star.mass <= 0 || star.radius <= 0) return null;
-    const G = this.config.G;
-    if (G <= 0) return null;
-    let field: TidalField | null = null;
-    for (const bh of this.bodies) {
-      if (!bh.active || bh === star || bh.mass <= 0) continue;
-      const dx = bh.posX - star.posX;
-      const dy = bh.posY - star.posY;
-      const dz = bh.posZ - star.posZ;
-      const distance = Math.hypot(dx, dy, dz);
-      if (distance <= bh.radius || distance === 0) continue;
-      const gradient = 2 * G * bh.mass / distance ** 3;
-      // A hole strips at the fluid Roche limit, a star at the donor's Roche lobe (Eggleton 1983).
-      const roche = bh.kind === 'black_hole'
-        ? 2.44 * star.radius * Math.cbrt(bh.mass / star.mass)
-        : star.radius / rocheLobe(star.mass / bh.mass);
-      if (bh.kind !== 'black_hole') {
-        // A lobe exists only for a bound pair, and another star takes the gas only when the
-        // donor fills that lobe and no hole is already stripping it.
-        const v2 = (bh.velX - star.velX) ** 2 + (bh.velY - star.velY) ** 2 + (bh.velZ - star.velZ) ** 2;
-        if (distance >= roche || v2 / 2 >= G * (star.mass + bh.mass) / distance) continue;
-        if (field && (field.source.kind !== 'black_hole' ? roche / distance <= field.roche / field.distance
-          : field.distance < field.roche)) continue;
-      } else if (field) {
-        if (field.source.kind !== 'black_hole' && distance >= roche) continue;
-        if (field.source.kind === 'black_hole' && gradient <= field.gradient) continue;
-      }
-      const restoring = G * star.mass / star.radius ** 3;
-      field = {
-        source: bh,
-        x: dx / distance, y: dy / distance, z: dz / distance,
-        // A whole star is at most as long as at Roche contact; past that it sheds and breaks up.
-        stretch: Math.min(CONTACT_STRETCH, 1 / Math.max(0.4, 1 - gradient / restoring)),
-        distance,
-        roche,
-        gradient,
-      };
-    }
-    return field;
+    return tidalField(this.bodies, this.config, star);
   }
 
   /**
@@ -1711,155 +1661,13 @@ export class PhysicsEngine {
     this.initializeState();
   }
 
-  /**
-   * Integrates a candidate new body forward in time alongside existing massive bodies
-   * to generate a live 3D trajectory preview without mutating engine state.
-   */
-  predictTrajectory(
-    candidate: { posX: number; posY: number; posZ: number; velX: number; velY: number; velZ: number; mass: number; kind?: BodyKind },
-    steps: number = 220,
-    dt: number = 0.04
-  ): Float32Array {
-    const n = this.bodies.length + 1;
-    const px = new Float64Array(n);
-    const py = new Float64Array(n);
-    const pz = new Float64Array(n);
-    const vx = new Float64Array(n);
-    const vy = new Float64Array(n);
-    const vz = new Float64Array(n);
-    const ax = new Float64Array(n);
-    const ay = new Float64Array(n);
-    const az = new Float64Array(n);
-    const m = new Float64Array(n);
-    const G = this.config.G;
-    const hole = Array.from({ length: n }, (_, i) => (this.bodies[i]?.kind ?? candidate.kind) === 'black_hole');
-    const rs = Array.from({ length: n }, (_, i) =>
-      this.bodies[i]?.radius ?? schwarzschildRadius(candidate.mass, G, this.config.c));
-
-    for (let i = 0; i < this.bodies.length; i++) {
-      const b = this.bodies[i];
-      px[i] = b.posX;
-      py[i] = b.posY;
-      pz[i] = b.posZ;
-      vx[i] = b.velX;
-      vy[i] = b.velY;
-      vz[i] = b.velZ;
-      m[i] = b.active ? b.mass : 0;
-    }
-
-    const ci = this.bodies.length;
-    px[ci] = candidate.posX;
-    py[ci] = candidate.posY;
-    pz[ci] = candidate.posZ;
-    vx[ci] = candidate.velX;
-    vy[ci] = candidate.velY;
-    vz[ci] = candidate.velZ;
-    m[ci] = candidate.mass;
-
-    const eps2 = this.config.softening * this.config.softening;
-    const halfDt = 0.5 * dt;
-
-    const computeAcc = () => {
-      ax.fill(0);
-      ay.fill(0);
-      az.fill(0);
-      for (let i = 0; i < n; i++) {
-        if (m[i] <= 0) continue;
-        for (let j = i + 1; j < n; j++) {
-          if (m[j] <= 0) continue;
-          const dx = px[j] - px[i];
-          const dy = py[j] - py[i];
-          const dz = pz[j] - pz[i];
-          const horizon = hole[i] !== hole[j] && this.config.usePaczynskiWiita ? rs[hole[i] ? i : j] : 0;
-          const gInvR3 = gravity(G, horizon, dx * dx + dy * dy + dz * dz, eps2);
-          ax[i] += dx * m[j] * gInvR3;
-          ay[i] += dy * m[j] * gInvR3;
-          az[i] += dz * m[j] * gInvR3;
-          ax[j] -= dx * m[i] * gInvR3;
-          ay[j] -= dy * m[i] * gInvR3;
-          az[j] -= dz * m[i] * gInvR3;
-        }
-      }
-    };
-
-    computeAcc();
-    const out = new Float32Array((steps + 1) * 3);
-    out[0] = px[ci];
-    out[1] = py[ci];
-    out[2] = pz[ci];
-
-    // The scene is re-centred after a throw, so the path is drawn relative to
-    // the common centre of the holes.
-    let comX = 0, comY = 0, comZ = 0;
-    if (candidate.kind === 'black_hole' && this.bodies.some((b) => b.active && b.kind === 'black_hole')) {
-      let total = 0;
-      for (let i = 0; i < n; i++) {
-        if (m[i] <= 0 || (i < ci && this.bodies[i].kind !== 'black_hole')) continue;
-        total += m[i]; comX += m[i] * vx[i]; comY += m[i] * vy[i]; comZ += m[i] * vz[i];
-      }
-      comX /= total; comY /= total; comZ /= total;
-    }
-
-    for (let s = 1; s <= steps; s++) {
-      for (let i = 0; i < n; i++) {
-        vx[i] += ax[i] * halfDt;
-        vy[i] += ay[i] * halfDt;
-        vz[i] += az[i] * halfDt;
-        px[i] += vx[i] * dt;
-        py[i] += vy[i] * dt;
-        pz[i] += vz[i] * dt;
-      }
-      computeAcc();
-      for (let i = 0; i < n; i++) {
-        vx[i] += ax[i] * halfDt;
-        vy[i] += ay[i] * halfDt;
-        vz[i] += az[i] * halfDt;
-      }
-      out[s * 3] = px[ci] - comX * s * dt;
-      out[s * 3 + 1] = py[ci] - comY * s * dt;
-      out[s * 3 + 2] = pz[ci] - comZ * s * dt;
-    }
-    return out;
-  }
-
-  private computeEnergyRaw(): { kineticEnergy: number; potentialEnergy: number; totalEnergy: number } {
-    const bodies = this.bodies;
-    const n = bodies.length;
-    const G = this.config.G;
-    const eps2 = this.config.softening * this.config.softening;
-
-    let kineticEnergy = 0;
-    let potentialEnergy = 0;
-
-    for (let i = 0; i < n; i++) {
-      const bi = bodies[i];
-      if (!bi.active) continue;
-      const v2 = bi.velX * bi.velX + bi.velY * bi.velY + bi.velZ * bi.velZ;
-      kineticEnergy += 0.5 * bi.mass * v2;
-
-      for (let j = i + 1; j < n; j++) {
-        const bj = bodies[j];
-        if (!bj.active) continue;
-        const dx = bj.posX - bi.posX;
-        const dy = bj.posY - bi.posY;
-        const dz = bj.posZ - bi.posZ;
-        const r = Math.sqrt(dx * dx + dy * dy + dz * dz + eps2);
-        const hi = bi.kind === 'black_hole', hj = bj.kind === 'black_hole';
-        potentialEnergy += bi.mass * bj.mass * (hi !== hj && this.config.usePaczynskiWiita
-          ? holePotential(G, hi ? bi.radius : bj.radius, Math.hypot(dx, dy, dz))
-          : -G / r);
-      }
-    }
-
-    return {
-      kineticEnergy,
-      potentialEnergy,
-      totalEnergy: kineticEnergy + potentialEnergy,
-    };
+  /** The path of a candidate body before the user adds it (trajectory.ts). */
+  predictTrajectory(candidate: CandidateBody, steps = 220, dt = 0.04): Float32Array {
+    return predictTrajectory(this.bodies, this.config, candidate, steps, dt);
   }
 
   computeMetrics(): SystemMetrics {
-    const { kineticEnergy, potentialEnergy, totalEnergy } = this.computeEnergyRaw();
+    const { kineticEnergy, potentialEnergy, totalEnergy } = systemEnergy(this.bodies, this.config);
 
     let mx = 0;
     let my = 0;

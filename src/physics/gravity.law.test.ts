@@ -28,6 +28,18 @@ describe.each([
     expect(engine.particles.accX[0]).toBeCloseTo(expected, 5);
   });
 
+  it('holds the matching potential energy', () => {
+    const engine = new PhysicsEngine({ usePaczynskiWiita, softening: 0 });
+    engine.reset(1);
+    hole(engine, MASS, 0, 0);
+    engine.addBody({
+      name: 'probe', kind: 'planet', mass: 1e-3, radius: 0.1, posX: R, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0,
+      diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 0, diskOuterMul: 0, colorTemp: 3000, spin: 0,
+    });
+    const depth = MASS / (usePaczynskiWiita ? R - RS : R); // the potential whose slope is the pull above
+    expect(engine.computeMetrics().potentialEnergy).toBeCloseTo(-1e-3 * depth, 9);
+  });
+
   it('pulls the trajectory preview alike', () => {
     const engine = new PhysicsEngine({ usePaczynskiWiita, softening: 0 });
     engine.reset(1);
