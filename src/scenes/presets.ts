@@ -1,3 +1,4 @@
+import { diskEdge } from '../physics/laws.ts';
 import type { MassiveBody } from '../physics/types.ts';
 import { PhysicsEngine, DISK_ROOM } from '../physics/engine.ts';
 import { createSeededRng } from '../physics/rng.ts';
@@ -540,9 +541,9 @@ export function addDiskAround(engine: PhysicsEngine, hole: MassiveBody, random: 
   for (const other of engine.bodies) {
     if (other === hole || !other.active || other.kind !== 'black_hole') continue;
     const d = Math.hypot(other.posX - hole.posX, other.posY - hole.posY, other.posZ - hole.posZ);
-    rMax = Math.min(rMax, 0.45 * d);
+    rMax = diskEdge(rMax, Math.max(rs, 0.5), d, hole.mass, other.mass);
   }
-  if (rMax <= rs * 4) return 0;
+  if (rMax === 0) return 0;
   // Older gas must reach the present before new gas joins it.
   engine.flushBulkDrift();
   const slots: number[] = [];

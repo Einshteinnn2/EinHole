@@ -101,7 +101,7 @@ describe('compression heat in the running engine', () => {
     run(240);
     const before = p.squeeze.slice(0, p.count);
     const hole = engine.addBody({
-      name: 'second', kind: 'black_hole', mass: 10, radius: 1, posX: 12, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0,
+      name: 'second', kind: 'black_hole', mass: 10, radius: 1, posX: 20, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0,
       colorTemp: 6000, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 3, diskOuterMul: 8, spin: 0,
     });
     if (!hole) throw new Error('no room for the hole');
