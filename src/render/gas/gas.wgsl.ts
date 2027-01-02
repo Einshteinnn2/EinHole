@@ -1,5 +1,5 @@
 import { tgpu } from 'typegpu';
-import { captureRadiusWgsl, diskEdgeWgsl, dragShareWgsl, holePullWgsl, orbitSpeedWgsl, pairPullWgsl } from '../../physics/laws.ts';
+import { captureRadiusWgsl, compressionStepWgsl, coolingRateWgsl, diskEdgeWgsl, dragShareWgsl, gravityWgsl, orbitSpeedWgsl, pairPullWgsl } from '../../physics/laws.ts';
 import { DEFAULT_PHYSICS_CONFIG, DISK_ASPECT, MAX_MASSIVE_BODIES, PAIR_DISK_ASPECT, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
 import { FULL } from './seed.ts';
 /**
@@ -16,8 +16,12 @@ const SCALE = 8192;
 export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 48;
 
 /** WGSL of the drag law, made from the function that the engine runs. */
-const LAWS = tgpu.resolve([dragShareWgsl, holePullWgsl, captureRadiusWgsl, diskEdgeWgsl, orbitSpeedWgsl]);
+const LAWS = tgpu.resolve([dragShareWgsl, gravityWgsl, captureRadiusWgsl, diskEdgeWgsl, orbitSpeedWgsl]);
 const PAIR = tgpu.resolve([pairPullWgsl]);
+const HEATING = tgpu.resolve([compressionStepWgsl, coolingRateWgsl]);
+/** Fixed-point scale of the heat grid; the factor is 8 at most, so a node holds 37 000 parcels. */
+const HEAT_SCALE = 1024;
+export const HEAT_EVERY = 3;
 
 const COMMON = /* wgsl */ `
 // Sound speed squared of the gas of a lone hole.
@@ -281,9 +285,7 @@ fn ringGas(id: u32) -> Parcel {
         p.alive = 0.0;
         eater = j;
       }
-      let softened = inverseSqrt(r * r + params.soft);
-      let pw = select(holePull(1.0, horizon, max(r, 1e-3)), softened * softened * softened, params.newtonian > 0.5);
-      accel += params.holes[j].w * pw * d;
+      accel += params.holes[j].w * gravity(1.0, horizon, max(r * r, 1e-6), params.soft) * d;
     }
     // Stars and planets, as on the CPU: a ball of even density, and gas that reaches it stays.
     for (var j = 0u; j < params.solidCount; j++) {
@@ -351,8 +353,95 @@ fn ringGas(id: u32) -> Parcel {
     let mass = -abs(p.mass);
     if (ring) { p = ringGas(id.x); } else { p = supplied(id.x, eater); }
     p.mass = mass;
+    // A new parcel in this place: HEAT forgets what the place was (2, then 1 again).
+    if (p.alive != 0.0) { p.alive = 2.0; }
   }
   parcels[id.x] = p;
+}`;
+
+/**
+ * Compression heat (gasHeat.law.test.ts), the engine's law: each parcel follows the density around
+ * it and keeps a temperature factor. thermal: density before, factor - 1, the shown factor - 1.
+ * Each parcel adds its factor to the grid, for SMOOTH.
+ */
+export const HEAT = COMMON + HEATING + /* wgsl */ `
+struct Parcel { pos: vec3f, alive: f32, vel: vec3f, mass: f32 }
+@group(0) @binding(0) var<storage, read> field: array<vec4f>;
+@group(0) @binding(1) var<storage, read_write> parcels: array<Parcel>;
+@group(0) @binding(2) var<uniform> params: Params;
+@group(0) @binding(3) var<storage, read_write> thermal: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> heat: array<atomic<i32>>;
+// G M over the distance cubed; inside a body the pull does not grow without end.
+fn tide(at: vec3f, body: vec4f, radius: f32) -> f32 {
+  let d = body.xyz - at;
+  let d2 = max(dot(d, d), max(radius * radius, 1e-6));
+  return body.w / (d2 * sqrt(d2));
+}
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= params.parcels) { return; }
+  let p = parcels[id.x];
+  if (p.alive == 0.0) { return; }
+  var t = thermal[id.x];
+  if (p.alive == 2.0) {
+    t = vec4f(0.0);
+    parcels[id.x].alive = 1.0;
+  }
+  let local = p.pos - ORIGIN;
+  let base = vec3i(floor(local));
+  if (!inside(base)) { thermal[id.x] = vec4f(0.0); return; }
+  let f = fract(local);
+  var rho = 0.0;
+  var own = 0.0;
+  for (var k = 0; k < 8; k++) {
+    let o = vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+    let w = select(1.0 - f, f, o == vec3i(1));
+    let weight = w.x * w.y * w.z;
+    rho += weight * field[nodeIndex(base + o)].w;
+    own += weight * weight;
+  }
+  // The parcel's own share as its mean over all places in a cell, so a lone parcel does not flicker.
+  rho += (8.0 / 27.0 - own) * params.norm;
+  var pull = 0.0;
+  for (var i = 0u; i < params.holeCount; i++) { pull = max(pull, tide(p.pos, params.holes[i], params.motion[i].w)); }
+  for (var i = 0u; i < params.solidCount; i++) { pull = max(pull, tide(p.pos, params.solids[i], params.solidMotion[i].w)); }
+  var ratio = 1.0;
+  if (t.x > 0.0 && rho > 0.0) { ratio = rho / t.x; }
+  let factor = compressionStep(1.0 + t.y, ratio, ${HEAT_EVERY}.0 * params.dt * coolingRate(pull));
+  thermal[id.x] = vec4f(rho, factor - 1.0, t.z, 0.0);
+  for (var k = 0; k < 8; k++) {
+    let o = vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+    let w = select(1.0 - f, f, o == vec3i(1));
+    let weight = w.x * w.y * w.z;
+    let i = nodeIndex(base + o) * 2u;
+    atomicAdd(&heat[i], i32(round(weight * (factor - 1.0) * ${HEAT_SCALE}.0)));
+    atomicAdd(&heat[i + 1u], i32(round(weight * ${HEAT_SCALE}.0)));
+  }
+}`;
+
+/** One parcel's own estimate is noisy, so the shown factor is the mean of the gas around it. */
+export const SMOOTH = COMMON + /* wgsl */ `
+struct Parcel { pos: vec3f, alive: f32, vel: vec3f, mass: f32 }
+@group(0) @binding(0) var<storage, read> heat: array<i32>;
+@group(0) @binding(1) var<storage, read> parcels: array<Parcel>;
+@group(0) @binding(2) var<storage, read_write> thermal: array<vec4f>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= arrayLength(&parcels)) { return; }
+  let p = parcels[id.x];
+  let local = p.pos - ORIGIN;
+  let base = vec3i(floor(local));
+  if (p.alive == 0.0 || !inside(base)) { return; }
+  let f = fract(local);
+  var sum = 0.0;
+  var around = 0.0;
+  for (var k = 0; k < 8; k++) {
+    let o = vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+    let w = select(1.0 - f, f, o == vec3i(1));
+    let weight = w.x * w.y * w.z;
+    let i = nodeIndex(base + o) * 2u;
+    sum += weight * f32(heat[i]);
+    around += weight * f32(heat[i + 1u]);
+  }
+  if (around > 0.0) { thermal[id.x].z = sum / around; }
 }`;
 
 /**
@@ -444,6 +533,7 @@ struct View {
 @group(0) @binding(0) var<storage, read> parcels: array<Parcel>;
 @group(0) @binding(1) var<uniform> view: View;
 @group(0) @binding(2) var<storage, read> field: array<vec4f>;
+@group(0) @binding(3) var<storage, read> thermal: array<vec4f>; // HEAT
 struct Out { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1) color: vec3f,
   @location(2) ray: vec3f, @location(3) @interpolate(flat) body: vec4f }
 
@@ -529,7 +619,10 @@ ${SEEN_SHIFT}
   let reach = width + min(length2, 6.0 * width);
   // Hotter and brighter where it moves fast, near the holes.
   let shift = seenShift(p.vel / ${DEFAULT_PHYSICS_CONFIG.c}.0, normalize(view.camera.xyz - p.pos), view.extra.w);
-  let heat = clamp((length(p.vel) - 0.5) / 2.2 * view.extra.z * shift, 0.0, 1.0);
+  // Squeezed gas is hotter (HEAT). Gas that was not squeezed looks by its speed alone; the
+  // offset 0.25 lets cold gas show the heat of a squeeze (set by eye).
+  let moving = clamp((length(p.vel) - 0.5) / 2.2 * view.extra.z * shift, 0.0, 1.0);
+  let heat = clamp((moving + 0.25) * (1.0 + thermal[n].z) - 0.25, 0.0, 1.0);
   let cool = mix(vec3f(0.75, 0.30, 0.12), vec3f(1.0, 0.62, 0.28), clamp(heat * 2.0, 0.0, 1.0));
   let color = mix(cool, vec3f(0.72, 0.82, 1.0), clamp(heat * 2.0 - 1.0, 0.0, 1.0));
   // Spread the parcel's light over its streak.

@@ -86,7 +86,7 @@ describe('GPU gas disk feed', () => {
       const [px, y, z, alive, vx, vy, vz] = out.slice(8 * i, 8 * i + 7);
       const x = px - 100;
       const r = Math.hypot(x, z);
-      expect(alive).toBe(1);
+      expect(alive).toBe(2); // a new parcel in this place: HEAT forgets its history
       expect(r).toBeGreaterThan(size * Math.max(OUTER * 0.72, 6) - 0.01);
       expect(r).toBeLessThan(size * Math.max(OUTER * 1.15, 12) + 0.01);
       expect(Math.abs(y)).toBeLessThan(size * 0.3);
@@ -106,7 +106,7 @@ describe('GPU gas disk feed', () => {
     const limit = a * 0.3789 * 0.733 * 0.5 ** 0.07;
     for (let i = 0; i < N; i++) {
       const [px, , z, alive] = out.slice(8 * i, 8 * i + 4);
-      expect(alive).toBe(1);
+      expect(alive).toBe(2); // a new parcel in this place: HEAT forgets its history
       expect(Math.hypot(px - a, z)).toBeLessThan(limit + 0.01);
     }
   }, 120_000);
