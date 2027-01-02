@@ -228,6 +228,48 @@
       gpu: probes.map((_, i) => (out[i * GAS_STRIDE + 3] ? [...out.slice(i * GAS_STRIDE, i * GAS_STRIDE + 3)] : null)),
     };
   };
+  // The disk of one lone hole on both engines (gasDisk.law.test.ts). Pressure is off: only the card has it.
+  window.diskPull = async (alpha) => {
+    const HOLE = 10, STEPS = 120, PER = 4, DT = 1 / 120, RADII = [5, 7, 9, 12];
+    const scene = () => {
+      const engine = new PhysicsEngine({ enableTidalDisruption: false, viscosityAlpha: alpha });
+      engine.reset(1);
+      engine.addBody({ name: 'hole', kind: 'black_hole', mass: HOLE, radius: 0, posX: 0, posY: 0, posZ: 0, velX: 0,
+        velY: 0, velZ: 0, colorTemp: 0, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 0,
+        diskOuterMul: 0, spin: 0 });
+      const probes = [];
+      RADII.forEach((r) => {
+        for (let k = 0; k < 6; k++) {
+          const a = (k + 0.5) * Math.PI / 3, v = Math.sqrt(HOLE / r);
+          probes.push([r * Math.cos(a), 0, r * Math.sin(a), -v * Math.sin(a), 0, v * Math.cos(a)]);
+        }
+      });
+      probes.forEach((s, i) => engine.particles.setParticle(i, ...s, 5000, 1e-9));
+      engine.initializeState();
+      return { engine, probes };
+    };
+    const cpu = scene();
+    for (let s = 0; s < STEPS * PER; s++) cpu.engine.step(DT);
+    const p = cpu.engine.particles;
+    const gas = await GpuGas.create();
+    const { engine, probes } = scene();
+    const data = new Float32Array(probes.length * GAS_STRIDE);
+    probes.forEach((s, i) => data.set([s[0], s[1], s[2], 1, s[3], s[4], s[5], 0], i * GAS_STRIDE));
+    gas.load(data);
+    for (let s = 0; s < STEPS; s++) {
+      for (let k = 0; k < PER; k++) engine.step(DT);
+      const { holes, solids, model } = gasForces(engine);
+      gas.step(holes, PER * DT, { ...model, pressure: 0 }, solids);
+    }
+    const out = await gas.read();
+    gas.destroy();
+    const time = STEPS * PER * DT;
+    return {
+      cpu: probes.map((_, i) => (p.flags[i] ? [p.posX[i], p.posY[i], p.posZ[i]] : null)),
+      gpu: probes.map((_, i) => (out[i * GAS_STRIDE + 3] ? [...out.slice(i * GAS_STRIDE, i * GAS_STRIDE + 3)] : null)),
+      line: probes.map((s) => [s[0] + s[3] * time, s[1] + s[4] * time, s[2] + s[5] * time]),
+    };
+  };
   // The user's action in the two-hole scene: the impulse tool, one click on the gas, scene paused
   // (gasImpulse.law.test.ts). Real controller, real gas layer; only the renderer is a stand-in.
   window.drag = drag;
