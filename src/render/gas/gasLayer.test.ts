@@ -70,8 +70,11 @@ describe('what the gas layer hands the graphics card', () => {
     expect(layer.frame(engine, {} as never, [])).toBe(true);
     const timed = gas.load.mock.calls[0]![0].length;
     gas.load.mockClear();
-    // No frame: the loss alone asks for the new device.
+    // No frame: the loss alone asks for the new device, and for a frame in a paused scene.
+    const drawn = vi.fn();
+    vi.stubGlobal('dispatchEvent', drawn);
     await lose();
+    expect(drawn).toHaveBeenCalled();
     expect(gas.destroy).toHaveBeenCalledTimes(1);
     expect(GpuGas.create).toHaveBeenCalledTimes(2);
     expect(layer.frame(engine, {} as never, [])).toBe(true);

@@ -309,7 +309,7 @@ export class GasLayer {
       // A failed read can come before the word that the device is lost: wait one task for it.
       await new Promise((done) => setTimeout(done));
       // A lost device says nothing about its speed: the next one is timed.
-      if (gas.error) {
+      if (gas.error?.startsWith('device lost')) {
         this.speed = 'unknown';
         return;
       }
