@@ -145,4 +145,14 @@ describe('what the gas layer hands the graphics card', () => {
     }
     expect(gas.load.mock.calls[0][0].length).toBe(160_000 * GAS_STRIDE);
   });
+
+  it('a scene change while the card is timed does not time empty parcels', async () => {
+    const { gas, layer, engine } = await start(25_000);
+    loadScenePreset(engine, 'gargantua', 25_000);
+    layer.frame(engine, {} as never, []);
+    loadScenePreset(engine, 'algol', 25_000);
+    await new Promise((done) => setTimeout(done));
+    expect(gas.load.mock.calls.length).toBeGreaterThan(0);
+    expect(gas.load.mock.calls.every(([data]) => data.some((x) => x !== 0))).toBe(true);
+  });
 });
