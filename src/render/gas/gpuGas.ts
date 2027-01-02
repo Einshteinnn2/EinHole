@@ -1,6 +1,7 @@
 /// <reference types="@webgpu/types" />
 import { DONOR_RATE, MAX_MASSIVE_BODIES, type ImpulseParams } from '../../physics/types.ts';
-import { CELLS, CLEAR, DEPOSIT, DRAW, FIELD, IMPULSE, MOVE, PARAMS_BYTES, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
+import { packFrame, type ColumnFrame } from './column.ts';
+import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, IMPULSE, MOVE, PARAMS_BYTES, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
 import { FEWEST, FULL, GAS_STRIDE } from './seed.ts';
 
 
@@ -73,6 +74,12 @@ export class GpuGas {
   private holeIds = [-1, -1, -1, -1];
   private arrived: FallenGas[] = [];
   private drawGroup: GPUBindGroup | null = null;
+  /** The disk grid asked of the card: its buffers, and the last one that came back. */
+  private grid: { frame: GPUBuffer; cells: GPUBuffer; back: GPUBuffer; side: number; bind?: GPUBindGroup } | null = null;
+  private asking = false;
+  /** Asked while a column was on its way: the latest such request goes next. */
+  private next: [ColumnFrame, (() => void)?] | null = null;
+  private column: Float32Array | null = null;
   private readonly kick: GPUBuffer;
   private kickGroup: GPUBindGroup | null = null;
   private light: GPUTexture | null = null;
@@ -85,6 +92,7 @@ export class GpuGas {
     private readonly draw: GPURenderPipeline,
     private readonly tonemap: GPURenderPipeline,
     private readonly push: GPUComputePipeline,
+    private readonly bin: GPUComputePipeline,
     private readonly canvas: HTMLCanvasElement | null,
     private readonly scale: number,
   ) {
@@ -114,6 +122,7 @@ export class GpuGas {
       const compute = await Promise.all([CLEAR, DEPOSIT, FIELD, POTENTIAL, MOVE].map((code) =>
         device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(code) } })));
       const push = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(IMPULSE) } });
+      const bin = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(COLUMN) } });
       const drawModule = module(DRAW);
       const add: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one' };
       const draw = await device.createRenderPipelineAsync({
@@ -128,7 +137,7 @@ export class GpuGas {
         vertex: { module: tone },
         fragment: { module: tone, targets: [{ format: navigator.gpu.getPreferredCanvasFormat() }] },
       });
-      const gas = new GpuGas(device, compute, draw, tonemap, push, canvas, scale);
+      const gas = new GpuGas(device, compute, draw, tonemap, push, bin, canvas, scale);
       // Without a surface to draw on, the old gas has to stay.
       if (!canvas || gas.context) return gas;
       gas.destroy();
@@ -151,6 +160,8 @@ export class GpuGas {
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
       });
       this.count = count;
+      // The grid's bind group holds the parcel buffer just destroyed.
+      if (this.grid) this.grid.bind = undefined;
       const bind = (pipeline: GPUComputePipeline | GPURenderPipeline, ...buffers: (GPUBuffer | null)[]) =>
         this.device.createBindGroup({
           layout: pipeline.getBindGroupLayout(0),
@@ -176,6 +187,8 @@ export class GpuGas {
     this.loads++;
     this.holeIds = [-1, -1, -1, -1];
     this.arrived = [];
+    this.column = null;
+    this.next = null;
     this.device.queue.writeBuffer(this.fallen, 0, new Int32Array(20));
   }
 
@@ -265,6 +278,58 @@ export class GpuGas {
   /** The counts that have come back since the last call. */
   takeFallen(): FallenGas[] {
     return this.arrived.splice(0);
+  }
+
+  /**
+   * Ask for the column mass of the gas in `frame`. It comes back a few frames later, without a wait;
+   * while one is on its way, the latest request waits for it. `arrived` runs when one is there.
+   */
+  askColumn(frame: ColumnFrame, arrived?: () => void): void {
+    if (!this.parcels) return;
+    if (this.asking) {
+      this.next = [frame, arrived];
+      return;
+    }
+    const { side } = frame, size = side * side * 4;
+    if (this.grid?.side !== side) {
+      const buffer = (bytes: number, usage: number) => this.device.createBuffer({ size: bytes, usage });
+      this.grid = {
+        side,
+        frame: buffer(80, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST),
+        cells: buffer(size, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST),
+        back: buffer(size, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST),
+      };
+    }
+    const { grid } = this;
+    this.device.queue.writeBuffer(grid.frame, 0, packFrame(frame, this.unit, this.count));
+    const encoder = this.device.createCommandEncoder();
+    encoder.clearBuffer(grid.cells);
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(this.bin);
+    pass.setBindGroup(0, (grid.bind ??= this.device.createBindGroup({
+      layout: this.bin.getBindGroupLayout(0),
+      entries: [this.parcels, grid.frame, grid.cells].map((buffer, binding) => ({ binding, resource: { buffer: buffer! } })),
+    })));
+    pass.dispatchWorkgroups(Math.ceil(this.count / 64));
+    pass.end();
+    encoder.copyBufferToBuffer(grid.cells, 0, grid.back, 0, size);
+    this.device.queue.submit([encoder.finish()]);
+    this.asking = true;
+    const { loads, unit } = this;
+    void grid.back.mapAsync(GPUMapMode.READ).then(() => {
+      if (loads === this.loads) this.column = Float32Array.from(new Uint32Array(grid.back.getMappedRange()), (n) => n * unit);
+      grid.back.unmap();
+      this.asking = false;
+      arrived?.();
+      const next = this.next;
+      this.next = null;
+      if (next) this.askColumn(...next);
+    }, () => { /* The device is gone, and the gas with it. */ });
+  }
+
+  /** The last column that came back for the gas as it is now loaded, or null. */
+  takeColumn(): Float32Array | null {
+    return this.column;
   }
 
   /** The user's push, at once: a paused scene takes it too. */

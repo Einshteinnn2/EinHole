@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { PhysicsEngine, ringdown } from '../physics/engine.ts';
 import type { MassiveBody } from '../physics/types.ts';
-import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from '../physics/particlePool.ts';
+import { PARTICLE_FLAG_TIDAL } from '../physics/particlePool.ts';
 import { MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
 import {
   AudioModulation,
@@ -33,6 +33,7 @@ import marsUrl from './planets/mars.webp';
 import jupiterUrl from './planets/jupiter.webp';
 import { createNoiseTexture } from './noiseTexture.ts';
 import { TornColumn } from './debrisColumn.ts';
+import { columnMass, type ColumnFrame } from './gas/column.ts';
 import { GAS_READY, GasLayer } from './gas/gasLayer.ts';
 import { SKY_ANISOTROPY } from './shaders/sky.glsl.ts';
 
@@ -122,6 +123,8 @@ export class RelativisticRenderer {
   private readonly diskGas = new THREE.DataTexture(this.gasPixels, GAS_SIZE, GAS_SIZE, THREE.RedFormat);
   private gasTime = -Infinity;
   private gasRadius = 0;
+  /** The card's disk grid in the texture now; null: the CPU parcels alone. */
+  private gasColumn: Float32Array | null = null;
   private gasThickness = 0;
   private gasDensity = 0;
   private diskMassFactor = 0;
@@ -702,6 +705,7 @@ export class RelativisticRenderer {
 
   invalidateDiskGas(): void {
     this.gasTime = -Infinity;
+    this.gasColumn = null;
     this.diskMassFactor = 0;
   }
 
@@ -724,13 +728,9 @@ export class RelativisticRenderer {
       return;
     }
     // Throttle only continuous simulation updates, never paused control edits.
-    if (time >= this.gasTime && time - this.gasTime < 1 / 15 &&
+    const due = !(time >= this.gasTime && time - this.gasTime < 1 / 15 &&
         this.gasThickness === this.settings.diskThickness && this.gasDensity === this.settings.diskDensity &&
-        (time === this.gasTime ? radius === this.gasRadius : Math.abs(radius - this.gasRadius) < 0.01 * radius)) return;
-    this.gasTime = time;
-    this.gasThickness = this.settings.diskThickness;
-    this.gasDensity = this.settings.diskDensity;
-    this.gasRadius = radius;
+        (time === this.gasTime ? radius === this.gasRadius : Math.abs(radius - this.gasRadius) < 0.01 * radius));
     const center = this.bhPosRs[0];
     const { x, y, z } = this.bhDiskNormalSpin[0];
     const normal = this.tmpForward.set(x, y, z).normalize();
@@ -739,37 +739,27 @@ export class RelativisticRenderer {
     else t1.set(1, 0, 0);
     t1.cross(normal).normalize();
     const t2 = this.tmpUp.crossVectors(normal, t1);
-    const p = engine.particles;
     const side = GAS_SIZE;
+    const frame: ColumnFrame = {
+      origin: [center.x, center.y, center.z], across: t1.toArray(), down: t2.toArray(), normal: normal.toArray(),
+      inner, radius, height: center.w * this.settings.diskThickness, side,
+    };
+    // Where the gas of the card runs, its grid is the disk; the CPU adds the torn gas it still holds.
+    const card = this.gasLayer?.column(engine, frame, due) ?? null;
+    if (!due && card === this.gasColumn) return;
+    this.gasColumn = card;
+    this.gasTime = time;
+    this.gasThickness = this.settings.diskThickness;
+    this.gasDensity = this.settings.diskDensity;
+    this.gasRadius = radius;
     const mass = this.gasMass;
     mass.fill(0);
-    const scale = side / (2 * radius);
+    columnMass(engine.particles, frame, mass, card ? PARTICLE_FLAG_TIDAL : 0);
     const offset = (side - 1) / 2;
-    const height = center.w * this.settings.diskThickness;
     let total = 0;
-    for (let i = 0; i < p.count; i++) {
-      if (!(p.flags[i] & PARTICLE_FLAG_ALIVE)) continue;
-      const dx = p.posX[i] - center.x;
-      const dy = p.posY[i] - center.y;
-      const dz = p.posZ[i] - center.z;
-      const h = (dx * normal.x + dy * normal.y + dz * normal.z) / height;
-      if (Math.abs(h) >= 1) continue;
-      const a = dx * t1.x + dy * t1.y + dz * t1.z;
-      const b = dx * t2.x + dy * t2.y + dz * t2.z;
-      const r2 = a * a + b * b;
-      if (r2 <= inner * inner || r2 >= radius * radius) continue;
-      const u = offset + scale * a;
-      const v = offset + scale * b;
-      if (u < 0 || v < 0 || u >= side - 1 || v >= side - 1) continue;
-      const col = Math.floor(u), row = Math.floor(v);
-      const fu = u - col, fv = v - row;
-      const j = row * side + col;
-      const m = p.mass[i] * (1 - h * h);
-      total += m;
-      mass[j] += m * (1 - fu) * (1 - fv);
-      mass[j + 1] += m * fu * (1 - fv);
-      mass[j + side] += m * (1 - fu) * fv;
-      mass[j + side + 1] += m * fu * fv;
+    for (let i = 0; i < mass.length; i++) {
+      if (card) mass[i] += card[i];
+      total += mass[i];
     }
     // Local contrast is normalized to the mean, but optical depth must fall
     // with the absolute mass remaining in the emitting annulus.
