@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PhysicsEngine } from '../../physics/engine.ts';
-import { loadScenePreset } from '../../scenes/presets.ts';
+import { addDiskAround, loadScenePreset } from '../../scenes/presets.ts';
 import { GasLayer } from './gasLayer.ts';
 import { GpuGas, type GasBody, type GasHole, type GasModel } from './gpuGas.ts';
 import { GAS_STRIDE } from './seed.ts';
@@ -9,13 +9,13 @@ import { GAS_STRIDE } from './seed.ts';
 async function start(particles: number, { fixed = 0, per = 0, stall = 0 } = {}) {
   let now = 1000;
   vi.spyOn(performance, 'now').mockImplementation(() => now);
-  let count = 0, frames = 0;
+  let count = 0, frames = 0, parcels = new Float32Array();
   const gas = {
-    load: vi.fn((data: Float32Array) => { count = data.length / GAS_STRIDE; }),
+    load: vi.fn((data: Float32Array) => { count = data.length / GAS_STRIDE; parcels = data.slice(); }),
     // The stall falls in the first timed window.
     step: vi.fn((..._args: unknown[]) => { now += fixed + (per * count) / 100_000 + (++frames === 3 ? stall : 0); }),
     render: vi.fn(), destroy: vi.fn(),
-    read: vi.fn(async () => new Float32Array()), takeFallen: vi.fn(() => []), takeRing: vi.fn(() => null), takePush: vi.fn(() => []), error: false,
+    read: vi.fn(async () => parcels.slice()), settle: vi.fn(async () => {}), readThermal: vi.fn(async () => new Float32Array(count * 4)), takeFallen: vi.fn(() => []), takeRing: vi.fn(() => null), takePush: vi.fn(() => []), error: false,
   };
   vi.spyOn(GpuGas, 'create').mockResolvedValue(gas as unknown as GpuGas);
   vi.stubGlobal('document', { createElement: () => ({ style: {}, remove: () => {} }) });
@@ -29,7 +29,7 @@ async function start(particles: number, { fixed = 0, per = 0, stall = 0 } = {}) 
     await new Promise((done) => setTimeout(done));
     gas.load.mockClear();
   };
-  return { gas, layer, engine, measured, wait: (d: number) => { now += d; } };
+  return { gas, layer, engine, measured, card: () => parcels, wait: (d: number) => { now += d; } };
 }
 
 describe('what the gas layer hands the graphics card', () => {
@@ -154,5 +154,109 @@ describe('what the gas layer hands the graphics card', () => {
     await new Promise((done) => setTimeout(done));
     expect(gas.load.mock.calls.length).toBeGreaterThan(0);
     expect(gas.load.mock.calls.every(([data]) => data.some((x) => x !== 0))).toBe(true);
+  });
+
+  /** A running pair scene, then a third hole thrown into it, as main.ts does it. */
+  async function thrown() {
+    const set = await start(2_000);
+    const { layer, engine, measured } = set;
+    await measured();
+    expect(layer.frame(engine, {} as never, [])).toBe(true);
+    for (let k = 0; k < 60; k++) engine.step(1 / 120);
+    layer.frame(engine, {} as never, []);
+    // Where the card has its gas now; the CPU copy still holds it where the card took over.
+    for (let i = 1; i < set.card().length; i += GAS_STRIDE) set.card()[i] = 123;
+    const hole = engine.addBody({ ...engine.bodies[0], name: 'third', mass: 4, posX: 60, posZ: 0, velZ: 2 })!;
+    addDiskAround(engine, hole, Math.random);
+    engine.recentre();
+    engine.step(1 / 120);
+    set.gas.load.mockClear();
+    set.gas.step.mockClear();
+    return set;
+  }
+  const done = () => new Promise((next) => setTimeout(next));
+
+  it('a hole thrown into card gas does not rewind it', async () => {
+    const { gas, layer, engine, card } = await thrown();
+    // The read takes a moment: the card gas is drawn and does not step.
+    expect(layer.frame(engine, {} as never, [])).toBe(true);
+    expect(gas.load).not.toHaveBeenCalled();
+    expect(gas.step).not.toHaveBeenCalled();
+    await done();
+    expect(layer.frame(engine, {} as never, [])).toBe(true);
+    expect(gas.load).toHaveBeenCalledTimes(1);
+    const kept = card().filter((y, i) => i % GAS_STRIDE === 1 && y === 123).length;
+    expect(kept).toBeGreaterThan(card().length / GAS_STRIDE / 2);
+    // The time of the wait is not lost.
+    expect(gas.step.mock.lastCall![1]).toBeGreaterThan(0);
+  });
+
+  it('counts still on the card are brought back before the load, and a long wait is caught up', async () => {
+    const { gas, layer, engine } = await thrown();
+    const order: string[] = [];
+    gas.settle.mockImplementation(async () => { order.push('settle'); });
+    gas.load.mockImplementation(() => { order.push('load'); });
+    gas.takeFallen.mockImplementation(() => { order.push('take'); return []; });
+    layer.frame(engine, {} as never, []);
+    // Half a second of scene time passes while the card answers.
+    for (let k = 0; k < 60; k++) engine.step(1 / 120);
+    await done();
+    order.length = 0;
+    gas.step.mockClear();
+    layer.frame(engine, {} as never, []);
+    expect(order).toEqual(['take', 'load']);
+    expect(gas.settle).toHaveBeenCalled();
+    const advanced = gas.step.mock.calls.reduce((sum, call) => sum + (call[1] as number), 0);
+    expect(advanced).toBeGreaterThan(0.49);
+  });
+
+  it('each catch-up step gets the bodies where they were at its end', async () => {
+    const { gas, layer, engine } = await thrown();
+    layer.frame(engine, {} as never, []);
+    for (let k = 0; k < 60; k++) engine.step(1 / 120);
+    await done();
+    gas.step.mockClear();
+    layer.frame(engine, {} as never, []);
+    const hole = engine.bodies.find((b) => b.name === 'third')!;
+    const z = gas.step.mock.calls.map((call) => (call[0] as GasHole[]).find((h) => h.id === hole.id)!.z);
+    expect(z.length).toBeGreaterThan(2);
+    const now = hole.posZ + engine.frameLag * hole.velZ;
+    let left = gas.step.mock.calls.reduce((sum, call) => sum + (call[1] as number), 0);
+    gas.step.mock.calls.forEach((call, i) => {
+      left -= call[1] as number;
+      expect(z[i]).toBeCloseTo(now - left * hole.velZ, 5);
+    });
+  });
+
+  it('counts from before recentre() reach the bodies in the new frame', async () => {
+    const { gas, layer, engine } = await thrown();
+    const fell = vi.spyOn(engine, 'gasFell');
+    const { vx, vy, vz } = engine.thrown;
+    gas.takeFallen.mockReturnValueOnce([{ id: 1, mass: 2, weighed: 2, px: 10, py: 0, pz: 10 }] as never);
+    layer.frame(engine, {} as never, []);
+    expect(fell).toHaveBeenCalledWith(1, 2, 2, 10 - 2 * vx, -2 * vy, 10 - 2 * vz);
+  });
+
+  it('a push during the read reaches the card after it', async () => {
+    const { gas, layer, engine } = await thrown();
+    const impulse = vi.fn();
+    Object.assign(gas, { impulse });
+    layer.frame(engine, {} as never, []);
+    engine.applyImpulse({ x: 0, y: 0, z: 0, radius: 5, strength: 1, mode: 'repel' });
+    layer.frame(engine, {} as never, []);
+    await done();
+    layer.frame(engine, {} as never, []);
+    expect(impulse).toHaveBeenCalledTimes(1);
+  });
+
+  it('a scene loaded during the read gets its own gas', async () => {
+    const { gas, layer, engine } = await thrown();
+    layer.frame(engine, {} as never, []);
+    loadScenePreset(engine, 'binary', 2_000);
+    layer.frame(engine, {} as never, []);
+    await done();
+    layer.frame(engine, {} as never, []);
+    expect(gas.load).toHaveBeenCalledTimes(1);
+    expect(gas.load.mock.calls[0][0].includes(123)).toBe(false);
   });
 });
