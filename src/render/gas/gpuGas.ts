@@ -1,13 +1,12 @@
 /// <reference types="@webgpu/types" />
+import { decodeFallen, FALLEN_INTS, Places, type FallenGas } from './fallen.ts';
 import type { GasView } from '../types.ts';
 import { DONOR_RATE, MAX_MASSIVE_BODIES, type ImpulseParams } from '../../physics/types.ts';
 import { packFrame, type ColumnFrame } from './column.ts';
 import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, GRAVITY, GRAVITY_PERIOD, HEAT, IMPULSE, KICK_DT, KICKS, MOVE, PARAMS_BYTES, POTENTIAL, SMOOTH, TONEMAP, HEAT_EVERY } from './gas.wgsl.ts';
 import { FEWEST, FULL, GAS_STRIDE } from './seed.ts';
 
-
-/** Gas that fell into one hole since the last readback: all mass, the weighed part and its momentum. */
-export interface FallenGas { id: number; mass: number; weighed: number; px: number; py: number; pz: number }
+export type { FallenGas };
 
 export interface GasHole {
   id?: number;
@@ -22,6 +21,7 @@ export interface GasHole {
 
 /** A star or planet: it pulls the gas, and gas that reaches its surface stays there. */
 export interface GasBody {
+  id?: number;
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   mass: number; radius: number;
@@ -41,8 +41,7 @@ const MODES = { directional: 0, attract: 1, repel: 2, swirl: 3 } as const;
 const SHRINK_FROM = 1_000_000;
 /** Places in the pass list of the heat grid's clear, HEAT and SMOOTH. */
 const HEAT_PASSES = [3, 5, 6];
-/** The counts of MOVE: five per hole and the ring of a lone hole. */
-const FALLEN_BYTES = 21 * 4;
+const FALLEN_BYTES = FALLEN_INTS * 4;
 
 /** The gas medium on the graphics card. Physics in gas.wgsl.ts. */
 export class GpuGas {
@@ -70,7 +69,8 @@ export class GpuGas {
   private reading = false;
   private loads = 0;
   private unit = 1;
-  private holeIds = [-1, -1, -1, -1];
+  private readonly holePlaces = new Places(4);
+  private readonly solidPlaces = new Places(MAX_MASSIVE_BODIES);
   private arrived: FallenGas[] = [];
   private ring: { id: number; flux: number } | null = null;
   private drawGroup: GPUBindGroup | null = null;
@@ -209,7 +209,8 @@ export class GpuGas {
     this.lastKick.fill(0);
     this.weighs = data.some((m, i) => i % GAS_STRIDE === 7 && m > 0);
     this.loads++;
-    this.holeIds = [-1, -1, -1, -1];
+    this.holePlaces.clear();
+    this.solidPlaces.clear();
     this.arrived = [];
     this.column = null;
     this.next = null;
@@ -268,14 +269,8 @@ export class GpuGas {
     u[60 + 8 * MAX_MASSIVE_BODIES] = bodies.length;
     f[61 + 8 * MAX_MASSIVE_BODIES] = this.unit;
     f[62 + 8 * MAX_MASSIVE_BODIES] = model.G ?? 0;
-    // A hole keeps its place in the counts: after a merger the counts on the way stay its own.
-    const ids = holes.slice(0, 4).map((h) => h.id ?? 0);
-    ids.forEach((id, i) => {
-      let slot = this.holeIds.indexOf(id);
-      if (slot < 0) slot = this.holeIds.findIndex((other) => !ids.includes(other));
-      this.holeIds[slot] = id;
-      u[64 + 8 * MAX_MASSIVE_BODIES + i] = slot;
-    });
+    u.set(this.holePlaces.take(holes.slice(0, 4).map((h) => h.id ?? 0)), 64 + 8 * MAX_MASSIVE_BODIES);
+    u.set(this.solidPlaces.take(bodies.map((b) => b.id ?? 0)), 72 + 8 * MAX_MASSIVE_BODIES);
     this.device.queue.writeBuffer(this.params, 0, data);
     // The donor's rate, whole parcels at a time (ringSupply.law.test.ts).
     this.donorDue = model.feed && holes.length ? this.donorDue + DONOR_RATE * this.count * dt : 0;
@@ -303,19 +298,17 @@ export class GpuGas {
     }
     this.device.queue.submit([encoder.finish()]);
     // The ring is counted for a lone hole only: its id names the measurement.
-    if (read) void this.bringBack([...this.holeIds], this.loads, holes.length === 1 ? holes[0].id ?? 0 : null);
+    const lone = holes.length === 1 ? holes[0].id ?? 0 : null;
+    if (read) void this.bringBack(this.holePlaces.ids(), this.solidPlaces.ids(), this.loads, lone);
   }
 
-  private async bringBack(ids: readonly number[], loads: number, lone: number | null): Promise<void> {
+  private async bringBack(holes: readonly number[], solids: readonly number[], loads: number, lone: number | null): Promise<void> {
     this.reading = true;
     try {
       await this.fallenBack.mapAsync(GPUMapMode.READ);
       const n = new Int32Array(this.fallenBack.getMappedRange());
       if (loads === this.loads) {
-        ids.forEach((id, i) => {
-          const [mass, weighed, px, py, pz] = Array.from(n.subarray(i * 5, i * 5 + 5), (x) => x * this.unit);
-          if (mass) this.arrived.push({ id, mass, weighed, px, py, pz });
-        });
+        this.arrived.push(...decodeFallen(n, this.unit, holes, solids));
         if (lone !== null) this.ring = { id: lone, flux: n[20] * this.unit };
       }
       this.fallenBack.unmap();

@@ -1,13 +1,16 @@
 /**
  * @law Mass is conserved: what leaves the gas is what a hole gains plus what only feeds its jet.
  *      Supplied ring and stream gas is made of test particles (ringSupply.law.test.ts): it feeds the
- *      jet and gives no weight. Where the gas of the graphics card runs, it alone is counted.
+ *      jet and gives no weight. Where the gas of the graphics card runs, it alone is counted, for
+ *      holes and for stars. Gas that stays on a star adds its mass and momentum, and feeds no jet.
  * Source: https://doi.org/10.1093/mnras/stt1787
  */
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from '../../physics/engine.ts';
+import { PARTICLE_FLAG_TIDAL } from '../../physics/particlePool.ts';
+import { Places } from './fallen.ts';
 
 function nearHole(cardGas: boolean) {
   const engine = new PhysicsEngine({ enableTidalDisruption: false });
@@ -49,6 +52,69 @@ describe('Gas mass into a hole', () => {
     expect(engine.jetPower(hole.id)).toBeLessThan(0.05 * fed);
   });
 
+  it('gives a star the card count, and nothing of the CPU copy', () => {
+    const engine = new PhysicsEngine({ enableTidalDisruption: false });
+    engine.reset(1);
+    engine.addBody({ name: 'star', kind: 'star', mass: 1, radius: 2, posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0,
+      velZ: 0, colorTemp: 5000, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 0, diskOuterMul: 0, spin: 0 });
+    const star = engine.bodies[0];
+    engine.particles.setParticle(0, 1, 0, 0, 0, 0, 0, 5000, 0.01);
+    engine.initializeState();
+    engine.cardGas = true;
+    const mass = star.mass, radius = star.radius;
+    engine.step(1 / 120);
+    expect(engine.particles.flags[0] & 1).toBe(0);
+    expect(star.mass).toBe(mass);
+    // The parcel pulled the star before it landed.
+    const momentum = star.velX * mass;
+    engine.gasFell(star.id, 0, 0.01, 0.005, 0, 0);
+    expect(star.mass - mass).toBeCloseTo(0.01, 9);
+    expect(star.velX).toBeCloseTo((momentum + 0.005) / (mass + 0.01), 9);
+    // Same mean density, and no jet: nothing fell into a hole.
+    expect(star.radius).toBeCloseTo(radius * Math.cbrt((mass + 0.01) / mass), 9);
+    expect(engine.jetPower(star.id)).toBe(0);
+  });
+
+  const star = (engine: PhysicsEngine, x: number) => engine.addBody({ name: 'star', kind: 'star', mass: 1, radius: 2,
+    posX: x, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0, colorTemp: 5000, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0,
+    diskInnerMul: 0, diskOuterMul: 0, spin: 0 })!;
+
+  it('leaves torn gas that lands on a star to the CPU, which alone holds it', () => {
+    const engine = new PhysicsEngine({ enableTidalDisruption: false });
+    engine.reset(1);
+    const body = star(engine, 0);
+    engine.particles.setParticle(0, 1, 0, 0, 0, 0, 0, 5000, 0.01);
+    engine.particles.flags[0] |= PARTICLE_FLAG_TIDAL;
+    engine.initializeState();
+    engine.cardGas = true;
+    engine.step(1 / 120);
+    expect(body.mass).toBeCloseTo(1.01, 9);
+  });
+
+  it('gives the counts of a star that is gone to the body that took its place, not to a far hole', () => {
+    const engine = new PhysicsEngine({ enableTidalDisruption: false });
+    engine.reset(1);
+    const gone = star(engine, 0), survivor = star(engine, 0.5);
+    const hole = engine.addBody({ ...gone, name: 'hole', kind: 'black_hole', mass: 25, posX: 100 })!;
+    gone.active = false;
+    engine.gasFell(gone.id, 0, 0.01, 0, 0, 0);
+    expect([survivor.mass, hole.mass]).toEqual([1.01, 25]);
+    // The star fell into the hole: its gas goes there too, with no flare and no jet.
+    survivor.active = false;
+    engine.gasFell(gone.id, 0, 0.01, 0, 0, 0);
+    expect(hole.mass).toBeCloseTo(25.01, 9);
+    expect([hole.flareEnergy, hole.absorbedCount, engine.jetPower(hole.id)]).toEqual([0, 0, 0]);
+  });
+
+  it('does not give a new body the place whose counts are on the way', () => {
+    const places = new Places(4);
+    expect(places.take([7, 8])).toEqual([0, 1]);
+    expect(places.take([8, 9])).toEqual([1, 2]);
+    // Only when no place was never used, a left one is taken again.
+    expect(places.take([8, 9, 10])).toEqual([1, 2, 3]);
+    expect(places.take([8, 9, 10, 11])).toEqual([1, 2, 3, 0]);
+  });
+
   it('counts each parcel of the card once, with the supply on and off', async () => {
     const server = await createServer({ server: { port: 4198 }, logLevel: 'error' });
     await server.listen();
@@ -61,7 +127,8 @@ describe('Gas mass into a hole', () => {
       await page.waitForFunction(() => 'fallen' in globalThis, null, { timeout: 30_000 });
       const out = await page.evaluate('window.fallen()') as Record<'off' | 'again' | 'on', {
         fell: { id: number; mass: number; weighed: number; px: number }[]; left: number; total: number }>
-        & { merged: { id: number; mass: number }[] };
+        & { merged: { id: number; mass: number }[] }
+        & { star: { id: number; mass: number; weighed: number; px: number; py: number; pz: number }[] };
       // Each hole: 300 weighed parcels of 0.5 with vx 0.1 and 100 supplied of 0.25 inside 2 r_s.
       for (const [k, id] of [7, 9].entries()) {
         const f = out.off.fell[k];
@@ -77,6 +144,14 @@ describe('Gas mass into a hole', () => {
       expect(out.on.left).toBeCloseTo(out.on.total, 0);
       expect(out.merged.map((f) => f.id)).toEqual([5]);
       expect(out.merged[0]!.mass).toBeCloseTo(50, 0);
+      // Two stars, each with weighed parcels of 0.5 and 100 supplied ones of 0.25 inside its radius.
+      expect(out.star.map((f) => [f.id, f.mass])).toEqual([[11, 0], [12, 0]]);
+      for (const [k, [weighed, px, py, pz]] of [[100, 10, 0, 0], [50, 5, 10, -15]].entries()) {
+        const f = out.star[k]!;
+        for (const [got, want] of [[f.weighed, weighed], [f.px, px], [f.py, py], [f.pz, pz]]) {
+          expect(got).toBeCloseTo(want!, 0);
+        }
+      }
       // The jet's ring of a lone hole: 300 parcels of 0.5 at r = 5, each times its orbital speed.
       await page.waitForFunction(() => 'inflowRing' in globalThis);
       const ring = await page.evaluate('window.inflowRing()') as { id: number; flux: number };
