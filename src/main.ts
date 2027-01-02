@@ -14,8 +14,6 @@ import { HudController } from './ui/hud.ts';
 import { createSettings } from './state/settings.ts';
 import { bindSettings } from './state/bind.ts';
 
-/** Time speed set when the user throws a body into the scene. */
-const SPAWN_TIME_SCALE = 3;
 const MIN_FRAME_MS = 12;
 /** The items shuffled; the first is not the one that the last load of the page began with. */
 function freshOrder<T>(key: string, items: readonly T[]): T[] {
@@ -102,9 +100,6 @@ class EinHoleApp {
           this.engine.recentre();
           this.renderer.invalidateDiskGas();
         }
-        // Across these distances gravity takes minutes at 0.35x. Speed time up,
-        // on the visible slider, so that the fall can be watched.
-        this.settings.getState().speedUp(SPAWN_TIME_SCALE);
         this.frameNewcomer(spawned);
         // Selected for the settings, without its panel over the scene.
         this.selected = spawned;
