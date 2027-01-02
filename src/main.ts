@@ -14,8 +14,6 @@ import { HudController } from './ui/hud.ts';
 import { createSettings } from './state/settings.ts';
 import { bindSettings } from './state/bind.ts';
 
-/** Time speed set when the user throws a body into the scene. */
-const SPAWN_TIME_SCALE = 3;
 const MIN_FRAME_MS = 12;
 /** Seconds of quiet in the lab scene before gravity gets the next star. */
 const NEXT_STAR_DELAY = 14;
@@ -93,9 +91,6 @@ class EinHoleApp {
           this.engine.recentre();
           this.renderer.invalidateDiskGas();
         }
-        // Across these distances gravity takes minutes at 0.35x. Speed time up,
-        // on the visible slider, so that the fall can be watched.
-        this.settings.getState().speedUp(SPAWN_TIME_SCALE);
         this.frameNewcomer(spawned);
         // Selected for the settings, without its panel over the scene.
         this.selected = spawned;

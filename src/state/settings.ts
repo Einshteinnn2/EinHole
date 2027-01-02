@@ -46,8 +46,6 @@ export interface Settings extends SettingsValues {
   /** The change is final. */
   commit: () => void;
   applyScene: (id: ScenePresetId) => void;
-  /** Time goes at least this fast; a faster choice of the user stays. */
-  speedUp: (to: number) => void;
   /** Every default, on the running scene. */
   reset: () => void;
 }
@@ -101,9 +99,6 @@ export function createSettings() {
         speed: { chosen: s.speed.chosen, scene: speedUp ? PAIR_TIME_SCALE : null },
       };
     }),
-    speedUp: (to) => set((s) => (
-      timeScaleOf(s) >= to ? s : { speed: { chosen: s.speed.chosen, scene: to } }
-    )),
     reset: () => set((s) => ({ ...defaults(s.sceneId), revision: s.revision + 1 })),
   })));
 }
