@@ -147,9 +147,10 @@ class EinHoleApp {
     );
     const touchListenerOptions = { signal: this.touchEventAbort.signal };
     // Browsers allow sound only after a gesture: the first one starts the music.
-    // A gesture on the sound control itself is left to that control.
+    // A gesture on the sound control itself is left to that control; the scene pause is not about sound.
     const startMusic = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest('[data-sound]')) return;
+      if (event.target instanceof Element && event.target.closest('[data-sound], #btn-pause')) return;
+      if (event instanceof KeyboardEvent && event.code === 'Space') return;
       if (this.soundChosen) return;
       // A key that is no user gesture leaves play() rejected: try again next time.
       void this.hud.startMusic().then((playing) => { if (playing) this.soundChosen = true; });

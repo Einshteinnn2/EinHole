@@ -214,7 +214,13 @@ try {
         await page.evaluate(() => document.activeElement.blur());
       }
     };
-    await music(true); // the Space key above was the first gesture
+    // The pause is no gesture for the music: neither its key nor its button starts it.
+    await (name === 'phone' ? page.locator('#btn-pause').tap() : page.locator('#btn-pause').click());
+    await page.locator('#btn-pause').click();
+    assert.equal(await page.evaluate(() => window.musicPlaying()), false, `${name}: the scene pause started the music`);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('Shift'); // any other first gesture starts it
+    await music(true);
     await pauseLeavesMusic(true);
     await page.locator('#btn-music').click();
     await music(false);
@@ -572,9 +578,7 @@ try {
       await other.addInitScript(() => { Math.random = () => 0; });
       await other.goto(url);
       await other.getByRole('button', { name: 'Сцени', exact: true }).waitFor();
-      // Twice: the scene is paused and runs again, and a paused scene is silent.
-      await other.keyboard.press('Space');
-      await other.keyboard.press('Space');
+      await other.keyboard.press('Shift'); // a first gesture starts the music
       await other.waitForFunction(() => window.musicSource() !== '');
       assert(!(await other.evaluate(() => window.musicSource())).includes('5fb00a40'), 'The songs are not shuffled');
       await other.close();
