@@ -85,7 +85,7 @@ jobs:
     needs: build
     if: needs.build.outputs.mode == 'full'
     runs-on: ubuntu-latest
-    timeout-minutes: 15 # check:controls alone takes 10 on software WebGL
+    timeout-minutes: 15 # software WebGL: a slow runner takes long over every picture
     strategy:
       matrix:
         check: ${{ fromJSON(needs.build.outputs.checks) }}
