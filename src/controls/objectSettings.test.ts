@@ -27,9 +27,10 @@ const slide = (id: string, value: number) => page.evaluate(([s, v]) => {
   slider.dispatchEvent(new Event('input', { bubbles: true }));
   slider.dispatchEvent(new Event('change', { bubbles: true }));
 }, [id, String(value)]);
-/** A tap on the drawn hole, as the user selects it. */
-const tap = async (index: number) => {
-  const at = await page.evaluate((i) => {
+/** A tap on the drawn hole, as the user selects it. Aim and tap in one turn of the page: no frame
+ *  moves the camera between them, so a slow machine cannot make the tap miss. */
+const tap = (index: number) =>
+  page.evaluate((i) => {
     const w = window as unknown as {
       engine: { bodies: { kind: string; active: boolean; posX: number; posY: number; posZ: number }[] };
       camera: { matrixWorldInverse: { elements: number[] }; projectionMatrix: { elements: number[] } };
@@ -37,11 +38,12 @@ const tap = async (index: number) => {
     const b = w.engine.bodies.filter((o) => o.active && o.kind === 'black_hole')[i];
     const mul = (m: number[], v: number[]) => [0, 1, 2, 3].map((r) => m[r] * v[0] + m[r + 4] * v[1] + m[r + 8] * v[2] + m[r + 12] * v[3]);
     const [x, y, , s] = mul(w.camera.projectionMatrix.elements, mul(w.camera.matrixWorldInverse.elements, [b.posX, b.posY, b.posZ, 1]));
-    const canvas = document.querySelector('#viewport')!.getBoundingClientRect();
-    return { x: canvas.left + (x / s + 1) / 2 * canvas.width, y: canvas.top + (1 - y / s) / 2 * canvas.height };
+    const canvas = document.querySelector('#viewport')!;
+    const box = canvas.getBoundingClientRect();
+    const at = { clientX: box.left + (x / s + 1) / 2 * box.width, clientY: box.top + (1 - y / s) / 2 * box.height, button: 0, bubbles: true };
+    canvas.dispatchEvent(new PointerEvent('pointerdown', at));
+    canvas.dispatchEvent(new PointerEvent('pointerup', at));
   }, index);
-  await page.mouse.click(at.x, at.y);
-};
 
 beforeAll(async () => {
   server = await createServer({ logLevel: 'error', server: { port: 0 } });
@@ -58,12 +60,7 @@ beforeAll(async () => {
     PhysicsEngine.prototype.update = function (dt) { window.engine = this; return update.call(this, dt); };
     const render = RelativisticRenderer.prototype.render;
     RelativisticRenderer.prototype.render = function (...args) { window.camera = this.camera; window.thickness = this.pass1Material.uniforms.uDiskThickness.value;
-      const out = render.apply(this, args);
-      // At rest within 0.001: the damped camera needs hundreds of frames to stop to the last bit.
-      const view = this.camera.matrixWorldInverse.elements;
-      window.still = window.view && view.every((v, i) => Math.abs(v - window.view[i]) < 0.001) ? window.still + 1 : 0;
-      window.view = view.slice();
-      return out;
+      return render.apply(this, args);
     };
   })`);
   await page.waitForFunction(() => 'engine' in window && 'camera' in window, undefined, { timeout: 90_000 });
@@ -72,14 +69,11 @@ beforeAll(async () => {
 afterAll(async () => {
   await browser?.close();
   await server?.close();
-});
+}, 60_000);
 
 test('a change to one hole leaves the other hole as it was', async () => {
   await click('[data-scene="binary"]');
   await click('#btn-pause');
-  // A tap aims by the drawn camera: wait until the new scene is drawn from a camera that rests.
-  await page.evaluate(() => { (window as unknown as { still: number }).still = 0; });
-  await page.waitForFunction(() => (window as unknown as { still: number }).still >= 5, undefined, { timeout: 90_000 });
   const [first, second] = await holes();
   await tap(1);
   const before = await panel();
