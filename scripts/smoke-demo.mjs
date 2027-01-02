@@ -200,19 +200,32 @@ try {
     await page.keyboard.press('Space');
     await page.locator('#btn-pause svg rect').first().waitFor({ state: 'visible' });
 
-    // One tap turns the music off and on; pausing the scene silences it.
+    // Only the sound control starts and stops the music: the scene's pause, by key and by tap, leaves it.
     const music = (on) => page.waitForFunction((want) => window.musicPlaying() === want, on);
-    await music(true); // the Space key above was the first gesture
-    await page.locator('#btn-music').click();
-    await music(false);
+    const pauseLeavesMusic = async (want) => {
+      await page.evaluate(() => document.activeElement.blur()); // Space on a focused button presses it
+      const button = page.locator('#btn-pause');
+      for (const act of [() => page.keyboard.press('Space'), () => (name === 'phone' ? button.tap() : button.click())]) {
+        for (const icon of ['polygon', 'rect']) {
+          await act();
+          await page.locator(`#btn-pause svg ${icon}`).first().waitFor({ state: 'visible' });
+          assert.equal(await page.evaluate(() => window.musicPlaying()), want, `${name}: the scene pause changed the music`);
+        }
+        await page.evaluate(() => document.activeElement.blur());
+      }
+    };
+    // The pause is no gesture for the music: neither its key nor its button starts it.
+    await (name === 'phone' ? page.locator('#btn-pause').tap() : page.locator('#btn-pause').click());
     await page.locator('#btn-pause').click();
-    await page.locator('#btn-pause').click();
-    await music(false); // off stays off
-    await page.locator('#btn-music').click();
+    assert.equal(await page.evaluate(() => window.musicPlaying()), false, `${name}: the scene pause started the music`);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('Shift'); // any other first gesture starts it
     await music(true);
-    await page.locator('#btn-pause').click();
+    await pauseLeavesMusic(true);
+    await page.locator('#btn-music').click();
     await music(false);
-    await page.locator('#btn-pause').click();
+    await pauseLeavesMusic(false); // off stays off
+    await page.locator('#btn-music').click();
     await music(true);
 
     // Controls are checked on the local build. A deployed URL serves the same HTML,
@@ -264,12 +277,20 @@ try {
       await poke(spot);
       assert.deepEqual(await page.locator('#hud-root button:visible').evaluateAll((all) => all.map((b) => b.id)), ['btn-hide-hud']);
       assert.deepEqual(await eye.boundingBox(), place, `${name}: the button moved`);
+      assert.equal(await page.locator('#hud-root > *').evaluateAll((all) => all.filter((el) => el.checkVisibility()).length), 1,
+        `${name}: something besides the dock stays on screen`);
       assert.equal(await eye.getAttribute('aria-label'), 'Показати інтерфейс');
       assert(await eye.evaluate((el) => Number(getComputedStyle(el).opacity)) >= 0.7, `${name}: the button that shows the interface is faint`);
       if (phone) assert(await eye.evaluate((el) => Number(getComputedStyle(el).opacity)) < 1, `${name}: the tap leaves the button lit`);
       await poke(spot);
       assert.equal(await eye.getAttribute('aria-label'), 'Приховати інтерфейс');
       await brand.waitFor();
+      if (!phone) assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-pause', `${name}: after a click Space does not pause`);
+      // The keyboard stays on the button, so Enter goes there and back.
+      await eye.focus();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-hide-hud', `${name}: Enter moves the focus away`);
 
       for (const sheet of ['scenes', 'camera', 'create', 'settings', 'telemetry', 'tracks']) {
         await twice(`#hud-root [data-open="${sheet}"]`, shows(`[data-sheet="${sheet}"]`));
@@ -451,6 +472,15 @@ try {
 
       // No open panel hides the black hole, and the open volume covers no close button.
       const size = page.viewportSize();
+      // The time-speed slider stays above the dock and reacts, whatever is open.
+      const speedWorks = async (open) => {
+        const slider = page.locator('#ctl-timescale');
+        const was = await slider.inputValue();
+        // The centre, measured at the click: the rate label beside the slider changes its width.
+        await slider.click({ timeout: 15000 });
+        assert.notEqual(await slider.inputValue(), was, `${name}: the speed slider is dead with ${open} open`);
+        await slider.fill(was);
+      };
       for (const view of phone ? [size, { width: 360, height: 640 }] : [size]) {
         await page.setViewportSize(view);
         const sound = await page.locator('.hud-audio').boundingBox();
@@ -484,6 +514,7 @@ try {
             await page.locator(`[data-sheet="${sheet}"]:not(.more)`).waitFor();
           }
           await panel.locator('[data-close-sheet]').click({ trial: true });
+          await speedWorks(sheet);
           const volumeLeft = await box.evaluate((el) => el.getBoundingClientRect().left);
           assert(volumeLeft >= brandRight, `${name}: the volume starts at ${volumeLeft}px, over the name`);
           const slider = await page.locator('#ctl-volume').evaluate((el) => el.getBoundingClientRect().width);
@@ -494,18 +525,20 @@ try {
       // The card of a body, opened by a press on the hole, leaves the hole in view too.
       if (phone) await page.setViewportSize({ width: 360, height: 640 });
       const centre = page.viewportSize();
+      const home = await page.locator('#btn-hide-hud').boundingBox();
       if (phone) await page.touchscreen.tap(centre.width / 2, centre.height / 2);
       else await page.mouse.click(centre.width / 2, centre.height / 2);
       await page.locator('#body-inspector').waitFor();
       await still('#body-inspector');
-      // Hidden while a body card is open, the way back is still there.
-      await page.keyboard.press('h');
-      await page.locator('#btn-hide-hud').click({ trial: true });
-      await page.keyboard.press('h');
-      await page.locator('[data-open="create"]').waitFor({ state: 'attached' });
-      if (phone) await page.touchscreen.tap(centre.width / 2, centre.height / 2);
-      else await page.mouse.click(centre.width / 2, centre.height / 2);
-      await page.locator('#body-inspector').waitFor();
+      // A body card keeps the button, and hidden with the card open it returns from the same point.
+      const button = [home.x + home.width / 2, home.y + home.height / 2];
+      for (const shown of [false, true]) {
+        assert.deepEqual(await page.locator('#btn-hide-hud').boundingBox(), home, `${name}: the body card moves the button`);
+        if (phone) await page.touchscreen.tap(...button);
+        else await page.mouse.click(...button);
+        assert.equal(await page.locator('#body-inspector').isVisible(), shown, `${name}: the card does not follow the interface`);
+      }
+      await speedWorks('a body card');
       const card = await page.locator('#body-inspector').evaluate((el) => el.getBoundingClientRect().toJSON());
       assert(card.right < centre.width / 2 - 36 || card.top > centre.height / 2 + 36, `${name}: the body card hides the black hole (${JSON.stringify(card)})`);
       await page.locator('#btn-insp-close').click();
@@ -545,9 +578,7 @@ try {
       await other.addInitScript(() => { Math.random = () => 0; });
       await other.goto(url);
       await other.getByRole('button', { name: 'Сцени', exact: true }).waitFor();
-      // Twice: the scene is paused and runs again, and a paused scene is silent.
-      await other.keyboard.press('Space');
-      await other.keyboard.press('Space');
+      await other.keyboard.press('Shift'); // a first gesture starts the music
       await other.waitForFunction(() => window.musicSource() !== '');
       assert(!(await other.evaluate(() => window.musicSource())).includes('5fb00a40'), 'The songs are not shuffled');
       await other.close();
