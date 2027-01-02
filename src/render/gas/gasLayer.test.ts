@@ -15,9 +15,21 @@ async function start(particles: number, { fixed = 0, per = 0, stall = 0 } = {}) 
     // The stall falls in the first timed window.
     step: vi.fn((..._args: unknown[]) => { now += fixed + (per * count) / 100_000 + (++frames === 3 ? stall : 0); }),
     render: vi.fn(), destroy: vi.fn(),
-    read: vi.fn(async () => parcels.slice()), settle: vi.fn(async () => {}), readThermal: vi.fn(async () => new Float32Array(count * 4)), takeFallen: vi.fn(() => []), takeRing: vi.fn(() => null), takePush: vi.fn(() => []), error: false,
+    read: vi.fn(async () => parcels.slice()), settle: vi.fn(async () => {}), readThermal: vi.fn(async () => new Float32Array(count * 4)), takeFallen: vi.fn(() => []), takeRing: vi.fn(() => null), takePush: vi.fn(() => []), error: '', lost: Promise.resolve(),
   };
-  vi.spyOn(GpuGas, 'create').mockResolvedValue(gas as unknown as GpuGas);
+  // Each device of the browser is an object of its own; they share the fake work.
+  let device = gas, created = 0, resolveLost = () => {};
+  vi.spyOn(GpuGas, 'create').mockImplementation(async () => {
+    if (created++) device = { ...device };
+    Object.assign(device, { error: '', lost: new Promise<void>((done) => (resolveLost = done)) });
+    return device as unknown as GpuGas;
+  });
+  /** The browser takes the device away. */
+  const lose = async () => {
+    device.error = 'device lost: reset';
+    resolveLost();
+    await new Promise((done) => setTimeout(done));
+  };
   vi.stubGlobal('document', { createElement: () => ({ style: {}, remove: () => {} }) });
   const layer = new GasLayer({ after: () => {} } as unknown as HTMLCanvasElement);
   await Promise.resolve();
@@ -26,10 +38,11 @@ async function start(particles: number, { fixed = 0, per = 0, stall = 0 } = {}) 
   /** The first frame measures the card; the scene's own frames follow. */
   const measured = async () => {
     expect(layer.frame(engine, {} as never, [])).toBe(false);
-    await new Promise((done) => setTimeout(done));
+    // A failed read waits one task for the word that the device is lost.
+    await new Promise((done) => setTimeout(done, 5));
     gas.load.mockClear();
   };
-  return { gas, layer, engine, measured, card: () => parcels, wait: (d: number) => { now += d; } };
+  return { gas, layer, engine, measured, lose, held: () => device, card: () => parcels, wait: (d: number) => { now += d; } };
 }
 
 describe('what the gas layer hands the graphics card', () => {
@@ -39,35 +52,48 @@ describe('what the gas layer hands the graphics card', () => {
   });
 
   it('a card that fails gives the sleeping CPU parcels back in the same frame', async () => {
-    const { gas, layer, engine, measured } = await start(2_000);
+    const { layer, engine, measured, held } = await start(2_000);
     loadScenePreset(engine, 'binary', 2_000);
     await measured();
     expect(layer.frame(engine, {} as never, [])).toBe(true);
     engine.step(1 / 120);
     expect(engine.gasAsleep).toBe(true);
-    Object.assign(gas, { error: 'device lost' });
+    Object.assign(held(), { error: 'out of memory' });
     expect(layer.frame(engine, {} as never, [])).toBe(false);
     expect(engine.gasAsleep).toBe(false);
   });
 
-  it('a lost graphics device comes back without a page reload', async () => {
-    const { gas, layer, engine, measured } = await start(2_000);
+  it('a lost graphics device comes back without a page reload, also in a paused scene', async () => {
+    const { gas, layer, engine, measured, lose } = await start(2_000);
     loadScenePreset(engine, 'binary', 2_000);
     await measured();
     expect(layer.frame(engine, {} as never, [])).toBe(true);
     const timed = gas.load.mock.calls[0]![0].length;
-    engine.step(1 / 120);
     gas.load.mockClear();
-    Object.assign(gas, { error: 'device lost: reset' });
-    // The browser gives a new device: the same fake, without the error.
-    gas.destroy.mockImplementationOnce(() => { Object.assign(gas, { error: '' }); });
-    expect(layer.frame(engine, {} as never, [])).toBe(false);
+    // No frame: the loss alone asks for the new device.
+    await lose();
     expect(gas.destroy).toHaveBeenCalledTimes(1);
-    await new Promise((done) => setTimeout(done));
-    expect(layer.frame(engine, {} as never, [])).toBe(true);
     expect(GpuGas.create).toHaveBeenCalledTimes(2);
+    expect(layer.frame(engine, {} as never, [])).toBe(true);
     // The parcel count of the visit stays: a new device is not timed again.
     expect(gas.load.mock.calls.at(-1)![0].length).toBe(timed);
+  });
+
+  it('a device lost while the card is timed gives no verdict and comes back', async () => {
+    const { gas, layer, engine, lose } = await start(2_000);
+    loadScenePreset(engine, 'binary', 2_000);
+    // The read fails first; the browser says "lost" a moment later.
+    gas.read.mockImplementationOnce(async () => {
+      queueMicrotask(() => void lose());
+      throw new Error('mapAsync: device lost');
+    });
+    layer.frame(engine, {} as never, []);
+    await new Promise((done) => setTimeout(done, 10));
+    expect(GpuGas.create).toHaveBeenCalledTimes(2);
+    // Timed again on the new device, then drawn.
+    expect(layer.frame(engine, {} as never, [])).toBe(false);
+    await new Promise((done) => setTimeout(done, 10));
+    expect(layer.frame(engine, {} as never, [])).toBe(true);
   });
 
   it('the parcel count is set once at the start, and a later lag changes nothing', async () => {

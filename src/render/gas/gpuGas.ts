@@ -69,6 +69,9 @@ export class GpuGas {
   private lightGroup: GPUBindGroup | null = null;
   private context: GPUCanvasContext | null = null;
 
+  /** Resolves when the browser takes the device away, after `error` says so. */
+  readonly lost: Promise<void>;
+
   private constructor(
     private readonly device: GPUDevice,
     private readonly compute: GPUComputePipeline[],
@@ -92,7 +95,7 @@ export class GpuGas {
     this.potential = buffer(CELLS * 8, GPUBufferUsage.STORAGE);
     this.heatGrid = buffer(CELLS * 8, GPUBufferUsage.STORAGE);
     device.addEventListener('uncapturederror', (e) => (this.error ||= (e as GPUUncapturedErrorEvent).error.message));
-    void device.lost.then((info) => (this.error ||= `device lost: ${info.message}`));
+    this.lost = device.lost.then((info) => void (this.error ||= `device lost: ${info.message}`));
     this.context = canvas?.getContext('webgpu') ?? null;
     this.context?.configure({ device, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' });
   }
