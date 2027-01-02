@@ -1,5 +1,5 @@
 import { tgpu } from 'typegpu';
-import { dragShareWgsl } from '../../physics/laws.ts';
+import { captureRadiusWgsl, dragShareWgsl, holePullWgsl } from '../../physics/laws.ts';
 import { DEFAULT_PHYSICS_CONFIG, DISK_ASPECT, MAX_MASSIVE_BODIES, PAIR_DISK_ASPECT, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
 import { FULL } from './seed.ts';
 /**
@@ -16,7 +16,7 @@ const SCALE = 8192;
 export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 16;
 
 /** WGSL of the drag law, made from the function that the engine runs. */
-const DRAG = tgpu.resolve([dragShareWgsl]);
+const LAWS = tgpu.resolve([dragShareWgsl, holePullWgsl, captureRadiusWgsl]);
 
 const COMMON = /* wgsl */ `
 // Sound speed squared of the gas of a lone hole.
@@ -40,6 +40,7 @@ struct Params {
   solids: array<vec4f, ${MAX_MASSIVE_BODIES}>,      // star or planet: position, mass
   solidMotion: array<vec4f, ${MAX_MASSIVE_BODIES}>, // velocity, radius
   solidCount: u32,
+  unit: f32,                  // mass of one count of the fallen gas
 }
 fn nodeIndex(c: vec3i) -> u32 { return u32((c.x * GRID.y + c.y) * GRID.z + c.z); }
 fn inside(c: vec3i) -> bool { return all(c >= vec3i(0)) && all(c < GRID - 1); }
@@ -115,12 +116,15 @@ fn at(c: vec3i, fallback: vec3f) -> vec3f {
 }`;
 
 /** Gas force from the grid, then the gravity of all bodies in short substeps. */
-export const MOVE = COMMON + DRAG + /* wgsl */ `
-struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
+export const MOVE = COMMON + LAWS + /* wgsl */ `
+// mass: the parcel's mass, above zero where it weighs on a hole, below zero for supplied test gas.
+struct Parcel { pos: vec3f, alive: f32, vel: vec3f, mass: f32 }
 @group(0) @binding(0) var<storage, read> potential: array<vec2f>;
 @group(0) @binding(1) var<storage, read_write> parcels: array<Parcel>;
 @group(0) @binding(2) var<uniform> params: Params;
 @group(0) @binding(3) var<storage, read_write> due: atomic<i32>; // parcels the donor returns this step
+// Per hole, since the last readback: all mass that fell in, the weighed part and its momentum, in units.
+@group(0) @binding(4) var<storage, read_write> fallen: array<atomic<i32>, 20>;
 // PCG hash (Jarzynski & Olano 2020), in [0, 1).
 fn random(n: u32) -> f32 {
   let s = n * 747796405u + 2891336453u;
@@ -168,10 +172,13 @@ fn ringGas(id: u32) -> Parcel {
   if (p.alive == 0.0) {
     // Gas that is already gone comes back at the donor's rate, around the heavier hole or in the ring.
     if (params.feed > 0.0 && params.holeCount > 0u && atomicSub(&due, 1) > 0) {
+      // Supplied gas keeps the mass of the parcel and gives no weight.
+      let mass = -abs(p.mass);
       var heavy = 0u;
       for (var j = 1u; j < params.holeCount; j++) { if (params.holes[j].w > params.holes[heavy].w) { heavy = j; } }
       if (params.feed > 1.5 && params.holeCount == 2u) { parcels[id.x] = ringGas(id.x); }
       else { parcels[id.x] = supplied(id.x, heavy); }
+      parcels[id.x].mass = mass;
     }
     return;
   }
@@ -204,6 +211,9 @@ fn ringGas(id: u32) -> Parcel {
   let h = params.dt / f32(params.substeps);
   var eater = 0u;
   var landed = false;
+  // The hole that took the parcel in this step, and its velocity then.
+  var took = -1;
+  var fell = vec3f(0.0);
   for (var s = 0u; s < params.substeps; s++) {
     let back = f32(params.substeps - 1u - s) * h;
     var accel = gas;
@@ -213,10 +223,13 @@ fn ringGas(id: u32) -> Parcel {
       let r = length(d);
       let horizon = rs * (1.0 - params.newtonian);
       // Swallowed at the marginally bound orbit, as on the CPU.
-      if (r < 2.0 * rs) { p.alive = 0.0; eater = j; }
-      let gap = max(r - horizon, max(0.05 * horizon, 1e-3));
+      if (r < captureRadius(rs, ${DEFAULT_PHYSICS_CONFIG.absorptionRadiusMul}.0)) {
+        if (p.alive != 0.0) { took = i32(j); fell = p.vel; }
+        p.alive = 0.0;
+        eater = j;
+      }
       let softened = inverseSqrt(r * r + params.soft);
-      let pw = select(1.0 / (max(r, 1e-3) * gap * gap), softened * softened * softened, params.newtonian > 0.5);
+      let pw = select(holePull(1.0, horizon, max(r, 1e-3)), softened * softened * softened, params.newtonian > 0.5);
       accel += params.holes[j].w * pw * d;
     }
     // Stars and planets, as on the CPU: a ball of even density, and gas that reaches it stays.
@@ -260,9 +273,22 @@ fn ringGas(id: u32) -> Parcel {
   if (ring && length((p.pos - centre()).xz) > ${RING_ESCAPE_RADIUS}.0 * params.span) {
     p.alive = 0.0;
   }
+  if (took >= 0) {
+    let units = abs(p.mass) / params.unit;
+    let at = took * 5;
+    atomicAdd(&fallen[at], i32(round(units)));
+    if (p.mass > 0.0) {
+      atomicAdd(&fallen[at + 1], i32(round(units)));
+      atomicAdd(&fallen[at + 2], i32(round(units * fell.x)));
+      atomicAdd(&fallen[at + 3], i32(round(units * fell.y)));
+      atomicAdd(&fallen[at + 4], i32(round(units * fell.z)));
+    }
+  }
   // Gas on a star or planet comes back at the donor's rate only, as on the CPU.
   if (p.alive == 0.0 && !landed && params.feed > 0.0) {
+    let mass = -abs(p.mass);
     if (ring) { p = ringGas(id.x); } else { p = supplied(id.x, eater); }
+    p.mass = mass;
   }
   parcels[id.x] = p;
 }`;

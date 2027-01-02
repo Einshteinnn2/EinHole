@@ -351,6 +351,34 @@
     }
     return [Math.sqrt(sums[0] / sums[1]), Math.sqrt(sums[2] / sums[3])];
   };
+  // What falls into a hole is counted once, with its mass (gasFall.law.test.ts).
+  window.fallen = async () => {
+    const gas = await GpuGas.create();
+    const holes = [[-30, 7], [30, 9]].map(([x, id]) => ({ id, x, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: 16, rs: 1.28 }));
+    // Per hole: parcels on a ring inside 2 r_s and outside, each with its signed mass.
+    const groups = [[300, 1.9, 0.5, 0.1], [100, 2.2, -0.25, 0], [200, 12, 0.5, 0]];
+    const parcels = new Float32Array(1200 * GAS_STRIDE);
+    let k = 0;
+    for (const hole of holes) for (const [count, r, mass, vx] of groups) for (let n = 0; n < count; n++, k++) {
+      const a = (2 * Math.PI * n) / count;
+      parcels.set([hole.x + r * Math.cos(a), 0, r * Math.sin(a), 1, vx, 0, 0, mass], k * GAS_STRIDE);
+    }
+    const sum = (d, aliveOnly) => {
+      let total = 0;
+      for (let i = 0; i < d.length; i += GAS_STRIDE) if (!aliveOnly || d[i + 3]) total += Math.abs(d[i + 7]);
+      return total;
+    };
+    const once = async (feed) => {
+      gas.step(holes, 1 / 30, { newtonian: false, viscosity: 0, pressure: 0, feed });
+      const d = await gas.read();
+      return { fell: gas.takeFallen(), left: sum(d, true), total: sum(parcels, false) };
+    };
+    gas.load(parcels);
+    const off = await once(false), again = await once(false);
+    gas.load(parcels);
+    return { off, again, on: await once(true) };
+  };
+
   window.run = async () => {
     const gas = await GpuGas.create();
     if (!gas) return { error: 'no WebGPU' };
