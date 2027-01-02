@@ -138,67 +138,27 @@ const throwBody = () => page.evaluate(() => {
   canvas.dispatchEvent(new PointerEvent('pointerup', at));
 });
 
-/** The user picks a speed, and the slow device ends the slider below it. */
-const holdBelow = async (speed: string) => {
-  await move('#ctl-timescale', speed);
-  await expect.poll(async () => (await speedNow()).timeScale, { timeout: 90_000, interval: 500 }).toBeLessThan(Number(speed));
-};
-
-test('a speed the slow device could not reach is still the chosen one in the next scene', async () => {
+test('a slow device takes neither the chosen speed nor a part of the slider', async () => {
   await click('[data-scene="gargantua"]');
   if (await page.evaluate(() => document.querySelector('#btn-pause')!.getAttribute('aria-label') === 'Продовжити')) await click('#btn-pause');
   const cdp = await page.context().newCDPSession(page);
   onTestFinished(async () => { await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); });
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 20 });
+  const slider = () => page.evaluate(() => {
+    const input = document.querySelector<HTMLInputElement>('#ctl-timescale')!;
+    return [input.value, input.max];
+  });
   await move('#ctl-timescale', '10');
-  await expect.poll(async () => (await speedNow()).timeScale, { timeout: 90_000, interval: 500 }).toBeLessThan(10);
-  await click('[data-scene="cloud"]');
+  // The readout names the lag; the setting and the slider keep their values.
+  await expect.poll(() => page.evaluate(() => document.querySelector('#val-timescale')!.textContent), { timeout: 90_000, interval: 500 })
+    .toMatch(/із 10×/);
+  await page.waitForTimeout(5000);
+  expect(await slider()).toEqual(['10', '10']);
   expect((await speedNow()).timeScale).toBe(10);
-  // The slider moved while the speed is held down is the new choice.
-  await holdBelow('10');
   await move('#ctl-timescale', '0.5');
-  await click('[data-scene="cloud"]');
   expect((await speedNow()).timeScale).toBe(0.5);
-  // A thrown body does not lower a held choice that is faster than its own.
-  await holdBelow('10');
-  await click('[data-create="star"]');
-  await throwBody();
-  await click('[data-scene="cloud"]');
-  expect((await speedNow()).timeScale).toBe(10);
-  // A preset saved while the speed is held down keeps the chosen speed.
-  await holdBelow('3');
-  await click('#btn-preset-save');
-  await move('#ctl-timescale', '1');
-  await click('#btn-preset-load');
-  expect((await speedNow()).timeScale).toBe(3);
-  // Default settings end the held choice: it does not come back in the next scene.
-  await holdBelow('10');
   await click('#btn-defaults');
-  const usual = (await speedNow()).timeScale;
-  expect(usual).toBeLessThan(10);
-  await click('[data-scene="cloud"]');
-  expect((await speedNow()).timeScale).toBe(usual);
-  // A preset loaded while the speed is held down brings its own speed, and keeps it.
-  await holdBelow('2');
-  await importPreset({ timeScale: 3 });
-  await expect.poll(scene, { timeout: 30_000 }).toBe('binary');
-  await click('[data-scene="cloud"]');
-  expect((await speedNow()).timeScale).toBe(3);
-  // A thrown body speeds a held scene up: a restarted pair runs at its own speed again, not at the held one.
-  await click('[data-scene="binary"]');
-  await holdBelow('2');
-  await click('[data-create="star"]');
-  await throwBody();
-  await expect.poll(async () => (await speedNow()).timeScale, { timeout: 30_000 }).toBe(3);
-  await click('#btn-reset');
-  expect((await speedNow()).timeScale).toBe(3);
-  await click('[data-scene="gargantua"]');
-  expect((await speedNow()).timeScale).toBe(2);
-  // The pointer on the scene started the music: stop it, so the next test reads a still panel.
-  if (await page.evaluate(() => document.querySelector('#btn-music')!.getAttribute('aria-pressed') === 'true')) await click('#btn-music');
-  // The presets carried their own parcel count.
-  await click('#btn-defaults');
-}, 400_000);
+}, 300_000);
 
 // Last, because it slows the page far down.
 test('a slow device changes no setting', async () => {
@@ -266,3 +226,29 @@ test('a deleted saved set is gone, and the same button brings it back', async ()
   expect(await label()).toBe('Видалити');
   await page.evaluate(() => localStorage.clear());
 }, 120_000);
+
+test('a preset and a thrown body set the speed, and a scene keeps or restores it', async () => {
+  await click('#btn-defaults');
+  await click('[data-scene="gargantua"]');
+  await move('#ctl-timescale', '2');
+  await importPreset({ timeScale: 3 });
+  await expect.poll(scene, { timeout: 30_000 }).toBe('binary');
+  await click('[data-scene="cloud"]');
+  expect((await speedNow()).timeScale).toBe(3);
+  // A thrown body speeds a pair up; a restart keeps that speed, the next scene returns the choice.
+  await click('[data-scene="gargantua"]');
+  await move('#ctl-timescale', '2');
+  await click('[data-scene="binary"]');
+  await move('#ctl-timescale', '2');
+  await click('[data-create="star"]');
+  await throwBody();
+  await expect.poll(async () => (await speedNow()).timeScale, { timeout: 30_000 }).toBe(3);
+  await click('#btn-reset');
+  expect((await speedNow()).timeScale).toBe(3);
+  await click('[data-scene="gargantua"]');
+  expect((await speedNow()).timeScale).toBe(2);
+  // The pointer on the scene started the music: stop it, so the next test reads a still panel.
+  if (await page.evaluate(() => document.querySelector('#btn-music')!.getAttribute('aria-pressed') === 'true')) await click('#btn-music');
+  // The presets carried their own parcel count.
+  await click('#btn-defaults');
+}, 400_000);

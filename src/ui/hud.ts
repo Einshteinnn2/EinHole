@@ -10,26 +10,9 @@ import type { MusicPlayer } from '../audio/music.ts';
 import { DEFAULT_VOLUME } from '../audio/tracks.ts';
 import { BODIES, hudMarkup, ICONS, type Sheet } from './hudMarkup.ts';
 import { SoundPanel } from './soundPanel.ts';
+import { PresetPanel, type UserPresetPayload } from './presetPanel.ts';
 
-import { chosenSpeedOf, DEFAULT_CAMERA_SPEED, timeScaleOf, type SettingsStore } from '../state/settings.ts';
-
-const STORAGE_KEY = 'einhole_user_presets_v1';
-
-export interface UserPresetPayload {
-  name: string;
-  sceneId: ScenePresetId;
-  particleCount: number;
-  physics: {
-    G: number;
-    usePaczynskiWiita: boolean;
-    enableAccretionFeed: boolean;
-    enableTidalDisruption: boolean;
-    timeScale: number;
-    enableGravitationalWaves?: boolean;
-    viscosityAlpha?: number;
-  };
-  render: RelativisticRenderer['settings'];
-}
+import { DEFAULT_CAMERA_SPEED, timeScaleOf, type SettingsStore } from '../state/settings.ts';
 
 export interface HudCallbacks {
   onSelectScene: (id: ScenePresetId) => void;
@@ -76,9 +59,6 @@ export class HudController {
   private elInspectorBody!: HTMLElement;
   private paused = false;
   private readonly timeRate = new TimeRate();
-  private elPresetSelect!: HTMLSelectElement;
-  /** The set deleted last, while the same button can bring it back. */
-  private deleted: UserPresetPayload | null = null;
   /** Counts the user's scene and setting choices: a file read that one of them overtakes is dropped. */
   private choices = 0;
 
@@ -152,9 +132,7 @@ export class HudController {
     this.elPauseBtn = this.q('#btn-pause') as HTMLButtonElement;
     this.elInspector = this.q('#body-inspector');
     this.elInspectorBody = this.q('#insp-content');
-    this.elPresetSelect = this.q('#preset-select') as HTMLSelectElement;
 
-    this.refreshPresetList();
   }
 
   private q(sel: string): HTMLElement {
@@ -242,7 +220,6 @@ export class HudController {
 
     bindRange('#ctl-timescale', '#val-timescale', (v) => `${v}×`, (v) => {
       this.settings.getState().change({ speed: v });
-      this.timeRate.pick(v);
     });
     bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(4), (v) => {
       const target = this.selectedBody?.active ? this.selectedBody
@@ -256,7 +233,6 @@ export class HudController {
     });
     bindRange('#ctl-detail', '#val-detail', (v) => `${Math.round(v * 100)}%`, (v) => {
       this.settings.getState().change({ render: { detail: v } });
-      this.speedScale(10);
     });
     bindRange('#ctl-density', '#val-density', (v) => `${v.toFixed(2)}×`, (v) => {
       this.settings.getState().change({ render: { diskDensity: v } });
@@ -266,8 +242,6 @@ export class HudController {
     });
     bindRange('#ctl-pcount', '#val-pcount', (v) => Math.round(v).toLocaleString('uk-UA'), () => {});
     this.q('#ctl-pcount').addEventListener('change', (e) => {
-      // A lighter or heavier scene holds another speed.
-      this.speedScale(10);
       this.cb.onParticleCountChange(Math.round(Number((e.target as HTMLInputElement).value)));
     });
     bindRange('#ctl-temp', '#val-temp', (v) => `${Math.round(v * 100)}%`, (v) => {
@@ -381,20 +355,12 @@ export class HudController {
     });
     this.bindScrollCue();
 
-    // Presets (localStorage + JSON export/import)
-    this.q('#btn-preset-save').addEventListener('click', () => this.saveCurrentPreset());
-    this.q('#btn-preset-load').addEventListener('click', () => this.loadSelectedPreset());
-    this.q('#btn-preset-delete').addEventListener('click', () => this.deleteOrRestorePreset());
-    this.elPresetSelect.addEventListener('change', () => {
-      this.deleted = null;
-      this.syncPresetControls();
-    });
-    this.q('#btn-preset-export').addEventListener('click', () => this.exportJson());
-    (this.q('#ctl-preset-import') as HTMLInputElement).addEventListener('change', (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
-      if (file) void this.importJson(file);
-      // The same file can be chosen again.
-      (e.target as HTMLInputElement).value = '';
+    new PresetPanel(this.root, {
+      build: (name) => this.buildPresetPayload(name),
+      apply: (payload) => this.applyPresetPayload(payload),
+      sceneId: () => this.activeSceneId,
+      choice: () => this.choices,
+      claimChoice: () => ++this.choices,
     });
   }
 
@@ -573,22 +539,10 @@ export class HudController {
     this.renderSpeed();
   }
 
-  /** The slider shows the running speed and ends where this device really gets. */
   private renderSpeed(): void {
-    const state = this.settings.getState();
-    const speed = timeScaleOf(state);
-    const max = state.speed.cap ?? 10;
-    this.speedScale(max);
+    const speed = timeScaleOf(this.settings.getState());
     (this.q('#ctl-timescale') as HTMLInputElement).value = String(speed);
     this.q('#val-timescale').textContent = `${speed}×`;
-    this.paintRanges();
-  }
-
-  /** The speed slider ends here, and its tick marks follow. */
-  private speedScale(max: number): void {
-    const slider = this.q('#ctl-timescale') as HTMLInputElement;
-    slider.max = String(max);
-    slider.parentElement!.style.setProperty('--max', String(max));
     this.paintRanges();
   }
 
@@ -596,8 +550,6 @@ export class HudController {
     const metrics = this.engine.computeMetrics();
     this.markClipped();
     const slow = this.timeRate.read(this.engine.simTime, performance.now(), this.engine.config.timeScale, this.paused);
-    // A speed the user asked for ends where this device really gets; a new scene opens it again.
-    if (this.timeRate.end !== null) this.settings.getState().capSpeed(this.timeRate.end);
     const readout = this.q('#val-timescale');
     readout.hidden = !slow;
     if (slow) readout.textContent = slow;
@@ -629,60 +581,6 @@ export class HudController {
     }
   }
 
-  private getStoredPresets(): Record<string, UserPresetPayload> {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as Record<string, UserPresetPayload>) : {};
-    } catch {
-      return {};
-    }
-  }
-
-  private refreshPresetList(): void {
-    const presets = this.getStoredPresets();
-    const names = Object.keys(presets);
-    this.elPresetSelect.replaceChildren(
-      new Option('— Збережені набори —', ''),
-      ...names.map((name) => new Option(name, name)),
-    );
-    this.syncPresetControls();
-  }
-
-  private syncPresetControls(): void {
-    const load = this.q('#btn-preset-load') as HTMLButtonElement;
-    load.disabled = !this.elPresetSelect.value;
-    load.title = load.disabled ? 'Виберіть збережений набір' : '';
-    const remove = this.q('#btn-preset-delete') as HTMLButtonElement;
-    remove.disabled = load.disabled && !this.deleted;
-    remove.title = remove.disabled ? load.title : '';
-    remove.textContent = this.deleted ? 'Повернути' : 'Видалити';
-  }
-
-  private deleteOrRestorePreset(): void {
-    const all = this.getStoredPresets();
-    const back = this.deleted;
-    const name = back?.name ?? this.elPresetSelect.value;
-    if (back) {
-      all[name] = back;
-      this.deleted = null;
-    } else if (all[name]) {
-      this.deleted = all[name];
-      delete all[name];
-    } else return;
-    this.storePresets(all, back ? name : '');
-  }
-
-  private storePresets(all: Record<string, UserPresetPayload>, chosen: string): void {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
-      this.refreshPresetList();
-      this.elPresetSelect.value = chosen;
-      this.syncPresetControls();
-    } catch {
-      // Ignore storage quota errors gracefully
-    }
-  }
-
   private buildPresetPayload(name: string): UserPresetPayload {
     return {
       name,
@@ -695,7 +593,7 @@ export class HudController {
         enableTidalDisruption: this.engine.config.enableTidalDisruption,
         enableGravitationalWaves: this.engine.config.enableGravitationalWaves,
         viscosityAlpha: this.engine.config.viscosityAlpha,
-        timeScale: chosenSpeedOf(this.settings.getState()),
+        timeScale: timeScaleOf(this.settings.getState()),
       },
       render: { ...this.renderer.settings },
     };
@@ -703,8 +601,7 @@ export class HudController {
 
   private applyPresetPayload(payload: UserPresetPayload): void {
     const { timeScale, ...physics } = payload.physics;
-    // Orbit speeds depend on G and the force law, so they go in before the load. The preset's
-    // speed is the new choice: an older capped one must not come back over it.
+    // Orbit speeds depend on G and the force law, so they go in before the load.
     this.settings.getState().change({ physics, render: { ...payload.render, horizonScale: 1, diskThickness: 1 }, speed: timeScale });
     this.cb.onSelectScene(payload.sceneId);
     this.cb.onParticleCountChange(payload.particleCount);
@@ -712,48 +609,6 @@ export class HudController {
     this.settings.getState().change({ physics, speed: timeScale });
     this.settings.getState().commit();
     this.syncPhysicsControls();
-  }
-
-  private saveCurrentPreset(): void {
-    const name = `Набір ${new Date().toLocaleTimeString('uk-UA')}`;
-    const all = this.getStoredPresets();
-    all[name] = this.buildPresetPayload(name);
-    this.deleted = null;
-    this.storePresets(all, name);
-  }
-
-  private loadSelectedPreset(): void {
-    const name = this.elPresetSelect.value;
-    if (!name) return;
-    const all = this.getStoredPresets();
-    if (all[name]) {
-      this.applyPresetPayload(all[name]);
-    }
-  }
-
-  private exportJson(): void {
-    const payload = this.buildPresetPayload(`einhole_${this.activeSceneId}`);
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `einhole-preset-${this.activeSceneId}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  private async importJson(file: File): Promise<void> {
-    const chosenBefore = ++this.choices;
-    try {
-      const text = await file.text();
-      if (this.choices !== chosenBefore) return;
-      const parsed = JSON.parse(text) as UserPresetPayload;
-      if (parsed && parsed.sceneId && parsed.render && parsed.physics) {
-        this.applyPresetPayload(parsed);
-      }
-    } catch {
-      // Ignore malformed JSON gracefully
-    }
   }
 
   dispose(): void {
