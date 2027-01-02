@@ -6,7 +6,7 @@
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
-import { ParticlePool, PARTICLE_FLAG_ALIVE } from '../../physics/particlePool.ts';
+import { ParticlePool, PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_ASLEEP } from '../../physics/particlePool.ts';
 import { columnMass, type ColumnFrame } from './column.ts';
 
 const COUNT = 4000;
@@ -26,6 +26,19 @@ function parcels(): [number, number, number, number][] {
 }
 
 describe('Column density of the gas of the card', () => {
+  // The card takes the gas before its first grid is back: the disk must not be empty meanwhile.
+  it('keeps the parcels that sleep on the CPU until the grid of the card is back', () => {
+    const list = parcels();
+    const grid = (flag: number) => {
+      const pool = new ParticlePool(COUNT);
+      list.forEach(([x, y, z, m], i) => pool.setParticle(i, x, y, z, 0, 0, 0, 0, Math.abs(m), flag));
+      const cells = new Float32Array(frame.side ** 2);
+      columnMass(pool, frame, cells);
+      return cells;
+    };
+    expect(grid(PARTICLE_FLAG_ASLEEP)).toEqual(grid(PARTICLE_FLAG_ALIVE));
+  });
+
   it('is the grid of the CPU for the same parcels', async () => {
     const list = parcels();
     const pool = new ParticlePool(COUNT);

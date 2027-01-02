@@ -1,4 +1,4 @@
-import { PARTICLE_FLAG_ALIVE, type ParticlePool } from '../../physics/particlePool.ts';
+import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_ASLEEP, type ParticlePool } from '../../physics/particlePool.ts';
 
 type Vec3 = readonly [x: number, y: number, z: number];
 
@@ -27,14 +27,17 @@ export function packFrame(f: ColumnFrame, unit: number, count: number): ArrayBuf
   return data;
 }
 
-/** Add the column mass of the CPU parcels to `cells`; `only` keeps parcels with those flags. */
+/**
+ * Add the column mass of the CPU parcels to `cells`; `only` keeps live parcels with those flags.
+ * Without it, sleeping parcels count too: they are the disk until the grid of the card is back.
+ */
 export function columnMass(p: ParticlePool, f: ColumnFrame, cells: Float32Array, only = 0): void {
   const { side, inner, radius, height } = f;
   const [ox, oy, oz] = f.origin, [ax, ay, az] = f.across, [bx, by, bz] = f.down, [nx, ny, nz] = f.normal;
   const scale = side / (2 * radius), offset = (side - 1) / 2;
-  const need = PARTICLE_FLAG_ALIVE | only;
+  const need = PARTICLE_FLAG_ALIVE | only, asleep = only ? 0 : PARTICLE_FLAG_ASLEEP;
   for (let i = 0; i < p.count; i++) {
-    if ((p.flags[i] & need) !== need) continue;
+    if ((p.flags[i] & need) !== need && !(p.flags[i] & asleep)) continue;
     const dx = p.posX[i] - ox, dy = p.posY[i] - oy, dz = p.posZ[i] - oz;
     const h = (dx * nx + dy * ny + dz * nz) / height;
     if (Math.abs(h) >= 1) continue;
