@@ -70,6 +70,17 @@ export function diskEdge(edge: number, rs: number, a: number, own: number, other
 }
 export const diskEdgeWgsl = tgpu.fn([d.f32, d.f32, d.f32, d.f32, d.f32], d.f32)(diskEdge);
 
+/**
+ * Speed of a circular orbit at radius r about a hole of G M; rs = 0 is Newton, else the
+ * Paczyński-Wiita pull (arXiv:0904.0913).
+ */
+export function orbitSpeed(G: number, rs: number, r: number): number {
+  'use gpu';
+  if (rs > 0) { return Math.sqrt(G * r) / Math.max(r - rs, 0.05 * rs); }
+  return Math.sqrt(G / Math.max(r, 1e-4));
+}
+export const orbitSpeedWgsl = tgpu.fn([d.f32, d.f32, d.f32], d.f32)(orbitSpeed);
+
 /** Gas inside this radius is swallowed; `mul` 2 is the marginally bound orbit (arXiv:0904.0913). */
 export function captureRadius(rs: number, mul: number): number {
   'use gpu';

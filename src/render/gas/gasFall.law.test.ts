@@ -77,6 +77,11 @@ describe('Gas mass into a hole', () => {
       expect(out.on.left).toBeCloseTo(out.on.total, 0);
       expect(out.merged.map((f) => f.id)).toEqual([5]);
       expect(out.merged[0]!.mass).toBeCloseTo(50, 0);
+      // The jet's ring of a lone hole: 300 parcels of 0.5 at r = 5, each times its orbital speed.
+      await page.waitForFunction(() => 'inflowRing' in globalThis);
+      const ring = await page.evaluate('window.inflowRing()') as { id: number; flux: number };
+      expect(ring.id).toBe(3);
+      expect(ring.flux / (150 * Math.sqrt(16 * 5) / (5 - 1.28))).toBeCloseTo(1, 2);
     } finally {
       await browser.close();
       await server.close();

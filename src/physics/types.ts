@@ -1,3 +1,5 @@
+import { orbitSpeed } from './laws.ts';
+
 export type BodyKind = 'black_hole' | 'star' | 'planet';
 
 export interface MassiveBody {
@@ -171,9 +173,7 @@ export function circularOrbitalSpeed(
 ): number {
   if (usePaczynskiWiita && isBlackHole) {
     const rs = schwarzschildRadius(centralMass, G, c);
-    if (rs <= 0) return 0;
-    const denom = Math.max(r - rs, 0.05 * rs);
-    return Math.sqrt(G * centralMass * r) / denom;
+    return rs <= 0 ? 0 : orbitSpeed(G * centralMass, rs, r);
   }
-  return Math.sqrt((G * centralMass) / Math.max(r, 1e-4));
+  return orbitSpeed(G * centralMass, 0, r);
 }

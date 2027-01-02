@@ -443,6 +443,19 @@
     return { off, again, on, merged: [...merged, ...gas.takeFallen()] };
   };
 
+  // A lone hole: 300 parcels inside its ring from 3 rs to 6 rs and 200 outside, all on circles.
+  window.inflowRing = async () => {
+    const gas = await GpuGas.create();
+    const hole = { id: 3, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: 16, rs: 1.28 };
+    const parcels = new Float32Array(500 * GAS_STRIDE);
+    parcels.set(ring(300, hole.mass, hole.rs, 5).map((x, i) => (i % GAS_STRIDE === 7 ? 0.5 : x)));
+    parcels.set(ring(200, hole.mass, hole.rs, 12).map((x, i) => (i % GAS_STRIDE === 7 ? 0.5 : x)), 300 * GAS_STRIDE);
+    gas.load(parcels);
+    gas.step([hole], 1 / 120, { newtonian: false, viscosity: 0, pressure: 0 });
+    await gas.read();
+    return gas.takeRing();
+  };
+
   window.run = async () => {
     const gas = await GpuGas.create();
     if (!gas) return { error: 'no WebGPU' };

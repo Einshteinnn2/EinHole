@@ -144,6 +144,7 @@ export class GasLayer {
         const data = seedGas(engine, Math.min(this.cap, 4 * engine.targetParticleCount), Math.random);
         if (data.some((x) => x !== 0)) {
           gas.load(data);
+          engine.gasReloaded();
           this.seededScale = engine.gasScale;
           pushes.length = 0;
           holes.forEach((h) => this.seeded.add(h));
@@ -182,6 +183,8 @@ export class GasLayer {
     for (const f of gas.takeFallen()) {
       engine.gasFell(f.id, f.mass * denser, f.weighed * denser, f.px * denser, f.py * denser, f.pz * denser);
     }
+    const ring = gas.takeRing();
+    if (ring) engine.gasRing(ring.id, ring.flux * denser);
     advance(Math.min(0.2, time - this.simTime));
     this.simTime = Math.max(this.simTime, time);
     return true;
