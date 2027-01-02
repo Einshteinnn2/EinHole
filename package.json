@@ -18,12 +18,13 @@
     "check:render-2": "vitest run src/render --shard=2/2",
     "check:load": "node scripts/check-load.mjs --check",
     "check:gas": "node scripts/check-gas.mjs",
+    "check:e2e": "playwright test",
     "check:desktop": "node scripts/smoke-demo.mjs --only=desktop",
     "check:phone": "node scripts/smoke-demo.mjs --only=phone",
     "check:settings": "node scripts/smoke-demo.mjs --only=settings",
     "check:controls-1": "node scripts/smoke-demo.mjs --only=controls --part=1/2",
     "check:controls-2": "node scripts/smoke-demo.mjs --only=controls --part=2/2",
-    "verify": "npm run check:code && npm run check:render-1 && npm run check:render-2 && npm run check:laws && npm run build && npm run check:load && npm run check:gas && npm run check:desktop && npm run check:phone && npm run check:settings && npm run check:controls-1 && npm run check:controls-2"
+    "verify": "npm run check:code && npm run check:render-1 && npm run check:render-2 && npm run check:laws && npm run build && npm run check:load && npm run check:gas && npm run check:e2e && npm run check:desktop && npm run check:phone && npm run check:settings && npm run check:controls-1 && npm run check:controls-2"
   },
   "dependencies": {
     "es-toolkit": "^1.54.0",
@@ -33,6 +34,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
+    "@playwright/test": "1.66.1",
     "@types/three": "^0.188.0",
     "@webgpu/types": "^0.1.74",
     "dependency-cruiser": "18.9.1",
