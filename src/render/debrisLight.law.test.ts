@@ -7,6 +7,13 @@
  *      never more than the star, whatever the engine's shock temperature of the parcel.
  * Source: https://doi.org/10.1088/0004-637X/714/1/155 (Kasen & Ramirez-Ruiz 2010)
  * Source: https://doi.org/10.1093/mnras/stad1347 (Coughlin 2023: the stream is very opaque)
+ * @law The optical depth of a gas parcel is a property of the gas: a camera that comes closer sees
+ *      it larger, not more opaque.
+ * Source: https://doi.org/10.1002/9783527618170 (Rybicki & Lightman 1979, sec. 1.3-1.4: intensity
+ *      and tau do not depend on the distance of the observer)
+ * @law Torn gas that is squeezed heats and gas let go cools: its shown temperature is the stream's
+ *      temperature times the engine's adiabatic factor (rho / rho_before)^(2/3).
+ * Source: https://doi.org/10.1093/mnras/stv1290 (Tsukamoto et al. 2015, section 1)
  * @law A mass-transfer stream of stellar gas is optically thick (tau = kappa Sigma >= 1). With a
  *      solar mass as the mass unit and Algol's 13.3 solar radii drawn as 4 units, tau >= 1 needs
  *      only about 1e-6 cm2/g, far below the opacity of stellar gas.
@@ -52,7 +59,7 @@ describe('tidal debris light', () => {
       width: 1, output: 0,
       uniforms: {
         ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', parcel), ...one('vTemp', 10000),
-        ...one('vShift', 1), ...one('uOpacity', 1), ...one('vDonorKelvin', 0),
+        ...one('vShift', 1), ...one('uOpacity', 1), ...one('vDonorKelvin', 0), ...one('vSqueeze', 1),
         vStreak: { type: '2f' as const, value: [1, 0] },
         uResolution: { type: '2f' as const, value: [1, 1] },
       },
@@ -89,7 +96,7 @@ void main() { outColor = vec4(starColour(uTempK, 1.0, 1.0, vec3(1.0)), 1.0); }`;
         width: 1, output: 0,
         uniforms: {
           ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', 12), ...one('vTemp', heated), ...one('vAge', age),
-          ...one('vShift', 1), ...one('uOpacity', 1), ...one('vDonorKelvin', star),
+          ...one('vShift', 1), ...one('uOpacity', 1), ...one('vDonorKelvin', star), ...one('vSqueeze', 1),
           vStreak: { type: '2f' as const, value: [1, 0] },
           uResolution: { type: '2f' as const, value: [1, 1] },
         },
@@ -109,17 +116,19 @@ void main() { outColor = vec4(starColour(uTempK, 1.0, 1.0, vec3(1.0)), 1.0); }`;
   // Gas with no donor star (a Roche stream, a torn planet): the engine's heat must not paint it white.
   it('shows donorless torn gas no hotter than recombining hydrogen', async () => {
     const probe = PARTICLES_FRAG.replace(/^(flat )?in /gm, 'uniform ').replace(/gl_PointCoord/g, 'vec2(0.5)');
-    const seen = async (heated: number) => (await renderRows(probe, [{
+    const seen = async (heated: number, factor = 1) => (await renderRows(probe, [{
       width: 1, output: 0,
       uniforms: {
         ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', 12), ...one('vTemp', heated), ...one('vAge', 0),
-        ...one('vShift', 1), ...one('uOpacity', 1), ...one('vDonorKelvin', 0),
+        ...one('vShift', 1), ...one('uOpacity', 1), ...one('vDonorKelvin', 0), ...one('vSqueeze', factor),
         vStreak: { type: '2f' as const, value: [1, 0] },
         uResolution: { type: '2f' as const, value: [1, 1] },
       },
     }]))[0];
     const hot = await seen(22000), recombining = await seen(5000);
     hot.forEach((c, i) => expect(c).toBeCloseTo(recombining[i], 3));
+    // The engine's temperature has the compression factor already: the shader does not add it again.
+    (await seen(5000, 2)).forEach((c, i) => expect(c).toBeCloseTo(recombining[i], 3));
   }, 120_000);
 
   it('spreads kappa times mass over the footprint, whatever the sprite size and stretch', async () => {
@@ -152,5 +161,56 @@ ${cut(PARTICLES_FRAG, 'float tau = vDepth', 'float tau = vDepth').replace(/vDept
       console.log('debris parcel', size, 'px, stretch', stretch, ': kappa m recovered', (total / (px * px * mass * kappa)).toFixed(3));
       expect(Math.abs(total / (px * px * mass * kappa) - 1)).toBeLessThan(0.1);
     });
+  }, 120_000);
+
+  // The wax of a torn star seen from close: the clipped sprite made the same gas denser.
+  it('keeps the optical depth of a parcel when the camera comes close', async () => {
+    const block = cut(PARTICLES_VERT, 'float wantSize =', '* (aDonor < -1.5').replace('gl_PointSize =', 'float pointSize =');
+    const probe = `precision highp float;
+uniform float uZ, uPointSize, uPixelRatio;
+uniform vec2 uResolution;
+out vec4 outColor;
+${cut(PARTICLES_VERT, 'const float DEBRIS_OPACITY', 'return DEBRIS_OPACITY * mass')}}
+void main() {
+  float atten = 115.0 / uZ, spread = 4.0, maxSize = 64.0, vTidal = 1.0, aDonor = 1.0, vDepth = 0.0;
+  vec2 vStreak = vec2(1.0, 0.0);
+  vec3 aGas = vec3(0.0, 1.2e-4, 1.0);
+  vec4 mvPos = vec4(0.0, 0.0, -uZ, 1.0);
+  mat4 projectionMatrix = mat4(1.7);
+${block}
+  }
+  outColor = vec4(vDepth);
+}`;
+    // From 80 units, where the sprite fits, down to 2 units, where it is clipped.
+    const rows = await renderRows(probe, [80, 20, 6, 2].map((z) => ({
+      width: 1, output: 0,
+      uniforms: { ...one('uZ', z), ...one('uPointSize', 1), ...one('uPixelRatio', 1), uResolution: { type: '2f' as const, value: [960, 540] } },
+    })));
+    const depths = rows.map((row) => row[0]);
+    expect(depths[0]).toBeGreaterThan(0);
+    for (const depth of depths) expect(Math.abs(depth / depths[0] - 1)).toBeLessThan(0.01);
+  }, 120_000);
+
+  // Reference computed apart from the shader (scipy.constants): B(5000 s) / B(7000) at 550 nm.
+  // At a factor of 4 the gas would pass its 7000 K star: it shows as the star, no hotter.
+  it.each([[0.9, 0.123], [1.1, 0.355], [4, 1]])('shows torn gas with adiabatic factor %f at its own temperature', async (factor, share) => {
+    const probe = PARTICLES_FRAG.replace(/^(flat )?in /gm, 'uniform ').replace(/gl_PointCoord/g, 'vec2(0.5)');
+    const centre = `precision highp float;
+uniform float uTempK, uShare;
+out vec4 outColor;
+${cut(PARTICLES_FRAG, 'vec3 blackbodyRGB', 'return pow(vec3(r, g, b)')}}
+${STAR_LIGHT_GLSL}
+void main() { outColor = vec4(starColour(uTempK, 1.0, 1.0, vec3(uShare)), 1.0); }`;
+    const [want] = await renderRows(centre, [{ width: 1, output: 0, uniforms: { ...one('uTempK', Math.min(7000, 5000 * factor)), ...one('uShare', share) } }]);
+    const [[r, g, b, a]] = await renderRows(probe, [{
+      width: 1, output: 0,
+      uniforms: {
+        ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', 12), ...one('vTemp', 5000), ...one('vAge', 9),
+        ...one('vShift', 1), ...one('uOpacity', 1), ...one('vDonorKelvin', 7000), ...one('vSqueeze', factor),
+        vStreak: { type: '2f' as const, value: [1, 0] },
+        uResolution: { type: '2f' as const, value: [1, 1] },
+      },
+    }]);
+    [r, g, b].forEach((channel, i) => expect(Math.abs(channel / a - want[i])).toBeLessThanOrEqual(0.01 * want[i] + 1e-4));
   }, 120_000);
 });
