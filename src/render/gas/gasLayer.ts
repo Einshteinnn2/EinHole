@@ -65,6 +65,9 @@ export class GasLayer {
   /** engine.gasScale when the card got its parcels. */
   private seededScale = 1;
   private gas: GpuGas | null = null;
+  /** Devices asked for after a loss: a card that keeps failing stays off. */
+  private revivals = 0;
+  private disposed = false;
   private readonly canvas: HTMLCanvasElement;
   private readonly seeded = new Set<MassiveBody>();
   private cap = PARCELS;
@@ -90,7 +93,38 @@ export class GasLayer {
     this.canvas.style.cssText =
       'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;mix-blend-mode:screen;display:none';
     scene.after(this.canvas);
-    void GpuGas.create(this.canvas, GAS_SCALE).then((gas) => (this.gas = gas));
+    this.create();
+  }
+
+  private create(): void {
+    void GpuGas.create(this.canvas, GAS_SCALE).then((gas) => {
+      if (this.disposed) return gas?.destroy();
+      this.gas = gas;
+      // Also for the gas we destroy ourselves; by then this.gas is another one.
+      void gas?.lost.then(() => this.gas === gas && this.revive(gas));
+      // A paused scene takes the card's gas too.
+      if (this.revivals) globalThis.dispatchEvent?.(new Event(GAS_READY));
+    });
+  }
+
+  /**
+   * The browser took the device away (a driver reset, a phone back from sleep): ask for a new one.
+   * Its parcels are gone, so the gas starts again from the CPU copy. The count stays.
+   */
+  private revive(lost: GpuGas): void {
+    // A paused scene draws this frame, and sees that the card's gas is gone.
+    globalThis.dispatchEvent?.(new Event(GAS_READY));
+    if (this.revivals >= 3) return;
+    this.revivals++;
+    this.gas = null;
+    this.live = false;
+    lost.destroy();
+    this.seeded.clear();
+    this.carried = null;
+    this.raw = this.scaled = null;
+    if (this.speed === 'measuring') this.speed = 'unknown';
+    this.canvas.style.display = 'none';
+    this.create();
   }
 
   /**
@@ -272,6 +306,13 @@ export class GasLayer {
         cap = count;
       }
     } catch {
+      // A failed read can come before the word that the device is lost: wait one task for it.
+      await new Promise((done) => setTimeout(done));
+      // A lost device says nothing about its speed: the next one is timed.
+      if (gas.error?.startsWith('device lost')) {
+        this.speed = 'unknown';
+        return;
+      }
       // No count ever ran: this browser cannot run the gas and keeps the disk of the CPU.
       // After a count that ran, a failed larger one leaves what fitted.
       if (!timed) cap = 0;
@@ -293,6 +334,7 @@ export class GasLayer {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.gas?.destroy();
     this.gas = null;
     this.canvas.remove();
