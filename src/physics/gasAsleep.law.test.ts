@@ -132,7 +132,7 @@ describe('The hidden copy of the card gas', () => {
       run(engine, 2);
       const [h] = engine.bodies, torn: number[] = [];
       const { G, c, usePaczynskiWiita } = engine.config;
-      const speed = circularOrbitalSpeed(h.mass, 8, G, c, usePaczynskiWiita);
+      const speed = circularOrbitalSpeed(h.mass, 8, G, c, usePaczynskiWiita, true);
       // A clump of torn gas that crosses the disk of one hole.
       for (let k = 0; k < 200; k++) {
         // New slots at the end: both scenes put the clump at the same places.
