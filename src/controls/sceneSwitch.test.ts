@@ -226,7 +226,7 @@ test('a deleted saved set is gone, and the same button brings it back', async ()
   await page.evaluate(() => localStorage.clear());
 }, 120_000);
 
-test('a preset and a thrown body set the speed, and a scene keeps or restores it', async () => {
+test('a preset sets the speed and a scene keeps it; a thrown body leaves it', async () => {
   await click('#btn-defaults');
   await click('[data-scene="gargantua"]');
   await move('#ctl-timescale', '2');
@@ -234,18 +234,14 @@ test('a preset and a thrown body set the speed, and a scene keeps or restores it
   await expect.poll(scene, { timeout: 30_000 }).toBe('binary');
   await click('[data-scene="cloud"]');
   expect((await speedNow()).timeScale).toBe(3);
-  // A thrown body speeds a pair up; a restart keeps that speed, the next scene returns the choice.
-  await click('[data-scene="gargantua"]');
-  await move('#ctl-timescale', '2');
+  // A thrown body leaves the speed of the user, also in a pair scene.
   await click('[data-scene="binary"]');
-  await move('#ctl-timescale', '2');
-  await click('[data-create="star"]');
+  await move('#ctl-timescale', '0.5');
+  await click('[data-create="black_hole"]');
   await throwBody();
-  await expect.poll(async () => (await speedNow()).timeScale, { timeout: 30_000 }).toBe(3);
-  await click('#btn-reset');
-  expect((await speedNow()).timeScale).toBe(3);
-  await click('[data-scene="gargantua"]');
-  expect((await speedNow()).timeScale).toBe(2);
+  // The tool is put down: the body is in the scene.
+  await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>('#placement-banner')!.hidden), { timeout: 30_000 }).toBe(true);
+  expect((await speedNow()).timeScale).toBe(0.5);
   // The pointer on the scene started the music: stop it, so the next test reads a still panel.
   if (await page.evaluate(() => document.querySelector('#btn-music')!.getAttribute('aria-pressed') === 'true')) await click('#btn-music');
   // The presets carried their own parcel count.

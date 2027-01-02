@@ -64,17 +64,6 @@ describe('settings store', () => {
     expect(speed(store)).toBe(1);
   });
 
-  it('a speed-up never slows the user down and belongs to its scene', () => {
-    const store = createSettings();
-    store.getState().speedUp(3);
-    expect(speed(store)).toBe(3);
-    store.getState().applyScene('cloud');
-    expect(speed(store)).toBe(DEFAULT_TIME_SCALE);
-    store.getState().change({ speed: 6 });
-    store.getState().speedUp(3);
-    expect(speed(store)).toBe(6);
-  });
-
   it('commit and reset ask for the scene to be computed again; a live change does not', () => {
     const store = createSettings();
     store.getState().change({ physics: { G: 2 } });
