@@ -601,8 +601,7 @@ export class HudController {
 
   private applyPresetPayload(payload: UserPresetPayload): void {
     const { timeScale, ...physics } = payload.physics;
-    // Orbit speeds depend on G and the force law, so they go in before the load. The preset's
-    // speed is the new choice: an older capped one must not come back over it.
+    // Orbit speeds depend on G and the force law, so they go in before the load.
     this.settings.getState().change({ physics, render: { ...payload.render, horizonScale: 1, diskThickness: 1 }, speed: timeScale });
     this.setActiveScene(payload.sceneId);
     this.cb.onSelectScene(payload.sceneId);
