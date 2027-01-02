@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderRows } from './glsl.fixture.ts';
 import { GEODESIC_RAYMARCH_FRAG } from './shaders/geodesicRaymarch.glsl.ts';
+import { SKY_GLSL } from './shaders/sky.glsl.ts';
 
 const WIDTH = 512;
 const DISTANCE = 32; // rs; the shadow edge is then at 4.6 degrees
@@ -44,13 +45,24 @@ describe('the sky behind a black hole', () => {
   }, 120_000);
 });
 
+describe('the galaxy behind the holes', () => {
+  // The bend is seen only on something behind the hole. The cameras of the hole scenes look down
+  // at the origin (scenes/presets.ts), and the Milky Way centre has to lie behind that view.
+  it.each([[0, 16, 66], [0, 18, 44]])('lies behind the view from (%d, %d, %d)', (x, y, z) => {
+    const centre = /centre = vec3\(([^)]+)\)/.exec(SKY_GLSL)![1].split(',').map(Number);
+    const view = [x, y, z].map((v) => -v / Math.hypot(x, y, z));
+    const cosine = centre.reduce((sum, v, i) => sum + v * view[i], 0);
+    expect((Math.acos(Math.min(1, cosine)) * 180) / Math.PI).toBeLessThan(12);
+  });
+});
+
 describe('the sharpness of the sky', () => {
   // Stripes of latitude as fine as the star map (4096 x 2048), seen with two pixels to a texel.
   // A copy into a coarser cube, or a coarser mip level, turns them into even grey. At 80 degrees
   // of declination a pixel spans about six times more texels of longitude than of latitude.
   it.each([
     ['near the first view', [1, 0, 0, 0, 1, 0, 0, 0, 1], false],
-    ['at declination 80 degrees', [-0.70528, -0.1539, -0.69202, 0.14938, -0.9865, 0.06714, -0.69301, -0.05603, 0.71875], true],
+    ['at declination 80 degrees', [-0.70038, -0.42383, -0.57431, 0.22318, -0.89431, 0.38781, -0.67798, 0.14343, 0.72095], true],
   ] as const)('keeps the finest detail of the star map %s', async (_, basis, stripes) => {
     const pixel = (0.5 * 2 * Math.PI) / 4096;
     const [row] = await renderRows(GEODESIC_RAYMARCH_FRAG, [{

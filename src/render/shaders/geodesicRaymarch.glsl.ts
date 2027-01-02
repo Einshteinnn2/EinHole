@@ -712,9 +712,24 @@ void main() {
   }
   accumLight = lightSum / float(samples);
 
+  // Integration stops some 30 rs out, but gravity does not: add the bend of the rest of the path,
+  // 1.5 rs h^2 / r^5 integrated from here to infinity along the ray. Without it the bend was half
+  // beyond that distance, and a round edge showed in the sky.
+  vec3 skyDir = normalize(vel);
+  for (int i = 0; i < 4; ++i) {
+    if (i >= uBhCount) break;
+    vec3 rel = pos - uBhPosRs[i].xyz;
+    float along = dot(rel, skyDir);
+    vec3 perp = rel - skyDir * along;
+    float b = length(perp);
+    if (b < 1e-4) continue;
+    float c = along / length(rel);
+    skyDir = normalize(skyDir - perp / b * (1.5 * uBhPosRs[i].w / b * (2.0 / 3.0 - c + c * c * c / 3.0)));
+  }
+
   // No emissive shell. An unresolved ray also receives no background.
   // Sampled outside the branch so the sky maps keep valid mip derivatives.
-  vec3 sky = sampleSky(normalize(vel));
+  vec3 sky = sampleSky(skyDir);
   if (escaped) accumLight += transmittance * sky;
   // The pixel the silhouette crosses is covered in part: blend in the limb. Nothing else is
   // drawn around a star, whose corona is far too faint to be seen beside the photosphere.
