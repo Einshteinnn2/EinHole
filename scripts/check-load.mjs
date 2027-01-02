@@ -54,6 +54,7 @@ try {
     const load = (id) => page.evaluate((scene) => document.querySelector(`[data-scene="${scene}"]`).click(), id);
     const scenes = await page.evaluate(() => [...document.querySelectorAll('[data-scene]')].map((b) => b.dataset.scene));
 
+    await load(scenes[0]); // a load picks its scene by chance
     await step(10);
     const running = await per(5);
     const shot = async (label) => {

@@ -59,6 +59,8 @@ async function open(browser, url, options, prefix, shots) {
     });
   }
   await page.goto(url, { waitUntil: 'networkidle' });
+  // A load picks its scene by chance: every run starts from the lab.
+  await page.evaluate(() => document.querySelector('[data-scene="gargantua"]').click());
   await page.addStyleTag({ content: '#hud-root{visibility:hidden}' });
   return {
     page,
