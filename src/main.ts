@@ -1,11 +1,10 @@
 import './ui/styles.css';
 import { PhysicsEngine } from './physics/engine.ts';
-import { DEBRIS_BUDGET, DEFAULT_PARTICLE_COUNT, DEFAULT_PHYSICS_CONFIG, type MassiveBody } from './physics/types.ts';
-import { addDiskAround, loadScenePreset, spawnInfallingStar, SCENE_PRESETS, SUPPLIED_SCENES, type ScenePresetId } from './scenes/presets.ts';
+import { DEBRIS_BUDGET, type MassiveBody } from './physics/types.ts';
+import { addDiskAround, loadScenePreset, spawnInfallingStar, SCENE_PRESETS, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
 import { FrameGate } from './controls/frameGate.ts';
 import { GAS_READY } from './render/gas/gasLayer.ts';
-import { DEFAULT_RENDER_SETTINGS } from './render/types.ts';
 import { CameraController } from './controls/cameraController.ts';
 import { InteractionController } from './controls/interactionController.ts';
 import { shuffle } from 'es-toolkit';
@@ -26,10 +25,9 @@ const DEBRIS_HEADROOM = DEBRIS_BUDGET + 3000; // merged old debris stays near it
 class EinHoleApp {
   /** Parcels that thrown holes brought on top of the chosen count. */
   private thrownGas = 0;
-  /** The density setting at which this scene's gas has its own mass. The cloud takes none on load. */
-  private densityUnit = 1;
   private readonly engine = new PhysicsEngine();
   private readonly settings = createSettings();
+  private readonly bound: ReturnType<typeof bindSettings>;
   private readonly renderer: RelativisticRenderer;
   private readonly cameraCtrl: CameraController;
   private readonly interactCtrl: InteractionController;
@@ -48,7 +46,6 @@ class EinHoleApp {
   private soundChosen = false;
 
   private currentSceneId: ScenePresetId = 'gargantua';
-  private particleCount = DEFAULT_PARTICLE_COUNT;
   private focusedBody: MassiveBody | null = null;
   /** The body the user just made: framed together with the hole. */
   private newcomer: MassiveBody | null = null;
@@ -58,7 +55,6 @@ class EinHoleApp {
   private readonly frameGate = new FrameGate();
   private starSeenAt = 0;
   private nextIsPlanet = true;
-  private regimeScene: ScenePresetId | null = null;
 
   private rafId = 0;
   private lastTimestamp = 0;
@@ -76,9 +72,9 @@ class EinHoleApp {
       throw new Error('EinHole DOM mount points (#viewport, #hud-root) not found.');
     }
 
-    bindSettings(this.settings, this.engine);
     this.renderer = new RelativisticRenderer(canvas);
     this.cameraCtrl = new CameraController(this.renderer.camera, canvas);
+    this.bound = bindSettings(this.settings, this.engine, this.renderer, this.cameraCtrl);
 
     this.interactCtrl = new InteractionController(
       canvas,
@@ -123,10 +119,8 @@ class EinHoleApp {
           return this.paused;
         },
         onParticleCountChange: (count) => {
-          this.particleCount = count;
           this.thrownGas = 0;
-          this.engine.resizeGas(count);
-          this.renderer.invalidateDiskGas();
+          this.settings.getState().change({ particleCount: count });
         },
         onFocusBarycenter: () => {
           this.newcomer = null;
@@ -140,7 +134,10 @@ class EinHoleApp {
           this.cameraCtrl.setMode('orbit');
           this.cameraCtrl.glideTo(info.defaultCameraPos, hole ? [hole.posX, hole.posY, hole.posZ] : [0, 0, 0]);
         },
-        onResetSettings: () => this.resetSettings(),
+        onResetSettings: () => {
+          this.thrownGas = 0;
+          this.bound.reset();
+        },
         onSoundChosen: () => { this.soundChosen = true; },
       }
     );
@@ -221,18 +218,9 @@ class EinHoleApp {
     this.focusedBody = null;
     this.newcomer = null;
     this.settings.getState().applyScene(id);
-    const { config } = this.engine;
-    const sameScene = this.regimeScene === id;
-    const gravitationalWaves = config.enableGravitationalWaves;
     this.thrownGas = 0;
-    const info = loadScenePreset(this.engine, id, this.particleCount);
-    if (sameScene) {
-      config.enableGravitationalWaves = gravitationalWaves;
-    } else {
-      this.applyRegime(id);
-    }
-    this.densityUnit = id === 'cloud' ? this.renderer.settings.diskDensity : 1;
-    if (id !== 'cloud') this.engine.scaleGasMass(this.renderer.settings.diskDensity);
+    const info = loadScenePreset(this.engine, id, this.settings.getState().particleCount);
+    this.bound.sceneLoaded();
     this.engine.initializeState();
     this.renderer.invalidateDiskGas();
     this.starSeenAt = 0;
@@ -260,40 +248,11 @@ class EinHoleApp {
     this.cameraCtrl.startFraming();
   }
 
-  /** Every setting back to its default, on the running scene. */
-  private resetSettings(): void {
-    const { config } = this.engine;
-    this.engine.scaleGasMass(this.densityUnit / this.renderer.settings.diskDensity);
-    this.densityUnit = 1;
-    Object.assign(this.renderer.settings, DEFAULT_RENDER_SETTINGS);
-    this.renderer.setDetail(DEFAULT_RENDER_SETTINGS.detail);
-    Object.assign(config, DEFAULT_PHYSICS_CONFIG, { enableGravitationalWaves: true });
-    // After the defaults: the store writes the speed over them.
-    this.settings.getState().reset();
-    this.thrownGas = 0;
-    this.applyRegime(this.currentSceneId);
-    this.particleCount = DEFAULT_PARTICLE_COUNT;
-    this.engine.syncBlackHoleRadii();
-    this.engine.resizeGas(this.particleCount);
-    this.engine.initializeState();
-    this.renderer.invalidateDiskGas();
-  }
-
-  /**
-   * Accretion: the lab disk drains through viscosity and is replenished from
-   * outside, so gas really piles up toward the horizon.
-   */
-  private applyRegime(id: ScenePresetId): void {
-    this.engine.config.viscosityAlpha = id === 'gargantua' ? 0.25 : id === 'cloud' ? 0 : 0.08;
-    this.engine.config.enableAccretionFeed = SUPPLIED_SCENES.includes(id);
-    this.regimeScene = id;
-  }
-
   private feedBlackHole(): void {
     if (this.currentSceneId !== 'gargantua') return;
     const { bodies, particles, simTime } = this.engine;
     if (bodies.some((b) => b.active && b.kind !== 'black_hole' && !this.engine.goneForGood(b))) this.starSeenAt = simTime;
-    else if (simTime - this.starSeenAt > NEXT_STAR_DELAY && particles.aliveCount < this.particleCount + this.thrownGas + DEBRIS_HEADROOM) {
+    else if (simTime - this.starSeenAt > NEXT_STAR_DELAY && particles.aliveCount < this.settings.getState().particleCount + this.thrownGas + DEBRIS_HEADROOM) {
       // Stars and rocky planets take turns.
       spawnInfallingStar(this.engine, Math.random, this.nextIsPlanet ? 'planet' : 'star');
       this.nextIsPlanet = !this.nextIsPlanet;
