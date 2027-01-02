@@ -29,3 +29,9 @@ for (const row of rows) {
   assert.match(state, /^(held$|part: |open$)/, `Invariant ${number}: state is held, part or open`);
   assert.equal(files.length === 0, state === 'open', `Invariant ${number}: only an open one has no test`);
 }
+
+// The local gate runs the same checks as CI, which runs each check:* script.
+const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
+const local = [...scripts.verify.matchAll(/npm run ([\w:-]+)/g)].map((match) => match[1]);
+assert.deepEqual(local.filter((name) => !(name in scripts)), [], 'verify runs a script that package.json does not have');
+assert.deepEqual(Object.keys(scripts).filter((name) => name.startsWith('check:') && !local.includes(name)), [], 'verify misses a check:* script');
