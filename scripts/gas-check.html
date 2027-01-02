@@ -440,7 +440,22 @@
     const merged = gas.takeFallen();
     gas.step(three.slice(1), 1 / 30, model);
     await gas.read();
-    return { off, again, on, merged: [...merged, ...gas.takeFallen()] };
+    const absorbed = [...merged, ...gas.takeFallen()];
+    // Two stars take the gas inside their radius; no hole is near. A hole slot is not a star slot.
+    const inStar = new Float32Array(500 * GAS_STRIDE);
+    for (let n = 0; n < 500; n++) {
+      const a = (2 * Math.PI * n) / 100;
+      // 200 weighed and 100 supplied parcels on the first, 100 weighed and 100 supplied on the second.
+      const second = n >= 300, weighs = n < 200 || (second && n < 400);
+      const vel = second ? [0.1, 0.2, -0.3] : [0.1, 0, 0];
+      inStar.set([(second ? 20 : 0) + Math.cos(a), 0, Math.sin(a), 1, ...vel, weighs ? 0.5 : -0.25], n * GAS_STRIDE);
+    }
+    const far = [{ ...holes[0], x: 1000, id: 1 }];
+    const solids = [0, 20].map((x, i) => ({ id: 11 + i, x, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: 1, radius: 2 }));
+    gas.load(inStar);
+    gas.step(far, 1 / 120, model, solids);
+    await gas.read();
+    return { off, again, on, merged: absorbed, star: gas.takeFallen() };
   };
 
   // A lone hole: 300 parcels inside its ring from 3 rs to 6 rs and 200 outside, all on circles.

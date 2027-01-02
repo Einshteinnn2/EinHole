@@ -39,6 +39,7 @@ import { diskStream, ringStream } from './supply.ts';
 import { barycentre, copyAlongOrbit, hillOwner, regrid, type Frame } from './gasPool.ts';
 import { sumSystem, unbound } from './escape.ts';
 import { disruptStars, measureDonors } from './disruption.ts';
+import { gain, gasHeir } from './gain.ts';
 import { pushGas } from './impulse.ts';
 import { predictTrajectory, type CandidateBody } from './trajectory.ts';
 
@@ -662,20 +663,9 @@ export class PhysicsEngine {
     return unbound(this.systemNow(), this.bodies, this.config, x, y, z, vx, vy, vz, own);
   }
 
-  /** Mass and momentum of a parcel pass to the body that it falls on. */
-  private gain(b: MassiveBody, mass: number, vx: number, vy: number, vz: number): void {
-    const nextMass = b.mass + mass;
-    b.velX = (b.velX * b.mass + vx * mass) / nextMass;
-    b.velY = (b.velY * b.mass + vy * mass) / nextMass;
-    b.velZ = (b.velZ * b.mass + vz * mass) / nextMass;
-    // Same mean density, as for the gas a star loses. A hole gets its radius from `accrete`.
-    b.radius *= Math.cbrt(nextMass / b.mass);
-    b.mass = nextMass;
-  }
-
   private accrete(bh: MassiveBody, mass: number, vx: number, vy: number, vz: number, weigh = true): void {
     if (weigh) {
-      this.gain(bh, mass, vx, vy, vz);
+      gain(bh, mass, vx, vy, vz);
       bh.radius = schwarzschildRadius(bh.mass, this.config.G, this.config.c);
     }
     bh.flareEnergy = Math.min(3, bh.flareEnergy + 80 * mass);
@@ -690,20 +680,26 @@ export class PhysicsEngine {
   }
 
   /**
-   * Gas of the graphics card that fell into a hole: the weighed part gives the hole mass and
-   * momentum, all of it flares and feeds the jet. A hole that has merged since passes it to the heaviest.
+   * Gas that the graphics card took. Into a hole: the weighed part gives the hole mass and
+   * momentum, all of it (`mass`) flares and feeds the jet. Onto a star or planet: only the weighed part.
+   * A hole that has merged since passes it to the heaviest; a star or planet that is gone, see gasHeir.
    */
   gasFell(holeId: number, mass: number, weighed: number, px: number, py: number, pz: number): void {
+    const heir = gasHeir(this.bodies, holeId);
+    if (heir && heir.kind !== 'black_hole') {
+      if (weighed > 0) gain(heir, weighed, px / weighed, py / weighed, pz / weighed);
+      return;
+    }
     const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
-    const bh = holes.find((b) => b.id === holeId) ?? holes.sort((a, b) => b.mass - a.mass)[0];
+    const bh = holes.find((b) => b.id === heir?.id) ?? holes.sort((a, b) => b.mass - a.mass)[0];
     if (!bh) return;
     if (weighed > 0) {
-      this.gain(bh, weighed, px / weighed, py / weighed, pz / weighed);
+      gain(bh, weighed, px / weighed, py / weighed, pz / weighed);
       bh.radius = schwarzschildRadius(bh.mass, this.config.G, this.config.c);
     }
     if (this.sleptHoles && this.diskParcelMass) {
       // The engine did not see this gas fall: the mass that does not weigh is counted here in parcels.
-      this.sleptFallen += mass - weighed;
+      this.sleptFallen += Math.max(0, mass - weighed);
       const parcels = Math.floor(this.sleptFallen / this.diskParcelMass + 1e-6);
       this.sleptFallen -= parcels * this.diskParcelMass;
       bh.absorbedCount += parcels;
@@ -953,7 +949,8 @@ export class PhysicsEngine {
         if (isTidal && p.donor[i] === b.id) continue;
         const dx = x - b.posX, dy = y - b.posY, dz = z - b.posZ;
         if (dx * dx + dy * dy + dz * dz >= b.radius * b.radius) continue;
-        this.gain(b, p.donor[i] === SUPPLIED_GAS ? 0 : p.mass[i], vx, vy, vz);
+        // Where the card runs it counts this gas itself (gasFell); torn gas stays here.
+        gain(b, p.donor[i] === SUPPLIED_GAS || (this.cardGas && !isTidal) ? 0 : p.mass[i], vx, vy, vz);
         p.kill(i);
         owner = null;
       }
