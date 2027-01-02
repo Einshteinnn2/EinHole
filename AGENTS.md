@@ -48,6 +48,9 @@ task → gate → PR → review + CI → squash → Firebase → live check
 4. **PR.** Target `main`. [Verify demo](.github/workflows/demo.yml) runs the same checks in parallel.
 5. **Review.** Run `code-review` on the diff. If unavailable, use an independent
    reviewer agent. Fix real findings and recheck the final diff.
+   Before merge, read the CodeRabbit comments on the PR. Fix each real finding
+   or answer why not. It is not a required check: a PR without its review
+   (not installed, rate limit, paused) is not blocked.
 6. **Merge.** Green `Verify demo` on the last commit and clean review: squash
    merge at once. It deploys to production. Send no preview and ask for no
    approval (owner, 2026-12-25).
