@@ -12,7 +12,7 @@ import { BODIES, hudMarkup, ICONS, type Sheet } from './hudMarkup.ts';
 import { SoundPanel } from './soundPanel.ts';
 import { PresetPanel, type UserPresetPayload } from './presetPanel.ts';
 
-import { chosenSpeedOf, DEFAULT_CAMERA_SPEED, timeScaleOf, type SettingsStore } from '../state/settings.ts';
+import { DEFAULT_CAMERA_SPEED, timeScaleOf, type SettingsStore } from '../state/settings.ts';
 
 export interface HudCallbacks {
   onSelectScene: (id: ScenePresetId) => void;
@@ -220,7 +220,6 @@ export class HudController {
 
     bindRange('#ctl-timescale', '#val-timescale', (v) => `${v}×`, (v) => {
       this.settings.getState().change({ speed: v });
-      this.timeRate.pick(v);
     });
     bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(4), (v) => {
       const target = this.selectedBody?.active ? this.selectedBody
@@ -234,7 +233,6 @@ export class HudController {
     });
     bindRange('#ctl-detail', '#val-detail', (v) => `${Math.round(v * 100)}%`, (v) => {
       this.settings.getState().change({ render: { detail: v } });
-      this.speedScale(10);
     });
     bindRange('#ctl-density', '#val-density', (v) => `${v.toFixed(2)}×`, (v) => {
       this.settings.getState().change({ render: { diskDensity: v } });
@@ -244,8 +242,6 @@ export class HudController {
     });
     bindRange('#ctl-pcount', '#val-pcount', (v) => Math.round(v).toLocaleString('uk-UA'), () => {});
     this.q('#ctl-pcount').addEventListener('change', (e) => {
-      // A lighter or heavier scene holds another speed.
-      this.speedScale(10);
       this.cb.onParticleCountChange(Math.round(Number((e.target as HTMLInputElement).value)));
     });
     bindRange('#ctl-temp', '#val-temp', (v) => `${Math.round(v * 100)}%`, (v) => {
@@ -543,22 +539,10 @@ export class HudController {
     this.renderSpeed();
   }
 
-  /** The slider shows the running speed and ends where this device really gets. */
   private renderSpeed(): void {
-    const state = this.settings.getState();
-    const speed = timeScaleOf(state);
-    const max = state.speed.cap ?? 10;
-    this.speedScale(max);
+    const speed = timeScaleOf(this.settings.getState());
     (this.q('#ctl-timescale') as HTMLInputElement).value = String(speed);
     this.q('#val-timescale').textContent = `${speed}×`;
-    this.paintRanges();
-  }
-
-  /** The speed slider ends here, and its tick marks follow. */
-  private speedScale(max: number): void {
-    const slider = this.q('#ctl-timescale') as HTMLInputElement;
-    slider.max = String(max);
-    slider.parentElement!.style.setProperty('--max', String(max));
     this.paintRanges();
   }
 
@@ -566,8 +550,6 @@ export class HudController {
     const metrics = this.engine.computeMetrics();
     this.markClipped();
     const slow = this.timeRate.read(this.engine.simTime, performance.now(), this.engine.config.timeScale, this.paused);
-    // A speed the user asked for ends where this device really gets; a new scene opens it again.
-    if (this.timeRate.end !== null) this.settings.getState().capSpeed(this.timeRate.end);
     const readout = this.q('#val-timescale');
     readout.hidden = !slow;
     if (slow) readout.textContent = slow;
@@ -611,7 +593,7 @@ export class HudController {
         enableTidalDisruption: this.engine.config.enableTidalDisruption,
         enableGravitationalWaves: this.engine.config.enableGravitationalWaves,
         viscosityAlpha: this.engine.config.viscosityAlpha,
-        timeScale: chosenSpeedOf(this.settings.getState()),
+        timeScale: timeScaleOf(this.settings.getState()),
       },
       render: { ...this.renderer.settings },
     };
