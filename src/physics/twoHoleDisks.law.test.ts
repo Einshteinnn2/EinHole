@@ -1,0 +1,49 @@
+/**
+ * @law A companion cuts a hole's disk at the tidal truncation radius (Pichardo, Sparke &
+ *      Aguilar 2005, eq. 6): 0.30 of the separation for the disk of
+ *      mass 25 and 0.22 for the disk of mass 12. A disk exists only
+ *      outside the innermost stable orbit, 3 horizon radii (6 units for mass 25). So a hole that
+ *      the user places starts on a circle. An orbit that dives to 11 units cuts the disk to
+ *      about 3 units, and no disk can survive.
+ *      Tolerance: the hole ploughs through the disk gas and loses some speed, so it keeps 80%
+ *      of the distance of the click (measured 29.5 of 30; the dive orbit reached 10.8).
+ * Source: https://doi.org/10.1111/j.1365-2966.2005.08905.x
+ */
+import { describe, expect, it } from 'vitest';
+import { PhysicsEngine, createSeededRng } from './engine.ts';
+import { addDiskAround, loadScenePreset } from '../scenes/presets.ts';
+
+const distance = (a: { posX: number; posY: number; posZ: number }, x: number, y: number, z: number) =>
+  Math.hypot(a.posX - x, a.posY - y, a.posZ - z);
+
+function tap(r: number) {
+  const engine = new PhysicsEngine();
+  loadScenePreset(engine, 'gargantua', 6000);
+  Object.assign(engine.config, { viscosityAlpha: 0.08, enableAccretionFeed: true });
+  engine.bodies[1].active = false; // the star is not part of this law
+  const main = engine.bodies[0];
+  const x = main.posX + r, y = main.posY, z = main.posZ;
+  const [velX, velY, velZ] = engine.launchVelocity(x, y, z, 0, 0, 0, 12, 12);
+  const added = engine.addBody({
+    name: 'B', kind: 'black_hole', mass: 12, radius: 0.6, posX: x, posY: y, posZ: z, velX, velY, velZ,
+    colorTemp: 6800, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0, diskInnerMul: 2.6, diskOuterMul: 9.5, spin: 0.8,
+  })!;
+  addDiskAround(engine, added, createSeededRng(7), 1);
+  engine.recentre();
+  engine.initializeState();
+  return { engine, main, added };
+}
+
+describe('Disks of two holes', () => {
+  it('a tapped hole keeps its distance: a circle, not a dive', () => {
+    const { engine, main, added } = tap(30);
+    let closest = Infinity;
+    for (let s = 0; s < 60 * 120; s++) {
+      engine.step(engine.config.fixedDt);
+      closest = Math.min(closest, distance(added, main.posX, main.posY, main.posZ));
+    }
+    // The hole ploughs through the disk gas and loses some speed: measured 29.5 of 30.
+    // 24 = 80 % is our tolerance; the dive orbit reached 10.8.
+    expect(closest).toBeGreaterThan(24);
+  }, 300_000);
+});
