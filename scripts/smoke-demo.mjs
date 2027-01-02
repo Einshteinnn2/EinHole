@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { chromium, devices } from 'playwright';
 import { preview } from 'vite';
+import { stubMedia } from '../e2e/stub-media.mjs';
 
 // Usage: node scripts/smoke-demo.mjs [URL] [--only=desktop|phone|settings|controls]
 // [--part=1/2, a share of the control checks]. Without a URL it serves dist/ itself.
@@ -29,26 +30,6 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH, // unset = Playwright's own browser (CI)
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
-
-// Music without the network or a codec: keep only who is playing.
-function stubMedia() {
-  const playing = new Set();
-  const media = HTMLMediaElement.prototype;
-  media.play = function () { playing.add(this); return Promise.resolve(); };
-  media.pause = function () { playing.delete(this); };
-  Object.defineProperty(media, 'paused', { configurable: true, get() { return !playing.has(this); } });
-  Object.defineProperty(media, 'src', { configurable: true,
-    get() { return this.dataset.src ?? ''; },
-    set(url) { this.dataset.src = url; this.dataset.time = 0; this.dispatchEvent(new Event('durationchange')); } });
-  // A 200 s track: enough to seek in.
-  Object.defineProperty(media, 'duration', { configurable: true, get() { return this.dataset.src ? 200 : NaN; } });
-  Object.defineProperty(media, 'currentTime', { configurable: true,
-    get() { return Number(this.dataset.time ?? 0); },
-    set(time) { this.dataset.time = time; this.dispatchEvent(new Event('timeupdate')); } });
-  window.musicTime = () => [...playing][0]?.currentTime ?? -1;
-  window.musicPlaying = () => playing.size > 0;
-  window.musicSource = () => [...playing][0]?.src ?? '';
-}
 
 // A load picks its scene by chance: the checks below start from the lab.
 const toLab = (page) => page.locator('[data-scene="gargantua"]').evaluate((button) => button.click());
@@ -991,31 +972,6 @@ try {
     assert.equal(await page.locator('#ctl-timescale').inputValue(), speed, 'A thrown body changed the time speed');
     assert(await page.locator('#body-inspector').isHidden(), 'Creating a body opened its panel');
     await page.close();
-    if (server && name === 'desktop') {
-      const other = await browser.newPage(options);
-      await other.addInitScript(stubMedia);
-      // Always the same chance: only the memory of the last load can change the next one.
-      await other.addInitScript(() => { Math.random = () => 0; });
-      other.on('pageerror', (error) => errors.push(error.message));
-      other.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
-      // Every load shows another scene and starts another song than the load before.
-      let last = {};
-      for (let load = 0; load < 6; load++) {
-        await other.goto(url);
-        await other.getByRole('button', { name: 'Сцени', exact: true }).waitFor();
-        await other.keyboard.press('Shift'); // a first gesture starts the music
-        await other.waitForFunction(() => window.musicSource() !== '');
-        const now = {
-          scene: await other.locator('[data-scene][aria-pressed="true"]').getAttribute('data-scene'),
-          song: await other.evaluate(() => window.musicSource()),
-        };
-        if (!load) assert(!now.song.includes('5fb00a40'), 'The songs are not shuffled');
-        assert.notEqual(now.scene, last.scene, `load ${load}: the same scene again`);
-        assert.notEqual(now.song, last.song, `load ${load}: the same song again`);
-        last = now;
-      }
-      await other.close();
-    }
     console.log(`${name}: passed`);
   }
 } finally {

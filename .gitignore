@@ -2,3 +2,4 @@ node_modules/
 dist/
 *.local.md
 shots/
+test-results/
