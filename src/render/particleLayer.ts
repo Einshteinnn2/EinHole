@@ -133,7 +133,8 @@ export class ParticleLayer {
       if (pFlags[i]) massSum += p.mass[i];
       gasDst[i3 + 2] = p.age[i];
       flagDst[i] = pFlags[i];
-      donorDst[i] = this.donorKelvin.get(p.donor[i]) ?? 0;
+      // Below zero: no donor star, and the mark of merger ejecta.
+      donorDst[i] = this.donorKelvin.get(p.donor[i]) ?? Math.min(0, p.donor[i]);
       this.particleVelocity[i3] = p.velX[i];
       this.particleVelocity[i3 + 1] = p.velY[i];
       this.particleVelocity[i3 + 2] = p.velZ[i];

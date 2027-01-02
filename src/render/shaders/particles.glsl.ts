@@ -8,7 +8,7 @@ precision highp float;
 
 in vec3 position;
 in vec3 aGas; // temperature, mass and age
-in float aDonor; // surface temperature of the body the parcel was torn from, 0: none
+in float aDonor; // surface temperature of the body the parcel was torn from, 0: none, -2: merger ejecta
 in vec3 aVelocity;
 in float aFlags;
 
@@ -42,11 +42,14 @@ out float vShift; // observed brightness after gravitational redshift and Dopple
 flat out float vDepth; // peak optical depth of one debris parcel
 flat out float vDonorKelvin;
 
-// kappa: optical depth times area per unit mass. Stellar gas is very opaque (electron
-// scattering alone, 0.34 cm2/g, gives a star's debris stream tau >> 1), so the stream has
-// to stay bright when it is stretched thin. At 3 it vanished against the disk; the value
-// 40 itself is chosen by eye on screenshots.
-const float DEBRIS_OPACITY = 40.0;
+// kappa: optical depth times area per unit mass, in scene units. A mass unit is a solar mass and
+// at Algol's size a scene unit is 3.3 solar radii (presets.ts), so 10000 stands for only
+// 3e-7 cm2/g, far below the opacity of stellar gas (Ferguson et al. 2005, doi 10.1086/428642).
+// With it the thinnest stream of the scenes, Algol's, has tau above 1.
+const float DEBRIS_OPACITY = 10000.0;
+// A merger throws 600 parcels over a whole shell. They do not cover it, and an opaque one reads
+// as a bead, so they keep the value chosen by eye until they get a smoothing length.
+const float EJECTA_OPACITY = 40.0;
 // kappa * m of optical depth, spread over the parcel's clipped Gaussian footprint
 // of 0.205 * size^2 / stretch pixels. Total light then follows mass, not sprite count.
 float parcelDepth(float mass, float pxPerUnit, float size, float stretch) {
@@ -185,7 +188,8 @@ void main() {
   gl_PointSize = clamp(uPointSize * atten * spread * uPixelRatio, 1.25, maxSize);
   if (vTidal > 0.5) {
     float pxPerUnit = 0.5 * uResolution.y * projectionMatrix[1][1] / max(-mvPos.z, 1.5);
-    vDepth = parcelDepth(aGas.y, pxPerUnit, gl_PointSize, length(vStreak));
+    vDepth = parcelDepth(aGas.y, pxPerUnit, gl_PointSize, length(vStreak))
+      * (aDonor < -1.5 ? EJECTA_OPACITY / DEBRIS_OPACITY : 1.0);
   }
   if (vTidal < 0.5) vWeight *= asDot;
 }

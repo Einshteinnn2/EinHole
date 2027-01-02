@@ -1,6 +1,6 @@
 /** Two stars that merge, and the gas they shed. */
 import type { MassiveBody, PhysicsConfig } from './types.ts';
-import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, type ParticlePool } from './particlePool.ts';
+import { MERGER_EJECTA, PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, type ParticlePool } from './particlePool.ts';
 import { mainSequenceTemperature } from './mainSequence.ts';
 
 /** Gas parcels each star sheds in a merger. Our choice: enough to show the tails. */
@@ -75,7 +75,7 @@ export function collideStars(a: MassiveBody, b: MassiveBody, p: ParticlePool, co
       }
       p.setParticle(slot, com[0] + q[0], com[1] + q[1], com[2] + q[2], cv[0] + w[0], cv[1] + w[1], cv[2] + w[2],
         star.colorTemp, mass, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
-      p.donor[slot] = 0;
+      p.donor[slot] = MERGER_EJECTA;
       tidal.push(slot);
       emitted++;
     }

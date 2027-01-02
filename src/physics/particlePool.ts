@@ -11,6 +11,8 @@ export const PARTICLE_FLAG_ASLEEP = 4;
  */
 /** Donor mark of test gas: it is pulled, and it pulls nothing back. */
 export const SUPPLIED_GAS = -1;
+/** `donor` of the gas a star merger throws off: a sparse sample of a shell, drawn thinner. */
+export const MERGER_EJECTA = -2;
 
 export class ParticlePool {
   readonly capacity: number;
