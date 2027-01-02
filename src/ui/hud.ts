@@ -345,6 +345,11 @@ export class HudController {
     };
     this.q('#btn-cam-bary').addEventListener('click', () => {
       this.setTool('inspect');
+      // Free flight looks where it was steered, not at a centre: only orbit can show this one.
+      if (this.cameraCtrl.mode === 'free') {
+        this.setActiveChoice('[data-cam]', (option) => option.dataset.cam === 'orbit');
+        this.cameraCtrl.setMode('orbit');
+      }
       centerCamera();
       this.toggleSheet('camera', true);
     });

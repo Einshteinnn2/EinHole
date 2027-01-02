@@ -449,6 +449,8 @@ input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 1.5px s
     max-height: calc(100% - var(--edge-top) - var(--edge-bottom) - var(--dock-stack) - 68px);
   }
   .sheet-header { padding-block: 0; }
+  /* The hint of a body being placed stands beside the hole too. */
+  .placement-banner { left: auto; right: var(--edge-right); transform: none; width: 260px; }
 }
 
 /* On the narrowest bar the lag readout takes the gauge's place, so the slider stays long. */

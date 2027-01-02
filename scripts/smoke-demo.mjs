@@ -3,7 +3,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { chromium, devices } from 'playwright';
 import { preview } from 'vite';
 
-// Usage: node scripts/smoke-demo.mjs [URL] [--only=desktop|phone|settings]. Without a URL it serves dist/ itself.
+// Usage: node scripts/smoke-demo.mjs [URL] [--only=desktop|phone|settings|controls]. Without a URL it serves dist/ itself.
 const only = process.argv.find((arg) => arg.startsWith('--only='))?.slice('--only='.length);
 const target = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
 const server = target
@@ -18,7 +18,7 @@ const profiles = {
   phone: { ...devices['iPhone 15'], deviceScaleFactor },
 };
 // Its own part, on the local build only: software WebGL takes long over every picture.
-if (server) profiles.settings = { viewport: { width: 640, height: 400 }, deviceScaleFactor };
+if (server) profiles.settings = profiles.controls = { viewport: { width: 640, height: 400 }, deviceScaleFactor };
 await mkdir('shots', { recursive: true });
 const expectedHtml = await readFile('dist/index.html');
 const browser = await chromium.launch({
@@ -83,7 +83,7 @@ try {
 
     // Every setting of the scene reaches it: on a paused scene the picture changes, or the
     // saved preset, which is read from the engine, does.
-    if (name === 'settings') {
+    if (name === 'settings' || name === 'controls') {
       await page.locator('#btn-pause').click();
       await page.locator('[data-open="settings"]').click();
       await page.locator('[data-panel-mode="advanced"]').click();
@@ -110,14 +110,6 @@ try {
         localStorage.clear();
         return JSON.stringify(preset);
       });
-      assert(await page.locator('[data-basic] #ctl-tidal').count(), 'Break-up of bodies is not on the basic tab');
-      for (const id of ['timescale', 'g', 'pw', 'feed', 'tidal', 'gw', 'visc', 'pcount']) await changes(id, saved, 'reach the scene');
-      // The lightest scene: every picture below is drawn faster.
-      await set('pcount', '2000');
-      await set('detail', '0.5');
-      // Auto resolution would redraw on its own.
-      await set('drs', false);
-      await page.keyboard.press('Escape');
       // After two frames: a slow renderer otherwise hands out the frame from before the change.
       const shot = async () => {
         await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -144,23 +136,396 @@ try {
         }));
         return x.reduce((most, value, i) => Math.max(most, Math.abs(value - y[i])), 0);
       }, [a, b]);
-      // Nothing is put back: the picture after one setting is the picture before the next.
-      // Detail takes a small step, because software WebGL pays for every pixel.
-      let last = await picture();
-      for (const [id, value] of [['bloom'], ['detail', '0.6'], ['density'], ['temp'], ['doppler'], ['nebula'], ['stars'], ['fov'], ['mass']]) {
-        await set(id, value);
-        const next = await picture();
-        assert(await difference(last, next) > 3, `${id} does not change the picture`);
-        last = next;
+      if (name === 'settings') {
+        assert(await page.locator('[data-basic] #ctl-tidal').count(), 'Break-up of bodies is not on the basic tab');
+        for (const id of ['timescale', 'g', 'pw', 'feed', 'tidal', 'gw', 'visc', 'pcount']) await changes(id, saved, 'reach the scene');
+        // The lightest scene: every picture below is drawn faster.
+        await set('pcount', '2000');
+        await set('detail', '0.5');
+        // Auto resolution would redraw on its own.
+        await set('drs', false);
+        await page.keyboard.press('Escape');
+        // Nothing is put back: the picture after one setting is the picture before the next.
+        // Detail takes a small step, because software WebGL pays for every pixel.
+        let last = await picture();
+        for (const [id, value] of [['bloom'], ['detail', '0.6'], ['density'], ['temp'], ['doppler'], ['nebula'], ['stars'], ['fov'], ['mass']]) {
+          await set(id, value);
+          const next = await picture();
+          assert(await difference(last, next) > 3, `${id} does not change the picture`);
+          last = next;
+        }
+        // A scene without a black hole keeps its settings in place, off, with the reason.
+        await page.locator('[data-open="scenes"]').click();
+        await page.locator('[data-scene="cloud"]').click();
+        assert.deepEqual(await page.evaluate(() => ['density', 'temp', 'visc', 'doppler', 'feed', 'tidal', 'pw', 'gw']
+          .filter((id) => {
+            const input = document.getElementById(`ctl-${id}`);
+            return !input.disabled || !input.closest('.locked') || input.closest('.control-row, .toggle-row').style.display === 'none';
+          })), [], 'A setting of a black hole is not off in the cloud');
+      } else {
+        // Every control of the interface: used, seen to act, and taken back where it was used.
+        // A control that this list does not know, and a listed one that is gone, fail the build.
+        await page.reload();
+        await page.getByRole('button', { name: 'Сцени', exact: true }).waitFor();
+        await page.locator('#btn-pause').click();
+        await set('pcount', '2000');
+        await set('detail', '0.5');
+        await set('drs', false);
+
+        const click = (selector) => page.locator(selector).first().click();
+        const shown = (selector) => page.locator(selector).first().isVisible();
+        const text = (selector) => page.locator(selector).textContent();
+        const attr = (selector, name) => page.locator(selector).first().getAttribute(name);
+        const distance = async () => parseFloat(await text('#tel-distance'));
+        const until = (what, test) => page.waitForFunction(test, null, { timeout: 60_000, polling: 250 })
+          .catch(() => assert.fail(what));
+        // Opens a panel only if it is shut; settings show the tab that holds the control.
+        const open = async (sheet, tab) => {
+          if (!await shown(`[data-sheet="${sheet}"]`)) await click(`[data-open="${sheet}"]`);
+          if (tab) await click(`[data-panel-mode="${tab}"]`);
+        };
+        const shut = async () => { for (let i = 0; i < 3; i++) await page.keyboard.press('Escape'); };
+        const differs = async (what, before) => assert(await difference(before, await picture()) > 3, what);
+        const TRACK_COUNT = await page.locator('[data-track]').count();
+        // A value goes there and comes back; `read` is what the scene runs with.
+        const there = async (id, read) => {
+          const before = await read();
+          const old = await set(id);
+          assert.notEqual(await read(), before, `${id} has no effect`);
+          await set(id, old);
+          assert.equal(await read(), before, `${id} has no way back`);
+        };
+        const state = (id) => async () => there(id, saved);
+        const camera = async (mode) => { await open('camera'); await click(`[data-cam="${mode}"]`); await shut(); };
+        // A drag over the scene turns an orbit camera and leaves a still one.
+        const drag = async (dx) => {
+          await page.mouse.move(200, 150);
+          await page.mouse.down();
+          await page.mouse.move(200 + dx, 150, { steps: 6 });
+          await page.mouse.up();
+        };
+        const turns = async () => {
+          const before = await picture();
+          await drag(150);
+          const moved = await difference(before, await picture()) > 3;
+          await drag(-150);
+          return moved;
+        };
+        const fly = async (speed) => {
+          await set('camspeed', String(speed));
+          await camera('free');
+          const from = await distance();
+          await page.keyboard.down('KeyS');
+          await page.waitForTimeout(1500);
+          await page.keyboard.up('KeyS');
+          await page.waitForTimeout(600);
+          const gone = Math.abs(await distance() - from);
+          await camera('orbit');
+          return gone;
+        };
+        const sheetButton = (sheet) => async () => {
+          await shut();
+          await click(`[data-open="${sheet}"]`);
+          assert(await shown(`[data-sheet="${sheet}"]`), `${sheet} does not open`);
+          await click(`[data-open="${sheet}"]`);
+          assert(!await shown(`[data-sheet="${sheet}"]`), `${sheet} does not close at the same button`);
+        };
+        const closeButton = (sheet) => async () => {
+          await shut();
+          await open(sheet);
+          await click(`[data-sheet="${sheet}"] [data-close-sheet]`);
+          assert(!await shown(`[data-sheet="${sheet}"]`), `the cross of ${sheet} does not close`);
+          await open(sheet); // the way back is the panel's own button
+          await shut();
+        };
+        const scene = (id, from) => async () => {
+          const now = async () => JSON.parse(await saved()).sceneId;
+          const pick = async (which) => { await open('scenes'); await click(`[data-scene="${which}"]`); };
+          await pick(from);
+          await pick(id);
+          assert.equal(await now(), id, `scene ${id} does not load`);
+          await pick(from);
+          assert.equal(await now(), from, `no way back from scene ${id}`);
+        };
+        const track = (index) => async () => {
+          const other = (index + 1) % TRACK_COUNT;
+          const pick = async (which) => {
+            await open('tracks');
+            await click(`[data-track="${which}"]`);
+            assert.equal(await attr(`[data-track="${which}"]`, 'aria-pressed'), 'true', `track ${which} is not chosen`);
+            return page.evaluate(() => window.musicSource());
+          };
+          const before = await pick(other);
+          assert.notEqual(await pick(index), before, `track ${index} does not change the music`);
+          assert.equal(await pick(other), before, `no way back from track ${index}`);
+          await shut();
+        };
+        // A tool starts from the create panel and ends at the same button of the dock.
+        const tool = (start, cancel) => async () => {
+          await shut();
+          await open('create');
+          if (start === '[data-tool="impulse"]') await page.evaluate(() => { document.querySelector('.tool-details').open = true; });
+          await click(start);
+          assert(await shown('#placement-banner'), `${start} starts nothing`);
+          await click(cancel);
+          assert(!await shown('#placement-banner'), `${start} is not cancelled by ${cancel}`);
+        };
+        const firstPreset = async () => {
+          await open('settings', 'advanced');
+          await click('#btn-preset-save');
+          return page.locator('#preset-select').inputValue();
+        };
+        const KEY = 'einhole_user_presets_v1';
+        const restored = async (id, load) => {
+          const before = await saved();
+          await firstPreset();
+          const kept = await page.evaluate((key) => localStorage.getItem(key), KEY);
+          await set(id);
+          assert.notEqual(await saved(), before, `${id} has no effect`);
+          // Reading the scene saves over the store, so the chosen set goes back into it.
+          await page.evaluate(([key, value]) => {
+            const name = document.getElementById('preset-select').value;
+            localStorage.setItem(key, JSON.stringify({ [name]: Object.values(JSON.parse(value))[0] }));
+          }, [KEY, kept]);
+          await load();
+          await page.waitForTimeout(300);
+          assert.equal(await saved(), before, 'A saved set does not bring the settings back');
+        };
+
+        const CONTROLS = {
+          'btn-pause': async () => {
+            const before = await attr('#btn-pause', 'aria-label');
+            await click('#btn-pause');
+            assert.notEqual(await attr('#btn-pause', 'aria-label'), before);
+            await click('#btn-pause');
+            assert.equal(await attr('#btn-pause', 'aria-label'), before);
+          },
+          'btn-hide-hud': async () => {
+            await shut();
+            await click('#btn-hide-hud');
+            assert(!await shown('#btn-pause'), 'the interface stays');
+            await click('#btn-hide-hud');
+            assert(await shown('#btn-pause'), 'the interface does not come back');
+          },
+          'btn-music': async () => {
+            const before = await page.evaluate(() => window.musicPlaying());
+            await click('#btn-music');
+            await until('the music button does nothing', `window.musicPlaying() === ${!before}`);
+            await click('#btn-music');
+            await until('the music button has no way back', `window.musicPlaying() === ${before}`);
+          },
+          'ctl-volume': async () => {
+            const before = await text('#val-volume');
+            await page.locator('#ctl-volume').fill('0.2', { force: true });
+            assert.equal(await text('#val-volume'), '20%');
+            await page.locator('#ctl-volume').fill(String(parseInt(before, 10) / 100), { force: true });
+            assert.equal(await text('#val-volume'), before);
+          },
+          'ctl-seek': async () => {
+            await open('tracks');
+            await click('[data-track="0"]');
+            await until('no track length', () => !document.querySelector('#ctl-seek').disabled);
+            for (const [to, reads] of [['100', '1:40'], ['0', '0:00']]) {
+              await page.locator('#ctl-seek').fill(to);
+              assert.equal(await text('#seek-now'), reads, 'the seek bar does nothing');
+            }
+            await shut();
+          },
+          ...Object.fromEntries(['scenes', 'camera', 'create', 'settings', 'telemetry', 'tracks'].map((s) => [`open=${s}`, sheetButton(s)])),
+          ...Object.fromEntries(['scenes', 'camera', 'create', 'settings', 'telemetry', 'tracks'].map((s) => [`close=${s}`, closeButton(s)])),
+          ...Object.fromEntries(Array.from({ length: TRACK_COUNT }, (_, i) => [`track=${i}`, track(i)])),
+          ...Object.fromEntries(['gargantua', 'binary', 'tidal_collision', 'cloud', 'algol', 'merger']
+            .map((id) => [`scene=${id}`, scene(id, id === 'gargantua' ? 'binary' : 'gargantua')])),
+          ...Object.fromEntries(['basic', 'advanced'].map((tab) => [`panel-mode=${tab}`, async () => {
+            const other = tab === 'basic' ? 'advanced' : 'basic';
+            await open('settings', other);
+            assert.equal(await shown(`#ctl-${tab === 'basic' ? 'mass' : 'g'}`), false);
+            await open('settings', tab);
+            assert(await shown(`#ctl-${tab === 'basic' ? 'mass' : 'g'}`), `tab ${tab} does not show`);
+            await open('settings', other);
+            assert.equal(await shown(`#ctl-${tab === 'basic' ? 'mass' : 'g'}`), false, `no way back from tab ${tab}`);
+            await shut();
+          }])),
+          'ctl-timescale': state('timescale'), 'ctl-g': state('g'), 'ctl-pw': state('pw'), 'ctl-feed': state('feed'),
+          'ctl-tidal': state('tidal'), 'ctl-gw': state('gw'), 'ctl-visc': state('visc'), 'ctl-pcount': state('pcount'),
+          // What these do to the picture is judged above; here their value goes there and back.
+          'ctl-detail': state('detail'), 'ctl-density': state('density'), 'ctl-temp': state('temp'),
+          'ctl-doppler': state('doppler'), 'ctl-bloom': state('bloom'), 'ctl-nebula': state('nebula'),
+          'ctl-stars': state('stars'), 'ctl-fov': state('fov'),
+          'ctl-mass': async () => there('mass', () => text('#val-mass')),
+          // Under a software renderer the frames are slow, so automatic resolution goes below the chosen one.
+          'ctl-drs': async () => {
+            const full = '50%';
+            await set('drs', true);
+            await set('detail', '1.5');
+            await until('automatic resolution does not act', () => parseInt(document.querySelector('#tel-drs').textContent, 10) < 150);
+            await set('drs', false);
+            await until('automatic resolution has no way back', () => document.querySelector('#tel-drs').textContent === '150%');
+            await set('detail', '0.5');
+            await until('detail does not come back', `document.querySelector('#tel-drs').textContent === '${full}'`);
+          },
+          'ctl-camspeed': async () => {
+            const old = await page.locator('#ctl-camspeed').inputValue();
+            const slow = await fly(2);
+            const fast = await fly(40);
+            assert(fast > slow * 3 + 1, `camera speed has no effect: ${slow} and ${fast}`);
+            await set('camspeed', old);
+          },
+          'cam=orbit': async () => {
+            await camera('static');
+            assert(!await turns(), 'the still camera turns');
+            await camera('orbit');
+            assert(await turns(), 'the orbit camera does not turn');
+          },
+          'cam=static': async () => {
+            await camera('static');
+            assert(!await turns(), 'the still camera turns');
+            await camera('orbit');
+            assert(await turns(), 'no way back from the still camera');
+          },
+          'cam=free': async () => {
+            assert(await fly(40) > 1, 'the free camera does not fly');
+            assert(await turns(), 'no way back from free flight');
+          },
+          'cam=cinematic': async () => {
+            await click('#btn-pause'); // the autopilot flies with the scene's time
+            await camera('cinematic');
+            const from = await distance();
+            await until('the autopilot does not fly', `Math.abs(parseFloat(document.querySelector('#tel-distance').textContent) - ${from}) > 0.4`);
+            await camera('orbit');
+            await click('#btn-pause');
+            assert(await turns(), 'no way back from the autopilot');
+          },
+          // From a far point of free flight each of the two brings the view back to its centre.
+          'btn-focus-hole': async () => {
+            await fly(40);
+            const far = await distance();
+            await open('camera');
+            await click('#btn-focus-hole');
+            await until('"to the hole" does not move the camera', `Math.abs(parseFloat(document.querySelector('#tel-distance').textContent) - ${far}) > 3`);
+          },
+          'btn-cam-bary': async () => {
+            await camera('free');
+            await page.keyboard.down('KeyD');
+            await page.waitForTimeout(1500);
+            await page.keyboard.up('KeyD');
+            await page.waitForTimeout(600);
+            const away = await picture();
+            await open('camera');
+            await click('#btn-cam-bary');
+            await differs('"to the centre of mass" does nothing after free flight', away);
+            await camera('orbit');
+          },
+          'btn-insp-close': async () => {
+            await shut();
+            await open('scenes');
+            await click('#btn-reset');
+            await page.waitForTimeout(6000); // the fly-in ends with the hole in the middle
+            const size = page.viewportSize();
+            await page.mouse.click(size.width / 2, size.height / 2);
+            await page.locator('#body-inspector').waitFor();
+            await click('#btn-insp-close');
+            assert(!await shown('#body-inspector'), 'the body card does not close');
+          },
+          // A restart and the defaults are one-way by what they are: their effect is checked.
+          'btn-reset': async () => {
+            const before = await text('#val-mass');
+            await set('mass');
+            assert.notEqual(await text('#val-mass'), before);
+            await open('scenes');
+            await click('#btn-reset');
+            await until('a restart does not give the scene its mass back', `document.querySelector('#val-mass').textContent === '${before}'`);
+          },
+          'btn-defaults': async () => {
+            await open('settings', 'basic');
+            await click('#btn-defaults');
+            const defaults = await saved();
+            await set('temp');
+            assert.notEqual(await saved(), defaults);
+            await open('settings', 'basic');
+            await click('#btn-defaults');
+            assert.equal(await saved(), defaults, 'the defaults do not come back');
+            await set('pcount', '2000');
+            await set('detail', '0.5');
+            await set('drs', false);
+          },
+          // Saved sets: a set cannot be deleted, so saving is one-way. Loading is the way back of every setting.
+          'btn-preset-save': async () => {
+            await open('settings', 'advanced');
+            await page.evaluate(() => localStorage.clear());
+            await click('#btn-preset-save');
+            const name = await page.locator('#preset-select').inputValue();
+            assert(name && (await page.evaluate((key) => localStorage.getItem(key), 'einhole_user_presets_v1')).includes(name), 'nothing is saved');
+            await page.evaluate(() => localStorage.clear());
+          },
+          'preset-select': async () => {
+            const name = await firstPreset();
+            await page.locator('#preset-select').selectOption('');
+            assert(await page.locator('#btn-preset-load').isDisabled(), 'with no set chosen, load is on');
+            await page.locator('#preset-select').selectOption(name);
+            assert(!await page.locator('#btn-preset-load').isDisabled(), 'a chosen set cannot be loaded');
+            await page.evaluate(() => localStorage.clear());
+          },
+          'btn-preset-load': async () => restored('temp', async () => {
+            await open('settings', 'advanced');
+            await click('#btn-preset-load');
+          }),
+          'btn-preset-export': async () => {
+            await open('settings', 'advanced');
+            const [file] = await Promise.all([page.waitForEvent('download'), click('#btn-preset-export')]);
+            assert.match(file.suggestedFilename(), /^einhole-preset-.*\.json$/);
+          },
+          'ctl-preset-import': async () => {
+            await open('settings', 'advanced');
+            const [file] = await Promise.all([page.waitForEvent('download'), click('#btn-preset-export')]);
+            const exported = await readFile(await file.path());
+            await restored('temp', () => page.locator('#ctl-preset-import')
+              .setInputFiles({ name: 'set.json', mimeType: 'application/json', buffer: exported }));
+          },
+          ...Object.fromEntries(['black_hole', 'star', 'planet']
+            .map((kind) => [`create=${kind}`, tool(`[data-create="${kind}"]`, '[data-open="create"]')])),
+          'tool=impulse': tool('[data-tool="impulse"]', '[data-open="create"]'),
+          'btn-cancel-placement': tool('[data-create="star"]', '#btn-cancel-placement'),
+          summary: async () => {
+            await shut();
+            await open('create');
+            const isOpen = () => page.evaluate(() => document.querySelector('.tool-details').open);
+            await page.evaluate(() => { document.querySelector('.tool-details').open = false; });
+            await click('summary');
+            assert(await isOpen(), 'the impulse tools do not unfold');
+            await click('summary');
+            assert(!await isOpen(), 'the impulse tools do not fold back');
+          },
+          // What each kind of impulse does to the gas: src/render/gas/gasImpulse.law.test.ts.
+          'ctl-tool-sub': async () => {
+            await shut();
+            await open('create');
+            await page.evaluate(() => { document.querySelector('.tool-details').open = true; });
+            for (const mode of ['repel', 'swirl']) {
+              await page.locator('#ctl-tool-sub').selectOption(mode);
+              assert.equal(await page.locator('#ctl-tool-sub').inputValue(), mode);
+            }
+            await shut();
+          },
+        };
+        const present = await page.locator('#hud-root :is(button, input, select, summary)').evaluateAll((all) => all.map((el) => {
+          if (el.id) return el.id;
+          if (el.matches('summary')) return 'summary';
+          if ('closeSheet' in el.dataset) return `close=${el.closest('[data-sheet]').dataset.sheet}`;
+          const [name, value] = ['open', 'scene', 'cam', 'track', 'create', 'tool', 'panelMode']
+            .map((key) => [key, el.dataset[key]]).find(([, value]) => value !== undefined) ?? ['?', el.outerHTML.slice(0, 80)];
+          return `${name === 'panelMode' ? 'panel-mode' : name}=${value}`;
+        }));
+        assert.deepEqual(present.filter((key) => !CONTROLS[key]), [], 'A control has no check of its effect and way back');
+        assert.deepEqual(Object.keys(CONTROLS).filter((key) => !present.includes(key)), [], 'A listed control is gone from the interface');
+        const failed = [];
+        for (const [name, check] of Object.entries(CONTROLS)) {
+          await shut();
+          await check().catch((error) => failed.push(`${name}: ${error.message.split('\n')[0]}`));
+        }
+        assert.deepEqual(failed, [], 'Controls without an effect or a way back');
       }
-      // A scene without a black hole keeps its settings in place, off, with the reason.
-      await page.locator('[data-open="scenes"]').click();
-      await page.locator('[data-scene="cloud"]').click();
-      assert.deepEqual(await page.evaluate(() => ['density', 'temp', 'visc', 'doppler', 'feed', 'tidal', 'pw', 'gw']
-        .filter((id) => {
-          const input = document.getElementById(`ctl-${id}`);
-          return !input.disabled || !input.closest('.locked') || input.closest('.control-row, .toggle-row').style.display === 'none';
-        })), [], 'A setting of a black hole is not off in the cloud');
+
       console.log(`${name}: passed`);
       await page.close();
       continue;
@@ -543,6 +908,20 @@ try {
       assert(card.right < centre.width / 2 - 36 || card.top > centre.height / 2 + 36, `${name}: the body card hides the black hole (${JSON.stringify(card)})`);
       await page.locator('#btn-insp-close').click();
       await page.setViewportSize(size);
+      // A phone on its side: the hint of a body being placed leaves the black hole in view.
+      if (phone) {
+        const side = { width: 844, height: 390 };
+        await page.setViewportSize(side);
+        await page.locator('[data-open="create"]').click();
+        await page.locator('[data-create="star"]').click();
+        await still('#placement-banner');
+        const hint = await page.locator('#placement-banner').evaluate((el) => el.getBoundingClientRect().toJSON());
+        const x = side.width / 2, y = side.height / 2, hole = 36;
+        assert(hint.right < x - hole || hint.left > x + hole || hint.bottom < y - hole || hint.top > y + hole,
+          `phone ${side.width}x${side.height}: the placement hint hides the black hole (${JSON.stringify(hint)})`);
+        await page.locator('#btn-cancel-placement').click();
+        await page.setViewportSize(size);
+      }
       // Buttons are large enough for a finger.
       if (phone) assert.deepEqual(await page.locator('.hud-actions button, .hud-timebar button, .dock-button')
         .evaluateAll((all) => all.map((b) => b.getBoundingClientRect()).filter((r) => r.width < 44 || r.height < 44).length), 0);
