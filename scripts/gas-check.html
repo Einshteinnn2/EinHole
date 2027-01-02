@@ -352,13 +352,17 @@
     return [Math.sqrt(sums[0] / sums[1]), Math.sqrt(sums[2] / sums[3])];
   };
   // What falls into a hole is counted once, with its mass (gasFall.law.test.ts).
-  window.column = async (list, frame) => {
+  // `first`, if given, is asked just before: only one readback is on its way at a time.
+  window.column = async (list, frame, first) => {
     const gas = await GpuGas.create();
     const data = new Float32Array(list.length * GAS_STRIDE);
     list.forEach(([x, y, z, mass], k) => data.set([x, y, z, 1, 0, 0, 0, mass], k * GAS_STRIDE));
     gas.load(data);
+    if (first) gas.askColumn(first);
     gas.askColumn(frame);
     // A readback of the parcels waits for the card, so the column asked before it has arrived.
+    await gas.read();
+    await new Promise((resolve) => setTimeout(resolve, 100));
     await gas.read();
     await new Promise((resolve) => setTimeout(resolve, 100));
     return Array.from(gas.takeColumn());

@@ -77,6 +77,8 @@ export class GpuGas {
   /** The disk grid asked of the card: its buffers, and the last one that came back. */
   private grid: { frame: GPUBuffer; cells: GPUBuffer; back: GPUBuffer; side: number; bind?: GPUBindGroup } | null = null;
   private asking = false;
+  /** Asked while a column was on its way: the latest such request goes next. */
+  private next: [ColumnFrame, (() => void)?] | null = null;
   private column: Float32Array | null = null;
   private readonly kick: GPUBuffer;
   private kickGroup: GPUBindGroup | null = null;
@@ -186,6 +188,7 @@ export class GpuGas {
     this.holeIds = [-1, -1, -1, -1];
     this.arrived = [];
     this.column = null;
+    this.next = null;
     this.device.queue.writeBuffer(this.fallen, 0, new Int32Array(20));
   }
 
@@ -279,10 +282,14 @@ export class GpuGas {
 
   /**
    * Ask for the column mass of the gas in `frame`. It comes back a few frames later, without a wait;
-   * while one is on its way, another is not asked. `arrived` runs when it is there.
+   * while one is on its way, the latest request waits for it. `arrived` runs when one is there.
    */
   askColumn(frame: ColumnFrame, arrived?: () => void): void {
-    if (!this.parcels || this.asking) return;
+    if (!this.parcels) return;
+    if (this.asking) {
+      this.next = [frame, arrived];
+      return;
+    }
     const { side } = frame, size = side * side * 4;
     if (this.grid?.side !== side) {
       const buffer = (bytes: number, usage: number) => this.device.createBuffer({ size: bytes, usage });
@@ -314,6 +321,9 @@ export class GpuGas {
       grid.back.unmap();
       this.asking = false;
       arrived?.();
+      const next = this.next;
+      this.next = null;
+      if (next) this.askColumn(...next);
     }, () => { /* The device is gone, and the gas with it. */ });
   }
 

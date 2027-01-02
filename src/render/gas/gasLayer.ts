@@ -92,8 +92,9 @@ export class GasLayer {
    * The disk grid of the card's gas, torn gas excluded, or null where the CPU parcels are the gas.
    * `ask` asks for a new one; it arrives later and sends GAS_READY, so that a paused scene draws it.
    */
-  column(frame: ColumnFrame, ask: boolean): Float32Array | null {
-    if (!this.live || !this.gas) return null;
+  column(engine: PhysicsEngine, frame: ColumnFrame, ask: boolean): Float32Array | null {
+    // The last frame's word; a scene loaded since (cardGas false) or a moved particle slider voids it.
+    if (!this.live || !engine.cardGas || engine.targetParticleCount !== this.target || !this.gas) return null;
     if (ask) this.gas.askColumn(frame, () => globalThis.dispatchEvent?.(new Event(GAS_READY)));
     const column = this.gas.takeColumn();
     if (column !== this.raw || this.denser !== this.scaledBy) {

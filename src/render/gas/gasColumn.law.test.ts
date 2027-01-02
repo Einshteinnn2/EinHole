@@ -52,8 +52,10 @@ describe('Column density of the gas of the card', () => {
       const page = await browser.newPage();
       await page.goto(new URL('/scripts/gas-check.html', server.resolvedUrls!.local[0]).href);
       await page.waitForFunction(() => 'column' in globalThis, null, { timeout: 30_000 });
+      // A slider moved while a readback is on its way: the last frame asked is the one that arrives.
       const card = await page.evaluate(([list, frame]) => (globalThis as unknown as
-        { column(l: unknown, f: unknown): Promise<number[]> }).column(list, frame), [list, frame] as const);
+        { column(l: unknown, f: unknown, first: unknown): Promise<number[]> })
+        .column(list, frame, { ...frame, height: 2 * frame.height }), [list, frame] as const);
       // The card counts in units of 1/1024 of the mean parcel: each deposit is off by half a unit at most.
       const unit = total(list.map((p) => Math.abs(p[3]))) / COUNT / 1024;
       expect(card.length).toBe(cpu.length);

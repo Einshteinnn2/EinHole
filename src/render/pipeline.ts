@@ -745,7 +745,7 @@ export class RelativisticRenderer {
       inner, radius, height: center.w * this.settings.diskThickness, side,
     };
     // Where the gas of the card runs, its grid is the disk; the CPU adds the torn gas it still holds.
-    const card = this.gasLayer?.column(frame, due) ?? null;
+    const card = this.gasLayer?.column(engine, frame, due) ?? null;
     if (!due && card === this.gasColumn) return;
     this.gasColumn = card;
     this.gasTime = time;
