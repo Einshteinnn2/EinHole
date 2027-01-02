@@ -109,6 +109,17 @@ export class GasLayer {
 
   /** True when this frame's disk gas comes from the graphics card. */
   frame(engine: PhysicsEngine, view: GasView, drawnHoles: readonly GasHole[]): boolean {
+    const onCard = this.drawCard(engine, view, drawnHoles);
+    // Without the card the CPU parcels are the gas again, also in a paused scene. This frame's
+    // parcel buffers are already packed: ask for one more.
+    if (!onCard && engine.gasAsleep) {
+      engine.wakeGas();
+      globalThis.dispatchEvent?.(new Event(GAS_READY));
+    }
+    return onCard;
+  }
+
+  private drawCard(engine: PhysicsEngine, view: GasView, drawnHoles: readonly GasHole[]): boolean {
     // Until this frame says otherwise, the CPU counts the gas that falls into the holes.
     engine.cardGas = false;
     this.live = false;

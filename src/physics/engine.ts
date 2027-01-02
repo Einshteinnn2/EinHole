@@ -28,6 +28,7 @@ import type {
 } from './types.ts';
 import {
   PARTICLE_FLAG_ALIVE,
+  PARTICLE_FLAG_ASLEEP,
   PARTICLE_FLAG_TIDAL,
   ParticlePool,
   SUPPLIED_GAS,
@@ -136,6 +137,32 @@ function progradeTangent(hole: MassiveBody, rx: number, ry: number, rz: number):
   return [tx * k, ty * k, tz * k];
 }
 
+/** Where a thing is and how it moves. */
+type Frame = Pick<MassiveBody, 'posX' | 'posY' | 'posZ' | 'velX' | 'velY' | 'velZ'>;
+
+/** Index of the hole in whose Hill region the point lies (half way to every other), else -1. */
+function hillOwner(holes: readonly (Frame & { mass: number })[], x: number, y: number, z: number): number {
+  let owner = -1, pull = 0;
+  holes.forEach((h, j) => {
+    const strength = h.mass / ((x - h.posX) ** 2 + (y - h.posY) ** 2 + (z - h.posZ) ** 2);
+    if (strength > pull) { pull = strength; owner = j; }
+  });
+  const o = holes[owner];
+  return o && holes.every((h) => h === o || Math.hypot(x - o.posX, y - o.posY, z - o.posZ)
+    < 0.5 * Math.hypot(h.posX - o.posX, h.posY - o.posY, h.posZ - o.posZ)) ? owner : -1;
+}
+
+function barycentre(bodies: readonly (Frame & { mass: number })[]): Frame {
+  const c = { posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0 };
+  const M = bodies.reduce((sum, b) => sum + b.mass, 0);
+  for (const b of bodies) {
+    const w = b.mass / M;
+    c.posX += w * b.posX; c.posY += w * b.posY; c.posZ += w * b.posZ;
+    c.velX += w * b.velX; c.velY += w * b.velY; c.velZ += w * b.velZ;
+  }
+  return c;
+}
+
 export class PhysicsEngine {
   readonly config: PhysicsConfig;
   readonly bodies: MassiveBody[] = [];
@@ -193,6 +220,10 @@ export class PhysicsEngine {
   gasScale = 1;
   /** True while the gas of the graphics card runs: it then counts what falls into the holes. */
   cardGas = false;
+  /** The holes as they were when the card took the test gas, or null while the engine steps it. */
+  private sleptHoles: (Frame & { id: number; mass: number })[] | null = null;
+  /** Mass of card-counted test gas not yet a whole parcel in the tally. */
+  private sleptFallen = 0;
 
   constructor(config?: Partial<PhysicsConfig>, particleCapacity: number = MAX_PARTICLES) {
     this.config = { ...DEFAULT_PHYSICS_CONFIG, ...config };
@@ -224,6 +255,8 @@ export class PhysicsEngine {
     this.diskParcelMass = 0;
     this.ringSupply = 0;
     this.cardGas = false;
+    this.sleptHoles = null;
+    this.sleptFallen = 0;
     this.gasScale = 1;
     this.accumulator = 0;
     this.initialEnergy = 0;
@@ -404,6 +437,7 @@ export class PhysicsEngine {
       this.tidal.length = kept;
     }
 
+    this.sleepOrWake();
     const halfDt = 0.5 * dt;
     const bodies = this.bodies;
     const nBodies = bodies.length;
@@ -626,7 +660,7 @@ export class PhysicsEngine {
       let emitted = 0;
       for (let k = 0; k < count; k++) {
         const slot = p.acquireSlot(p.capacity);
-        if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
+        if (p.flags[slot]) break; // taken, asleep included
         // A uniform cap of half angle 60 degrees around the star's side.
         const cos = 1 - 0.5 * ((k + 0.5) / count), sin = Math.sqrt(1 - cos * cos), turn = k * 2.399963;
         const dir = [0, 1, 2].map((i) => side * cos * n[i] + sin * (Math.cos(turn) * u[i] + Math.sin(turn) * v[i]));
@@ -897,6 +931,14 @@ export class PhysicsEngine {
       this.gain(bh, weighed, px / weighed, py / weighed, pz / weighed);
       bh.radius = schwarzschildRadius(bh.mass, this.config.G, this.config.c);
     }
+    if (this.sleptHoles && this.diskParcelMass) {
+      // The engine did not see this gas fall: the mass that does not weigh is counted here in parcels.
+      this.sleptFallen += mass - weighed;
+      const parcels = Math.floor(this.sleptFallen / this.diskParcelMass + 1e-6);
+      this.sleptFallen -= parcels * this.diskParcelMass;
+      bh.absorbedCount += parcels;
+      this.absorbedTotal += parcels;
+    }
     bh.flareEnergy = Math.min(3, bh.flareEnergy + 80 * mass);
     this.feedJet(bh, mass);
   }
@@ -944,6 +986,61 @@ export class PhysicsEngine {
     return 1.5 * viscosityAlpha * DISK_ASPECT ** 2 * flux / inner;
   }
 
+
+  /** True while the engine leaves the test gas to the card (gasAsleep.law.test.ts). */
+  get gasAsleep(): boolean {
+    return this.sleptHoles !== null;
+  }
+
+  /**
+   * Where the card draws the gas of two or more holes and of nothing else, no one sees or feels the
+   * engine's copy of the test gas: it is not stepped. A star, a planet or torn gas can take it, so
+   * with one of them the engine steps everything.
+   */
+  private sleepOrWake(): void {
+    const bodies = this.bodies.filter((b) => b.active);
+    const sleep = this.cardGas && bodies.length >= 2 && !this.tidal.length && bodies.every((b) => b.kind === 'black_hole');
+    if (!sleep) return this.wakeGas();
+    if (this.sleptHoles) return;
+    this.flushBulkDrift();
+    this.sleptHoles = bodies.map((b) => ({ ...b }));
+    const p = this.particles;
+    for (let i = 0; i < p.count; i++) {
+      if (p.flags[i] !== PARTICLE_FLAG_ALIVE || p.donor[i] !== SUPPLIED_GAS) continue;
+      p.flags[i] = PARTICLE_FLAG_ASLEEP;
+      // The kick loop runs over every slot: a sleeping parcel must have none left.
+      p.accX[i] = p.accY[i] = p.accZ[i] = 0;
+    }
+  }
+
+  /**
+   * Give the sleeping test gas back: gas inside a hole's region moves with that hole, the rest
+   * with the pair's common centre.
+   */
+  wakeGas(): void {
+    const slept = this.sleptHoles;
+    if (!slept) return;
+    this.sleptHoles = null;
+    const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole').sort((a, b) => b.mass - a.mass);
+    // A hole that merged away left its gas to the heaviest one.
+    const now = slept.map((then) => holes.find((b) => b.id === then.id) ?? holes[0]);
+    const pairThen = barycentre(slept), pairNow = barycentre([...new Set(now.filter(Boolean))]);
+    const p = this.particles;
+    for (let i = 0; i < p.count; i++) {
+      if (p.flags[i] !== PARTICLE_FLAG_ASLEEP) continue;
+      p.flags[i] = PARTICLE_FLAG_ALIVE;
+      const owner = hillOwner(slept, p.posX[i], p.posY[i], p.posZ[i]);
+      const from = owner < 0 ? pairThen : slept[owner], to = owner < 0 ? pairNow : now[owner];
+      if (!to) continue;
+      p.posX[i] += to.posX - from.posX;
+      p.posY[i] += to.posY - from.posY;
+      p.posZ[i] += to.posZ - from.posZ;
+      p.velX[i] += to.velX - from.velX;
+      p.velY[i] += to.velY - from.velY;
+      p.velZ[i] += to.velZ - from.velZ;
+    }
+    p.density.fill(-1);
+  }
 
   /** Finish pending inertial motion before an input changes the state. */
   flushBulkDrift(): void {
@@ -1098,7 +1195,7 @@ export class PhysicsEngine {
     if (this.donorDue < 1) return;
     for (; this.donorDue >= 1; this.donorDue--) {
       const slot = p.acquireSlot(p.capacity);
-      if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
+      if (p.flags[slot]) break; // taken, asleep included
       p.setParticle(slot, 0, 0, 0, 0, 0, 0, 0, this.diskParcelMass);
       if (ring) this.respawnInRing(slot, holes[0], holes[1]);
       else this.respawnInAccretionStream(slot, heaviest);
@@ -1151,6 +1248,7 @@ export class PhysicsEngine {
    * the disk keeps its shape and nothing restarts.
    */
   resizeGas(target: number): void {
+    this.wakeGas();
     this.flushBulkDrift();
     const p = this.particles;
     const goal = Math.max(1, Math.min(p.capacity, Math.floor(target)));
@@ -1184,7 +1282,7 @@ export class PhysicsEngine {
       for (const i of gas) p.mass[i] *= total / (total + copied);
       for (let k = 0; k < add; k++) {
         const slot = p.acquireSlot(p.capacity);
-        if (p.flags[slot] & PARTICLE_FLAG_ALIVE) break;
+        if (p.flags[slot]) break; // taken, asleep included
         this.copyAlongOrbit(gas[k % n], slot);
       }
     }
@@ -1195,28 +1293,11 @@ export class PhysicsEngine {
   private copyAlongOrbit(from: number, slot: number): void {
     const p = this.particles;
     const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
-    const c = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, nx: 0, ny: 1, nz: 0 };
-    let owner: MassiveBody | null = null;
-    let pull = 0;
-    for (const h of holes) {
-      const d2 = (p.posX[from] - h.posX) ** 2 + (p.posY[from] - h.posY) ** 2 + (p.posZ[from] - h.posZ) ** 2;
-      if (h.mass / d2 > pull) { pull = h.mass / d2; owner = h; }
-    }
     // Gas outside every Hill sphere orbits the pair, not one hole.
-    const own = owner !== null && holes.every((h) => h === owner ||
-      Math.hypot(p.posX[from] - owner!.posX, p.posY[from] - owner!.posY, p.posZ[from] - owner!.posZ)
-        < 0.5 * Math.hypot(h.posX - owner!.posX, h.posY - owner!.posY, h.posZ - owner!.posZ));
-    if (own && owner) {
-      Object.assign(c, { x: owner.posX, y: owner.posY, z: owner.posZ, vx: owner.velX, vy: owner.velY,
-        vz: owner.velZ, nx: owner.diskNormalX, ny: owner.diskNormalY, nz: owner.diskNormalZ });
-    } else {
-      const M = holes.reduce((sum, h) => sum + h.mass, 0);
-      for (const h of holes) {
-        const w = h.mass / M;
-        c.x += w * h.posX; c.y += w * h.posY; c.z += w * h.posZ;
-        c.vx += w * h.velX; c.vy += w * h.velY; c.vz += w * h.velZ;
-      }
-    }
+    const j = hillOwner(holes, p.posX[from], p.posY[from], p.posZ[from]);
+    const frame = j < 0 ? barycentre(holes) : holes[j];
+    const c = { x: frame.posX, y: frame.posY, z: frame.posZ, vx: frame.velX, vy: frame.velY, vz: frame.velZ,
+      nx: j < 0 ? 0 : holes[j].diskNormalX, ny: j < 0 ? 1 : holes[j].diskNormalY, nz: j < 0 ? 0 : holes[j].diskNormalZ };
     const angle = this.rng() * 2 * Math.PI;
     const cos = Math.cos(angle), sin = Math.sin(angle);
     const turn = (x: number, y: number, z: number): [number, number, number] => {
@@ -1443,7 +1524,7 @@ export class PhysicsEngine {
         // Pool recycling can suggest a live slot. Never erase its mass.
         const near = p.acquireSlot(p.capacity);
         const far = sides.length === 2 ? p.acquireSlot(p.capacity) : -1;
-        if (near === far || (p.flags[near] | (far < 0 ? 0 : p.flags[far])) & PARTICLE_FLAG_ALIVE) break;
+        if (near === far || p.flags[near] || (far >= 0 && p.flags[far])) break;
         // Frozen-in release (Stone, Sari & Loeb 2013): a torn-off parcel keeps the
         // velocity of the star, so the energy spread and the stream come from
         // gravity alone. Before breakup, shed pairs at the tips. At disruption
@@ -1508,6 +1589,7 @@ export class PhysicsEngine {
   applyImpulse(params: ImpulseParams): number {
     // The gas on the graphics card takes the same push (gasImpulse.law.test.ts).
     if (this.impulses.push({ ...params }) > 64) this.impulses.shift();
+    this.wakeGas();
     this.flushBulkDrift();
     const p = this.particles;
     const count = p.count;
@@ -1639,6 +1721,8 @@ export class PhysicsEngine {
   /** Move to the frame where the holes' common centre rests. Physics is unchanged. */
   recentre(): void {
     this.flushBulkDrift();
+    // Sleeping gas is placed against the holes' old motion: give it back before that changes.
+    this.wakeGas();
     let holes = 0, mass = 0, vx = 0, vy = 0, vz = 0;
     for (const b of this.bodies) {
       if (!b.active || b.kind !== 'black_hole') continue;
@@ -1825,7 +1909,7 @@ export class PhysicsEngine {
 
     const p = this.particles;
     for (let i = 0; i < p.count; i++) {
-      if ((p.flags[i] & PARTICLE_FLAG_ALIVE) === 0) continue;
+      if (!p.flags[i]) continue;
       const pm = p.mass[i];
       mx += pm * p.velX[i];
       my += pm * p.velY[i];

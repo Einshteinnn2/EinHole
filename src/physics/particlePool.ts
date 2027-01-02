@@ -2,6 +2,8 @@ import { MAX_PARTICLES } from './types.ts';
 
 export const PARTICLE_FLAG_ALIVE = 1;
 export const PARTICLE_FLAG_TIDAL = 2;
+/** Without ALIVE: a parcel that the graphics card carries; the engine keeps its slot and does not step it. */
+export const PARTICLE_FLAG_ASLEEP = 4;
 
 /**
  * Flat Structure-of-Arrays (SoA) particle pool for zero-allocation physics ticks.
@@ -97,8 +99,8 @@ export class ParticlePool {
     mass: number,
     flags: number = PARTICLE_FLAG_ALIVE
   ): void {
-    const wasAlive = (this.flags[index] & PARTICLE_FLAG_ALIVE) !== 0;
-    const isAlive = (flags & PARTICLE_FLAG_ALIVE) !== 0;
+    const wasAlive = this.flags[index] !== 0;
+    const isAlive = flags !== 0;
 
     this.posX[index] = px;
     this.posY[index] = py;
@@ -137,7 +139,7 @@ export class ParticlePool {
       this.aliveCount--;
       if (index < this.firstDead) this.firstDead = index;
       // Physics and drawing walk `count` slots: leave no dead tail.
-      while (this.count > 0 && !(this.flags[this.count - 1] & PARTICLE_FLAG_ALIVE)) this.count--;
+      while (this.count > 0 && !this.flags[this.count - 1]) this.count--;
     }
   }
 
@@ -149,7 +151,7 @@ export class ParticlePool {
     const flags = this.flags;
     const used = Math.min(this.count, limit);
     for (let i = this.firstDead; i < used; i++) {
-      if ((flags[i] & PARTICLE_FLAG_ALIVE) === 0) {
+      if (!flags[i]) {
         this.firstDead = i + 1;
         return i;
       }
