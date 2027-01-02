@@ -121,7 +121,7 @@ uniform vec4 uBhPosRs[4];         // xyz = world position, w = Schwarzschild rad
 uniform vec4 uBhDiskNormalSpin[4]; // xyz = unit normal, w = visual spin (-1..1)
 uniform vec4 uBhDiskParams[4];    // x = rInner, y = rOuter, z = baseTemp(K), w = flareEnergy
 
-uniform float uDiskThickness;
+uniform vec4 uDiskThickness; // one per hole: its gas temperature sets its height
 uniform float uDiskTempScale;
 uniform float uDiskDensity;
 uniform float uDopplerStrength;
@@ -283,11 +283,11 @@ void sampleAccretionDisk(
   float h0 = dot(rel, normal);
   float dh = dot(segment, normal);
   float nearPlane = abs(h0 + 0.5 * dh) - 0.5 * abs(dh);
-  if (nearPlane > rs * 0.85 * uDiskThickness || disk.y <= disk.x) return;
+  if (nearPlane > rs * 0.85 * uDiskThickness[bhIdx] || disk.y <= disk.x) return;
 
   float t = abs(dh) > 1e-5 ? clamp(-h0 / dh, 0.0, 1.0) : 0.5;
   float radial = smoothstep(disk.x, disk.y, length(rel + segment * t));
-  float H = rs * (0.215 + 0.635 * radial) * uDiskThickness;
+  float H = rs * (0.215 + 0.635 * radial) * uDiskThickness[bhIdx];
   if (nearPlane >= H) return;
   float x0 = clamp(h0 / H, -1.0, 1.0);
   float x1 = clamp((h0 + dh) / H, -1.0, 1.0);
@@ -632,7 +632,7 @@ void main() {
       float stepSize = 0.05 * rs + 0.13 * (d - rs);
       if (d < 1.35 * outer) {
         float height = abs(dot(rel, uBhDiskNormalSpin[i].xyz));
-        float gap = max(height - 0.85 * rs * uDiskThickness, d - outer * 1.1);
+        float gap = max(height - 0.85 * rs * uDiskThickness[i], d - outer * 1.1);
         stepSize = min(stepSize, 0.38 * rs + max(gap, 0.0) * 0.7);
       }
       hStep = min(hStep, stepSize);

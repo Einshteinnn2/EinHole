@@ -25,6 +25,9 @@ export interface MassiveBody {
   /** Inner and outer accretion disk radii in multiples of R_s */
   diskInnerMul: number;
   diskOuterMul: number;
+  /** This hole's own disk settings; without them the disk takes the scene's. */
+  diskTemperature?: number;
+  viscosity?: number;
   /** Visual spin parameter (-1..1) for disk differential shear direction/speed */
   spin: number;
   /** Rotation of a merger remnant: the orbital angular momentum that the shed gas did not take. */

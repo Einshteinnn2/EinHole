@@ -41,7 +41,7 @@ export function gasForces(engine: PhysicsEngine, denser = 1): { holes: GasHole[]
       x: b.posX + lag * b.velX, y: b.posY + lag * b.velY, z: b.posZ + lag * b.velZ,
       vx: b.velX, vy: b.velY, vz: b.velZ, mass: b.mass * engine.config.G,
     };
-    if (b.kind === 'black_hole') holes.push({ ...state, rs: b.radius, disk: diskOf(b) });
+    if (b.kind === 'black_hole') holes.push({ ...state, rs: b.radius, disk: diskOf(b), viscosity: b.viscosity });
     else solids.push({ ...state, radius: b.radius });
   }
   const model = {

@@ -1,6 +1,7 @@
 import type { PhysicsEngine } from '../physics/engine.ts';
 import { mainSequenceTemperature } from '../physics/mainSequence.ts';
 import { TimeRate } from './time-rate';
+import { objectShown, setHoleSetting, syncObjectPanel } from './objectPanel.ts';
 import { SCENE_RADIUS, type BodyKind, type ImpulseMode, type MassiveBody } from '../physics/types.ts';
 import type { RelativisticRenderer } from '../render/pipeline.ts';
 import type { ScenePresetId } from '../scenes/presets.ts';
@@ -200,6 +201,10 @@ export class HudController {
     this.q('#btn-defaults').addEventListener('click', () => {
       for (const [body, [mass, colorTemp]] of this.editedMasses) if (body.active) Object.assign(body, { mass, colorTemp });
       this.editedMasses.clear();
+      for (const body of this.engine.bodies) {
+        delete body.diskTemperature;
+        delete body.viscosity;
+      }
       this.cb.onResetSettings();
       this.sound.setVolume(DEFAULT_VOLUME);
       (this.q('#ctl-camspeed') as HTMLInputElement).value = String(DEFAULT_CAMERA_SPEED);
@@ -222,8 +227,7 @@ export class HudController {
       this.settings.getState().change({ speed: v });
     });
     bindRange('#ctl-mass', '#val-mass', (v) => v.toFixed(4), (v) => {
-      const target = this.selectedBody?.active ? this.selectedBody
-        : this.engine.bodies.find((b) => b.active && b.kind === 'black_hole');
+      const target = objectShown(this.engine, this.selectedBody);
       if (target) {
         if (!this.editedMasses.has(target)) this.editedMasses.set(target, [target.mass, target.colorTemp]);
         target.mass = v;
@@ -238,14 +242,14 @@ export class HudController {
       this.settings.getState().change({ render: { diskDensity: v } });
     });
     bindRange('#ctl-visc', '#val-visc', (v) => v.toFixed(2), (v) => {
-      this.settings.getState().change({ physics: { viscosityAlpha: v } });
+      if (setHoleSetting(this.engine, this.selectedBody, 'viscosity', v)) this.settings.getState().change({ physics: { viscosityAlpha: v } });
     });
     bindRange('#ctl-pcount', '#val-pcount', (v) => Math.round(v).toLocaleString('uk-UA'), () => {});
     this.q('#ctl-pcount').addEventListener('change', (e) => {
       this.cb.onParticleCountChange(Math.round(Number((e.target as HTMLInputElement).value)));
     });
     bindRange('#ctl-temp', '#val-temp', (v) => `${Math.round(v * 100)}%`, (v) => {
-      this.settings.getState().change({ render: { diskTemperature: v } });
+      if (setHoleSetting(this.engine, this.selectedBody, 'diskTemperature', v)) this.settings.getState().change({ render: { diskTemperature: v } });
     });
     bindRange('#ctl-doppler', '#val-doppler', (v) => `${Math.round(v * 100)}%`, (v) => {
       this.settings.getState().change({ render: { dopplerStrength: v } });
@@ -486,22 +490,12 @@ export class HudController {
 
   private syncMatterControls(): void {
     const hole = this.engine.bodies.find((b) => b.active && b.kind === 'black_hole');
-    const body = this.selectedBody?.active ? this.selectedBody : hole;
-    const mass = this.q('#ctl-mass') as HTMLInputElement;
-    const stellar = body && body.kind !== 'black_hole';
-    const massLabel = stellar ? 'Маса вибраного тіла' : 'Маса чорної діри';
-    this.q('#mass-label').textContent = massLabel;
-    mass.setAttribute('aria-label', massLabel);
-    mass.min = stellar ? '0.01' : '5';
-    mass.step = stellar ? '0.01' : '0.5';
-    mass.value = String(body?.mass ?? 5);
-    this.q('#val-mass').textContent = body?.mass.toFixed(4) ?? '—';
-    this.paintRanges();
-    this.lock('mass', !body);
-    this.q('#gas-title').textContent = hole ? 'Чорна діра й диск' : 'Самогравітація газу';
-    for (const id of ['density', 'temp', 'visc', 'doppler', 'feed', 'tidal', 'pw', 'gw']) {
+    const scene = { temperature: this.renderer.settings.diskTemperature, viscosity: this.engine.config.viscosityAlpha };
+    syncObjectPanel((sel) => this.q(sel), objectShown(this.engine, this.selectedBody), scene, (id, locked) => this.lock(id, locked));
+    for (const id of ['density', 'doppler', 'feed', 'tidal', 'pw', 'gw']) {
       this.lock(id, !hole);
     }
+    this.paintRanges();
   }
 
   /** A setting the scene cannot use stays in its place, off, and says why. */
@@ -524,7 +518,6 @@ export class HudController {
     set('pcount', this.engine.targetParticleCount, this.engine.targetParticleCount.toLocaleString('uk-UA'));
     set('detail', r.detail, percent(r.detail));
     set('density', r.diskDensity, `${r.diskDensity.toFixed(2)}×`);
-    set('temp', r.diskTemperature, percent(r.diskTemperature));
     set('doppler', r.dopplerStrength, percent(r.dopplerStrength));
     set('bloom', r.glareShare, r.glareShare.toFixed(2));
     set('nebula', r.nebulaBrightness, r.nebulaBrightness.toFixed(2));
@@ -533,9 +526,9 @@ export class HudController {
     (this.q('#ctl-pw') as HTMLInputElement).checked = c.usePaczynskiWiita;
     (this.q('#ctl-tidal') as HTMLInputElement).checked = c.enableTidalDisruption;
     (this.q('#ctl-drs') as HTMLInputElement).checked = r.drsEnabled;
-    set('visc', c.viscosityAlpha, c.viscosityAlpha.toFixed(2));
     (this.q('#ctl-feed') as HTMLInputElement).checked = c.enableAccretionFeed;
     (this.q('#ctl-gw') as HTMLInputElement).checked = c.enableGravitationalWaves;
+    this.syncMatterControls();
     this.renderSpeed();
   }
 

@@ -103,11 +103,23 @@ export function hudMarkup(r: RelativisticRenderer['settings'], p: PhysicsEngine[
         </div>
         <div class="panel-body">
           <div class="control-group" data-basic>
-            <div class="section-title" id="gas-title">Чорна діра й диск</div>
+            <div class="section-title" id="object-title">Обʼєкт не вибрано</div>
             <div class="control-row" title="Маса задає тяжіння та горизонт Rₛ = 2GM/c²">
-              <div class="control-row-head"><span id="mass-label">Маса чорної діри</span><span class="readout"><span class="control-val" id="val-mass">25.0</span> <i>од.</i></span></div>
+              <div class="control-row-head"><span>Маса</span><span class="readout"><span class="control-val" id="val-mass">25.0</span> <i>од.</i></span></div>
               <input type="range" id="ctl-mass" min="5" max="60" step="0.5" value="25" />
             </div>
+            <div class="control-row" title="Спектр Планка; товщина диска H ∝ √T">
+              <div class="control-row-head"><span>Температура диска</span><span class="control-val" id="val-temp">${Math.round(r.diskTemperature * 100)}%</span></div>
+              <input type="range" id="ctl-temp" min="0.5" max="2" step="0.05" value="${r.diskTemperature}" />
+            </div>
+            <div class="control-row" title="α Шакури–Сюняєва: газ дрейфує всередину зі швидкістю 1.5α(H/r)²v">
+              <div class="control-row-head"><span>Вʼязкість α (акреція)</span><span class="control-val" id="val-visc">${p.viscosityAlpha.toFixed(2)}</span></div>
+              <input type="range" id="ctl-visc" min="0" max="1" step="0.05" value="${p.viscosityAlpha}" />
+            </div>
+          </div>
+
+          <div class="control-group" data-basic>
+            <div class="section-title">Уся сцена</div>
             <div class="control-row" title="Скільки частинок газу й уламків рахувати; сцена не перезапускається">
               <div class="control-row-head"><span>Мікрообʼєкти</span><span class="readout"><span class="control-val" id="val-pcount">${DEFAULT_PARTICLE_COUNT.toLocaleString('uk-UA')}</span> <i>шт.</i></span></div>
               <input type="range" id="ctl-pcount" min="2000" max="${MAX_PARTICLES}" step="1000" value="${DEFAULT_PARTICLE_COUNT}" />
@@ -117,16 +129,8 @@ export function hudMarkup(r: RelativisticRenderer['settings'], p: PhysicsEngine[
               <input type="range" id="ctl-detail" min="0.5" max="1.5" step="0.1" value="${r.detail}" />
             </div>
             <div class="control-row" title="Маса газу: самогравітація та оптична товща диска">
-              <div class="control-row-head"><span>Маса диска</span><span class="control-val" id="val-density">${r.diskDensity.toFixed(2)}×</span></div>
+              <div class="control-row-head"><span>Маса газу</span><span class="control-val" id="val-density">${r.diskDensity.toFixed(2)}×</span></div>
               <input type="range" id="ctl-density" min="0.2" max="2.5" step="0.05" value="${r.diskDensity}" />
-            </div>
-            <div class="control-row" title="Спектр Планка; товщина диска H ∝ √T">
-              <div class="control-row-head"><span>Температура диска</span><span class="control-val" id="val-temp">${Math.round(r.diskTemperature * 100)}%</span></div>
-              <input type="range" id="ctl-temp" min="0.5" max="2" step="0.05" value="${r.diskTemperature}" />
-            </div>
-            <div class="control-row" title="α Шакури–Сюняєва: газ дрейфує всередину зі швидкістю 1.5α(H/r)²v">
-              <div class="control-row-head"><span>Вʼязкість α (акреція)</span><span class="control-val" id="val-visc">${p.viscosityAlpha.toFixed(2)}</span></div>
-              <input type="range" id="ctl-visc" min="0" max="1" step="0.05" value="${p.viscosityAlpha}" />
             </div>
             <label class="toggle-row" title="Припливна сила рве зорі й планети на газ (плазму)">
               <span>Розрив тіл на плазму</span>
