@@ -4,9 +4,10 @@
  *      mass is the old mass plus the disk of the new hole, at the same number of parcels.
  * Source: https://arxiv.org/abs/1012.1885 (Price 2012: each particle carries its mass)
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PhysicsEngine } from '../../physics/engine.ts';
 import { addDiskAround, loadScenePreset } from '../../scenes/presets.ts';
+import { GpuGas } from './gpuGas.ts';
 import { carryGas, GAS_STRIDE as S, seedGas } from './seed.ts';
 
 const random = () => 0.5;
@@ -28,7 +29,8 @@ function thirdHole(count = 8_000) {
   }
   const first = engine.bodies[0];
   const hole = engine.addBody({ ...first, name: 'third', mass: 4, posX: 60, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 2 })!;
-  addDiskAround(engine, hole, Math.random);
+  let n = 1;
+  addDiskAround(engine, hole, () => (n = (n * 48271) % 2147483647) / 2147483647);
   const velocity = [hole.velX, hole.velY, hole.velZ];
   engine.recentre();
   const boost = [velocity[0] - hole.velX, velocity[1] - hole.velY, velocity[2] - hole.velZ];
@@ -86,5 +88,62 @@ describe('card gas carried over a new hole', () => {
     expect(alive).toBeGreaterThan(4_000);
     expect(alive).toBeLessThan(card.length / S);
     for (let i = 0; i < data.length; i += S) if (!data[i + 3]) expect(drained.has(data[i + 7])).toBe(true);
+  });
+
+  it('the new disk is placed where its hole was when the card gas stopped', () => {
+    const now = thirdHole(), then = thirdHole();
+    const a = carryGas(now.engine, now.card, now.thermal, 1, random).data;
+    const b = carryGas(then.engine, then.card, then.thermal, 1, random, 0.5).data;
+    let moved = 0;
+    for (let i = 0; i < a.length; i += S) {
+      if (!a[i + 3] || a[i + 1] >= 99) continue;
+      moved++;
+      expect(b[i] - a[i]).toBeCloseTo(-0.5 * now.hole.velX, 3);
+      expect(b[i + 2] - a[i + 2]).toBeCloseTo(-0.5 * now.hole.velZ, 3);
+    }
+    expect(moved).toBeGreaterThan(0);
+  });
+
+  it('thinning keeps the mass of weighing gas and of test gas apart', () => {
+    const { engine, card, thermal } = thirdHole();
+    card[7] = -0.5;
+    const { data } = carryGas(engine, card, thermal, 1, random);
+    expect(masses(data, -1)).toBeCloseTo(-0.5, 6);
+  });
+
+  it('old captures are not taken from the disk of the new hole', () => {
+    const { engine, card, thermal, hole } = thirdHole();
+    const added = [...engine.thrown.slots].reduce((sum, i) => sum + engine.particles.mass[i], 0);
+    const old = masses(card, 1);
+    engine.cardGas = true;
+    engine.step(1 / 120);
+    engine.gasFell(hole.id, added, added, 0, 0, 0);
+    const { data } = carryGas(engine, card, thermal, 1, random);
+    expect(masses(data, 1) / (old + added)).toBeCloseTo(1, 3);
+  });
+
+  it('two count readbacks never map the same buffer at once', async () => {
+    let mapped = false, clashes = 0;
+    const noop = () => {};
+    const pipeline = async () => ({ getBindGroupLayout: noop });
+    const device = {
+      createBuffer: () => ({
+        destroy: noop, unmap: () => { mapped = false; }, getMappedRange: () => new ArrayBuffer(4096),
+        mapAsync: async () => { if (mapped) clashes++; mapped = true; },
+      }),
+      createBindGroup: noop, createShaderModule: noop, createComputePipelineAsync: pipeline, createRenderPipelineAsync: pipeline,
+      createCommandEncoder: () => ({ copyBufferToBuffer: noop, clearBuffer: noop, finish: noop }),
+      addEventListener: noop, lost: new Promise(noop), queue: { submit: noop, writeBuffer: noop },
+    };
+    vi.stubGlobal('GPUBufferUsage', {});
+    vi.stubGlobal('GPUMapMode', {});
+    vi.stubGlobal('navigator', { gpu: {
+      requestAdapter: async () => ({ requestDevice: async () => device }),
+      getPreferredCanvasFormat: () => 'bgra8unorm',
+    } });
+    const gas = (await GpuGas.create())!;
+    await Promise.all([gas.settle(), gas.settle()]);
+    vi.unstubAllGlobals();
+    expect(clashes).toBe(0);
   });
 });

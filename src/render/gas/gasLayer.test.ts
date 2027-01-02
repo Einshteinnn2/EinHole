@@ -210,6 +210,33 @@ describe('what the gas layer hands the graphics card', () => {
     expect(advanced).toBeGreaterThan(0.49);
   });
 
+  it('each catch-up step gets the bodies where they were at its end', async () => {
+    const { gas, layer, engine } = await thrown();
+    layer.frame(engine, {} as never, []);
+    for (let k = 0; k < 60; k++) engine.step(1 / 120);
+    await done();
+    gas.step.mockClear();
+    layer.frame(engine, {} as never, []);
+    const hole = engine.bodies.find((b) => b.name === 'third')!;
+    const z = gas.step.mock.calls.map((call) => (call[0] as GasHole[]).find((h) => h.id === hole.id)!.z);
+    expect(z.length).toBeGreaterThan(2);
+    const now = hole.posZ + engine.frameLag * hole.velZ;
+    let left = gas.step.mock.calls.reduce((sum, call) => sum + (call[1] as number), 0);
+    gas.step.mock.calls.forEach((call, i) => {
+      left -= call[1] as number;
+      expect(z[i]).toBeCloseTo(now - left * hole.velZ, 5);
+    });
+  });
+
+  it('counts from before recentre() reach the bodies in the new frame', async () => {
+    const { gas, layer, engine } = await thrown();
+    const fell = vi.spyOn(engine, 'gasFell');
+    const { vx, vy, vz } = engine.thrown;
+    gas.takeFallen.mockReturnValueOnce([{ id: 1, mass: 2, weighed: 2, px: 10, py: 0, pz: 10 }] as never);
+    layer.frame(engine, {} as never, []);
+    expect(fell).toHaveBeenCalledWith(1, 2, 2, 10 - 2 * vx, -2 * vy, 10 - 2 * vz);
+  });
+
   it('a push during the read reaches the card after it', async () => {
     const { gas, layer, engine } = await thrown();
     const impulse = vi.fn();

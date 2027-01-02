@@ -177,9 +177,12 @@ export class GasLayer {
     }
     this.canvas.style.display = 'block';
     const { holes: states, solids, model } = gasForces(engine, engine.gasScale / this.seededScale);
-    const advance = (dt: number) => {
+    /** Step the gas by dt, to the moment `ago` before the drawn time. */
+    const advance = (dt: number, ago = 0) => {
       for (const push of pushes.splice(0)) gas.impulse(push);
-      gas.step(states, dt, model, solids);
+      const then = <T extends GasHole | GasBody>(b: T): T =>
+        (ago ? { ...b, x: b.x - ago * b.vx, y: b.y - ago * b.vy, z: b.z - ago * b.vz } : b);
+      gas.step(states.map(then), dt, model, solids.map(then));
       gas.render(view, drawnHoles);
     };
     if (this.speed !== 'known') {
@@ -195,19 +198,25 @@ export class GasLayer {
     this.live = true;
     const denser = (this.denser = engine.gasScale / this.seededScale);
     for (const f of gas.takeFallen()) {
-      engine.gasFell(f.id, f.mass * denser, f.weighed * denser, f.px * denser, f.py * denser, f.pz * denser);
+      // Counted before a recentre(): the same boost as the bodies took.
+      const { vx, vy, vz } = engine.thrown;
+      engine.gasFell(f.id, f.mass * denser, f.weighed * denser,
+        (f.px - f.weighed * vx) * denser, (f.py - f.weighed * vy) * denser, (f.pz - f.weighed * vz) * denser);
     }
     for (const f of gas.takePush()) engine.gasPush(f.id, f.px * denser, f.py * denser, f.pz * denser);
     const ring = gas.takeRing();
     if (ring) engine.gasRing(ring.id, ring.flux * denser);
     const back = this.carried?.card;
     if (back) {
-      const { data, thermal } = carryGas(engine, back.data, back.thermal, denser, Math.random);
+      // The scene ran on while the card answered: the gas catches up, a second at most.
+      const wait = Math.min(1, time - this.simTime);
+      const { data, thermal } = carryGas(engine, back.data, back.thermal, denser, Math.random, wait);
       gas.load(data, thermal);
       holes.forEach((h) => this.seeded.add(h));
       this.carried = null;
-      // The scene ran on while the card answered: the gas catches up, a second at most.
-      for (let i = 0; i < 4 && time - this.simTime > 0.2; i++, this.simTime += 0.2) advance(0.2);
+      for (this.simTime = time - wait; time - this.simTime > 0.2; this.simTime += 0.2) {
+        advance(0.2, time - this.simTime - 0.2);
+      }
     }
     if (this.carried) {
       // Drawn but not stepped while it is read: the step after the load covers the wait.

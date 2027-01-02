@@ -26,7 +26,7 @@ function diskParcels(engine: PhysicsEngine): number[] {
  * the same.
  */
 function spread(engine: PhysicsEngine, parents: readonly number[], out: Float32Array, at: number, count: number,
-  random: () => number): void {
+  random: () => number, back = 0): void {
   const p = engine.particles;
   const holes = engine.bodies.filter((b) => b.active && b.kind === 'black_hole');
   if (!parents.length || !holes.length) return;
@@ -47,9 +47,9 @@ function spread(engine: PhysicsEngine, parents: readonly number[], out: Float32A
     const c = Math.cos(angle), s = Math.sin(angle);
     // Rotation in the orbital plane: r and v are both normal to n.
     out.set([
-      owner.posX + c * rx + s * (ny * rz - nz * ry),
-      owner.posY + c * ry + s * (nz * rx - nx * rz),
-      owner.posZ + c * rz + s * (nx * ry - ny * rx),
+      owner.posX - back * owner.velX + c * rx + s * (ny * rz - nz * ry),
+      owner.posY - back * owner.velY + c * ry + s * (nz * rx - nx * rz),
+      owner.posZ - back * owner.velZ + c * rz + s * (nx * ry - ny * rx),
       1,
       owner.velX + c * vx + s * (ny * vz - nz * vy),
       owner.velY + c * vy + s * (nz * vx - nx * vz),
@@ -70,10 +70,11 @@ export function seedGas(engine: PhysicsEngine, count: number, random: () => numb
 /**
  * The card's parcels after a hole was thrown in (engine.thrown): the gas stays where the card has
  * it, takes the boost of recentre(), and makes room for the disk of the new hole. `denser` is the
- * factor by which the card already scales every mass (the gas slider).
+ * factor by which the card already scales every mass (the gas slider). The card's gas stopped
+ * `wait` seconds of scene time ago: the new disk is placed at that moment too.
  */
 export function carryGas(engine: PhysicsEngine, card: Float32Array, thermal: Float32Array, denser: number,
-  random: () => number): { data: Float32Array<ArrayBuffer>; thermal: Float32Array<ArrayBuffer> } {
+  random: () => number, wait = 0): { data: Float32Array<ArrayBuffer>; thermal: Float32Array<ArrayBuffer> } {
   const count = card.length / GAS_STRIDE;
   const parents = diskParcels(engine);
   const young = parents.filter((i) => engine.thrown.slots.has(i));
@@ -88,7 +89,12 @@ export function carryGas(engine: PhysicsEngine, card: Float32Array, thermal: Flo
   }
   // Too many: every n-th old parcel goes, and the others take its mass (weighing and test gas apart).
   const keep = Math.min(live.length, count - children);
-  const survivors = live.filter((_, j) => Math.floor(((j + 1) * keep) / live.length) > Math.floor((j * keep) / live.length));
+  // Each sign keeps its own share and at least one parcel, so that neither mass is lost.
+  const thin = (from: number[], to: number) =>
+    from.filter((_, j) => Math.floor(((j + 1) * to) / from.length) > Math.floor((j * to) / from.length));
+  const test = live.filter((k) => card[k * GAS_STRIDE + 7] < 0);
+  const tests = test.length && Math.max(1, Math.round((keep * test.length) / live.length));
+  const survivors = [...thin(live.filter((k) => !(card[k * GAS_STRIDE + 7] < 0)), keep - tests), ...thin(test, tests)];
   const kept = [0, 0];
   for (const k of survivors) kept[+(card[k * GAS_STRIDE + 7] < 0)] += card[k * GAS_STRIDE + 7];
   const data = new Float32Array(count * GAS_STRIDE), heat = new Float32Array(count * 4);
@@ -106,7 +112,7 @@ export function carryGas(engine: PhysicsEngine, card: Float32Array, thermal: Flo
   for (let k = 0; k < count && free < count; k++) {
     if (!card[k * GAS_STRIDE + 3]) data.set(card.subarray(k * GAS_STRIDE, (k + 1) * GAS_STRIDE), free++ * GAS_STRIDE);
   }
-  spread(engine, young, data, survivors.length, children, random);
+  spread(engine, young, data, survivors.length, children, random, wait);
   // Parents get a child more or less than their share: the new disk keeps its exact mass.
   let want = 0, got = 0;
   for (const i of young) want += engine.particles.mass[i];

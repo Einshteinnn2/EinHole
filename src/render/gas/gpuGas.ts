@@ -296,12 +296,16 @@ export class GpuGas {
   }
 
   /** Bring back every count still on the card, before a load() voids them. No step meanwhile. */
-  async settle(): Promise<void> {
-    await this.returning;
-    const encoder = this.device.createCommandEncoder();
-    this.copyCounts(encoder);
-    this.device.queue.submit([encoder.finish()]);
-    await (this.returning = this.bringBack(this.holePlaces.ids(), this.solidPlaces.ids(), this.loads, null));
+  settle(): Promise<void> {
+    // Chained at once: a second call waits for the map of the first, and no step reads meanwhile.
+    const before = this.returning;
+    this.reading = true;
+    return (this.returning = before.then(() => {
+      const encoder = this.device.createCommandEncoder();
+      this.copyCounts(encoder);
+      this.device.queue.submit([encoder.finish()]);
+      return this.bringBack(this.holePlaces.ids(), this.solidPlaces.ids(), this.loads, null);
+    }));
   }
 
   private async bringBack(holes: readonly number[], solids: readonly number[], loads: number, lone: number | null): Promise<void> {

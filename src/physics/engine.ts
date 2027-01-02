@@ -793,7 +793,7 @@ export class PhysicsEngine {
 
   /** Give the sleeping gas back to the engine. */
   wakeGas(): void {
-    this.slept.wake(this.bodies, this.particles);
+    this.slept.wake(this.bodies, this.particles, this.thrown.slots);
   }
 
   /** Momentum that the card's gas gave a body: the opposite of what the body gave the gas. */

@@ -52,7 +52,7 @@ export class SleptGas {
    * Give the gas back: gas inside a hole's region moves with that hole, the rest with the common
    * centre. The mass that the bodies took leaves with the parcels nearest to a body.
    */
-  wake(bodies: readonly MassiveBody[], p: ParticlePool): boolean {
+  wake(bodies: readonly MassiveBody[], p: ParticlePool, spare?: ReadonlySet<number>): boolean {
     const slept = this.held;
     if (!slept) return false;
     this.held = null;
@@ -74,7 +74,8 @@ export class SleptGas {
       p.velX[i] += to.velX - from.velX;
       p.velY[i] += to.velY - from.velY;
       p.velZ[i] += to.velZ - from.velZ;
-      if (this.taken > 0 && p.donor[i] !== SUPPLIED_GAS) {
+      // A disk thrown in since is not yet on the card: the card took nothing from it.
+      if (this.taken > 0 && p.donor[i] !== SUPPLIED_GAS && !spare?.has(i)) {
         const near = Math.min(...takers.map((b) =>
           Math.hypot(p.posX[i] - b.posX, p.posY[i] - b.posY, p.posZ[i] - b.posZ)));
         weighing.push({ i, near });
