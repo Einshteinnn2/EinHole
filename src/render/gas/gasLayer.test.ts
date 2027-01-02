@@ -38,6 +38,18 @@ describe('what the gas layer hands the graphics card', () => {
     vi.restoreAllMocks();
   });
 
+  it('a card that fails gives the sleeping CPU parcels back in the same frame', async () => {
+    const { gas, layer, engine, measured } = await start(2_000);
+    loadScenePreset(engine, 'binary', 2_000);
+    await measured();
+    expect(layer.frame(engine, {} as never, [])).toBe(true);
+    engine.step(1 / 120);
+    expect(engine.gasAsleep).toBe(true);
+    Object.assign(gas, { error: 'device lost' });
+    expect(layer.frame(engine, {} as never, [])).toBe(false);
+    expect(engine.gasAsleep).toBe(false);
+  });
+
   it('the parcel count is set once at the start, and a later lag changes nothing', async () => {
     const { gas, layer, engine, measured, wait } = await start(25_000, { per: 24 });
     await measured();
