@@ -7,6 +7,7 @@
  */
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
+import { FALLEN_INTS } from './gas/fallen.ts';
 import { CELLS, MOVE, PARAMS_BYTES } from './gas/gas.wgsl.ts';
 
 const GM = 16, RS = 1.28, OUTER = 8, N = 64;
@@ -23,7 +24,7 @@ async function swallow(feed: number, rs = RS, far = 100, gone = false): Promise<
     // WebGPU needs a secure page; this one is served from memory.
     await page.route('http://localhost/law', (route) => route.fulfill({ contentType: 'text/html', body: '' }));
     await page.goto('http://localhost/law');
-    return await page.evaluate(async ({ code, bytes, cells, feed, GM, RS, OUTER, N, far, gone }) => {
+    return await page.evaluate(async ({ code, bytes, cells, fallenBytes, feed, GM, RS, OUTER, N, far, gone }) => {
       const device = await (await navigator.gpu.requestAdapter())!.requestDevice();
       const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
       const params = new ArrayBuffer(bytes);
@@ -46,7 +47,7 @@ async function swallow(feed: number, rs = RS, far = 100, gone = false): Promise<
       const due = buffer(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
       if (gone) device.queue.writeBuffer(due, 0, new Int32Array([N]));
       // Where the shader counts the mass that falls in (gas/gasFall.law.test.ts).
-      const fallen = buffer(84, GPUBufferUsage.STORAGE);
+      const fallen = buffer(fallenBytes, GPUBufferUsage.STORAGE);
       const read = buffer(parcels.byteLength, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
       device.queue.writeBuffer(uniform, 0, params);
       device.queue.writeBuffer(store, 0, parcels);
@@ -62,7 +63,7 @@ async function swallow(feed: number, rs = RS, far = 100, gone = false): Promise<
       device.queue.submit([encoder.finish()]);
       await read.mapAsync(GPUMapMode.READ);
       return Array.from(new Float32Array(read.getMappedRange()));
-    }, { code: MOVE, bytes: PARAMS_BYTES, cells: CELLS, feed, GM, RS: rs, OUTER, N, far, gone });
+    }, { code: MOVE, bytes: PARAMS_BYTES, cells: CELLS, fallenBytes: FALLEN_INTS * 4, feed, GM, RS: rs, OUTER, N, far, gone });
   } finally {
     await browser.close();
   }

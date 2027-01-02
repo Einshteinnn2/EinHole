@@ -1,3 +1,4 @@
+import { FALLEN_INTS, SOLID_COUNTS } from './fallen.ts';
 import { tgpu } from 'typegpu';
 import { captureRadiusWgsl, compressionStepWgsl, coolingRateWgsl, diskEdgeWgsl, dragShareWgsl, gravityWgsl, orbitSpeedWgsl, pairPullWgsl } from '../../physics/laws.ts';
 import { DEFAULT_PHYSICS_CONFIG, DISK_ASPECT, MAX_MASSIVE_BODIES, PAIR_DISK_ASPECT, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
@@ -13,7 +14,7 @@ export const CELLS = GRID[0] * GRID[1] * GRID[2];
 /** Fixed-point scale of the atomic grid: 2^31 / SCALE parcel masses per node. */
 const SCALE = 8192;
 /** Size of the Params uniform: holes and settings, then MAX_MASSIVE_BODIES stars and planets. */
-export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 48;
+export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 48 + 4 * MAX_MASSIVE_BODIES;
 
 /** WGSL of the drag law, made from the function that the engine runs. */
 const LAWS = tgpu.resolve([dragShareWgsl, gravityWgsl, captureRadiusWgsl, diskEdgeWgsl, orbitSpeedWgsl]);
@@ -49,6 +50,7 @@ struct Params {
   G: f32,                     // gravity between the parcels; 0: none
   slots: vec4u,               // where each hole's fallen gas is counted; a hole keeps its place
   alphas: vec4f,              // α of each hole's disk
+  solidSlots: array<vec4u, ${MAX_MASSIVE_BODIES / 4}>, // where each star's or planet's gas is counted
 }
 fn nodeIndex(c: vec3i) -> u32 { return u32((c.x * GRID.y + c.y) * GRID.z + c.z); }
 fn inside(c: vec3i) -> bool { return all(c >= vec3i(0)) && all(c < GRID - 1); }
@@ -173,8 +175,9 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, mass: f32 }
 @group(0) @binding(1) var<storage, read_write> parcels: array<Parcel>;
 @group(0) @binding(2) var<uniform> params: Params;
 @group(0) @binding(3) var<storage, read_write> due: atomic<i32>; // parcels the donor returns this step
-// Per hole, since the last readback: all mass that fell in, the weighed part and its momentum, in units.
-@group(0) @binding(4) var<storage, read_write> fallen: array<atomic<i32>, 21>;
+// Since the last readback, in units (fallen.ts): per hole all mass that fell in, the weighed part and its
+// momentum; per star or planet the weighed mass that stayed on it and its momentum.
+@group(0) @binding(4) var<storage, read_write> fallen: array<atomic<i32>, ${FALLEN_INTS}>;
 // PCG hash (Jarzynski & Olano 2020), in [0, 1).
 fn random(n: u32) -> f32 {
   let s = n * 747796405u + 2891336453u;
@@ -268,7 +271,7 @@ fn ringGas(id: u32) -> Parcel {
   gas = (gas + warmth) * params.pressure;
   let h = params.dt / f32(params.substeps);
   var eater = 0u;
-  var landed = false;
+  var landed = -1;
   // The hole that took the parcel in this step, and its velocity then.
   var took = -1;
   var fell = vec3f(0.0);
@@ -294,7 +297,7 @@ fn ringGas(id: u32) -> Parcel {
       let radius2 = params.solidMotion[j].w * params.solidMotion[j].w;
       let r2 = dot(d, d);
       // A hole that already swallowed the parcel keeps it, as on the CPU.
-      if (r2 < radius2 && p.alive != 0.0) { p.alive = 0.0; landed = true; }
+      if (r2 < radius2 && p.alive != 0.0) { p.alive = 0.0; landed = i32(j); fell = p.vel; }
       let inv = inverseSqrt(max(r2, radius2) + params.soft);
       accel += params.solids[j].w * inv * inv * inv * d;
     }
@@ -340,6 +343,14 @@ fn ringGas(id: u32) -> Parcel {
       atomicAdd(&fallen[at + 4], i32(round(units * fell.z)));
     }
   }
+  if (landed >= 0 && p.mass > 0.0) {
+    let units = p.mass / params.unit;
+    let at = ${SOLID_COUNTS}u + params.solidSlots[landed / 4][landed % 4] * 4u;
+    atomicAdd(&fallen[at], i32(round(units)));
+    atomicAdd(&fallen[at + 1u], i32(round(units * fell.x)));
+    atomicAdd(&fallen[at + 2u], i32(round(units * fell.y)));
+    atomicAdd(&fallen[at + 3u], i32(round(units * fell.z)));
+  }
   // The jet's ring of a lone hole, 3 rs to 6 rs: mass times orbital speed, on the step read back.
   if (params.ring > 0.0 && params.holeCount == 1u && p.alive != 0.0) {
     let r = length(p.pos - params.holes[0].xyz);
@@ -350,7 +361,7 @@ fn ringGas(id: u32) -> Parcel {
     }
   }
   // Gas on a star or planet comes back at the donor's rate only, as on the CPU.
-  if (p.alive == 0.0 && !landed && params.feed > 0.0) {
+  if (p.alive == 0.0 && landed < 0 && params.feed > 0.0) {
     let mass = -abs(p.mass);
     if (ring) { p = ringGas(id.x); } else { p = supplied(id.x, eater); }
     p.mass = mass;
