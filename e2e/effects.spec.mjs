@@ -12,6 +12,7 @@ async function open(page, scene) {
     Math.random = () => (s = (s * 48271) % 2147483647) / 2147483647;
   });
   await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(1000); // no frame runs by itself: only run() and the lag test move time
   await page.goto('/');
   await page.clock.runFor(100);
   await page.evaluate((name) => document.querySelector(`[data-scene="${name}"]`).click(), scene);
@@ -55,6 +56,8 @@ function pixels(data, test, [x0, y0, x1, y1] = [0, 0, WIDTH, 300]) {
   return found;
 }
 const warmStar = (r, g, b) => r > 220 && g > 180 && b < 235 && r > b + 20;
+const blueStar = (r, g, b) => b > 220 && b > r + 20;
+const centre = (found) => [0, 1].map((k) => found.reduce((sum, p) => sum + p[k], 0) / found.length);
 const redGas = (r, g, b) => r > 130 && g < 140 && r > g + 50 && r > b + 50;
 // A jet is blue at low power and white at high power, the sky behind it is warm.
 const jetLight = (r, g, b) => b > 110 && b >= r && (b > r + 30 || b > 200);
@@ -70,10 +73,12 @@ test('1 gravity: weaker gravity lets the companion star fly away', async ({ page
   const before = pixels(await shot(page), warmStar).length;
   await set(page, 'ctl-g', 0.2);
   await run(page, 250);
-  const after = pixels(await shot(page), warmStar).length;
+  const picture = await shot(page);
+  const after = pixels(picture, warmStar).length;
   console.log('1', before, after);
   expect(before).toBeGreaterThan(100);
   expect(after).toBeLessThan(before / 5);
+  expect(pixels(picture, blueStar).length).toBeGreaterThan(100); // the picture is still there
 });
 
 test('2 orbit: a star added by one click stays in view and moves', async ({ page }) => {
@@ -81,28 +86,39 @@ test('2 orbit: a star added by one click stays in view and moves', async ({ page
   await set(page, 'ctl-timescale', 2);
   await set(page, 'ctl-pcount', 2000);
   await run(page, 150);
-  await press(page, '[data-create="star"]');
-  await page.mouse.click(360, 150);
   const star = async () => {
     const found = pixels(await shot(page), (r, g) => r > 200 && g > 170, [320, 60, 480, 240]);
-    const centre = [0, 1].map((k) => found.reduce((sum, p) => sum + p[k], 0) / found.length);
-    return { size: found.length, centre };
+    return { size: found.length, centre: centre(found) };
   };
+  const empty = (await star()).size; // what is there before the click is not the new star
+  await press(page, '[data-create="star"]');
+  await page.mouse.click(360, 150);
   await run(page, 150);
   const first = await star();
   await run(page, 900);
   const later = await star();
-  console.log('2', JSON.stringify([first, later]));
+  console.log('2', empty, JSON.stringify([first, later]));
   // A falling star goes straight at the hole: an orbiting one moves across that line.
-  expect(later.size).toBeGreaterThan(20);
+  expect(empty).toBeLessThan(10);
+  expect(later.size).toBeGreaterThan(40);
   expect(first.centre[1] - later.centre[1]).toBeGreaterThan(10);
 });
 
-test('3 stronger source: the gas stream from the light star to the heavy star is visible', async ({ page }) => {
+test('3 stronger source: gas of the light star reaches the heavy star', async ({ page }) => {
   await algol(page);
-  const gas = pixels(await shot(page), redGas).length;
-  console.log('3', gas);
-  expect(gas).toBeGreaterThan(600);
+  const picture = await shot(page);
+  // Algol: the orange star (0.7 suns) fills its lobe, the blue one (3.17 suns) takes the gas.
+  const light = centre(pixels(picture, warmStar));
+  const heavy = centre(pixels(picture, blueStar));
+  const gas = pixels(picture, redGas);
+  const apart = Math.hypot(heavy[0] - light[0], heavy[1] - light[1]);
+  const between = gas.filter(
+    ([x, y]) => Math.hypot(x - light[0], y - light[1]) + Math.hypot(x - heavy[0], y - heavy[1]) < 1.15 * apart,
+  );
+  const arrived = gas.filter(([x, y]) => Math.hypot(x - heavy[0], y - heavy[1]) < 0.4 * apart);
+  console.log('3', gas.length, between.length, arrived.length);
+  expect(between.length).toBeGreaterThan(500);
+  expect(arrived.length).toBeGreaterThan(40);
 });
 
 test('4 heating: colliding gas clouds glow white-blue', async ({ page }) => {
@@ -143,50 +159,61 @@ test('6 light: the black hole hides the sky behind it and stays black', async ({
   const sky = pixels(picture, (r, g, b) => Math.max(r, g, b) > 60).length;
   console.log('6', shadow, sky);
   expect(sky).toBeGreaterThan(20_000);
-  expect(shadow).toBeGreaterThan(150);
+  expect(shadow).toBeGreaterThan(300);
 });
 
-test('7 lag: after a minute without frames the scene goes on at the same speed with the same settings', async ({
-  page,
-}) => {
+test('7 lag: a minute without frames keeps the speed and the settings', async ({ page }) => {
   await open(page, 'algol');
   await set(page, 'ctl-timescale', 1);
-  await run(page, 100);
+  await run(page, 300); // the fly-in ends
+  await press(page, '[data-cam="static"]'); // only the scene moves now
+  await run(page, 30);
   const settings = () =>
     page.evaluate(() => [...document.querySelectorAll('input')].map((i) => `${i.id}=${i.value}:${i.checked}`));
   // The direction from one star to the other: a zoom of the camera does not change it.
   const direction = async () => {
     const picture = await shot(page);
-    const centre = (colour) => {
-      const found = pixels(picture, colour);
-      return [0, 1].map((k) => found.reduce((sum, p) => sum + p[k], 0) / found.length);
-    };
-    const [warm, blue] = [centre(warmStar), centre((r, g, b) => b > 220 && b > r + 20)];
+    const [warm, blue] = [centre(pixels(picture, warmStar)), centre(pixels(picture, blueStar))];
     return Math.atan2(warm[1] - blue[1], warm[0] - blue[0]);
   };
-  const turn = async () => {
+  const turn = async (during) => {
     const from = await direction();
+    await during();
     await run(page, 30);
     const angle = (await direction()) - from;
     return (Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle))) * 180) / Math.PI;
   };
   const before = await settings();
-  await turn(); // the camera still settles in the first half second
-  const calm = await turn();
-  await page.clock.fastForward(60_000);
-  const lagged = await turn();
+  const calm = await turn(async () => {});
+  const lagged = await turn(() => page.clock.fastForward(60_000));
   console.log('7', calm, lagged);
   expect(await settings()).toEqual(before);
   expect(calm).toBeGreaterThan(5);
-  expect(lagged).toBeLessThan(1.4 * calm);
+  expect(lagged).toBeGreaterThan(0.7 * calm);
+  expect(lagged).toBeLessThan(1.5 * calm);
 });
 
-test.describe('on a phone', () => {
-  test.use({ hasTouch: true, isMobile: true });
-  test('8 simplification: a weak device still shows the gas stream', async ({ page }) => {
+test.describe('on a sharp screen', () => {
+  test.use({ deviceScaleFactor: 2 });
+  test('8 simplification: half the detail keeps the gas and both stars', async ({ page }) => {
     await algol(page);
-    const gas = pixels(await shot(page), redGas).length;
-    console.log('8', gas);
-    expect(gas).toBeGreaterThan(600);
+    await press(page, '#btn-pause');
+    await run(page, 600); // the camera glides on after the pause: let it rest
+    const draw = async (detail) => {
+      await set(page, 'ctl-detail', detail);
+      await run(page, 2);
+      return shot(page);
+    };
+    const full = await draw(1);
+    const half = await draw(0.5);
+    const seen = (picture) => [redGas, warmStar, blueStar].map((colour) => pixels(picture, colour).length);
+    const [before, after] = [seen(full), seen(half)];
+    console.log('8', before.join(' '), '/', after.join(' '));
+    // Nothing is lost. Known gap: the thin gas stream is drawn about twice as wide at half detail.
+    for (const [k, count] of before.entries()) {
+      expect(count).toBeGreaterThan(300);
+      expect(after[k]).toBeGreaterThan(0.8 * count);
+    }
+    for (const star of [1, 2]) expect(after[star]).toBeLessThan(1.25 * before[star]);
   });
 });
