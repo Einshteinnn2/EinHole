@@ -94,12 +94,22 @@ try {
     const held = async (loads) => {
       for (let i = 1; i <= loads; i++) {
         await load(scenes[i % scenes.length]);
+        // A long session changes settings too, not only scenes.
+        await setAll({ '#ctl-pcount': i % 2 ? 50000 : 2000, '#ctl-density': 1 + (i % 3) / 2, '#ctl-detail': i % 2 ? 0.5 : 1 });
         await step(2);
       }
+      await setAll({ '#ctl-pcount': 25000, '#ctl-density': 1, '#ctl-detail': 1 });
       await load(scenes[0]);
       await step(3);
       return measure();
     };
+    const setAll = (values) => page.evaluate((entries) => {
+      for (const [selector, value] of entries) {
+        const input = document.querySelector(selector);
+        input.value = String(value);
+        for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true }));
+      }
+    }, Object.entries(values));
     const measure = async () => {
       await cdp.send('HeapProfiler.collectGarbage');
       const heap = await cdp.send('Runtime.getHeapUsage');
@@ -125,6 +135,17 @@ try {
     // The first window holds what a scene allocates once; growth after it is a leak.
     const young = await inOneScene(400);
     const old = await inOneScene(400);
+    // The speed slider still works after the long scene: a slow device takes no range from it.
+    const speed = () => page.evaluate(() => {
+      const slider = document.querySelector('#ctl-timescale');
+      return { value: slider.value, max: slider.max };
+    });
+    const late = await speed();
+    if (late.value !== '10' || late.max !== '10') failures.push(`${name}: after a long scene the speed slider shows ${late.value} of ${late.max}, not 10 of 10`);
+    await setAll({ '#ctl-timescale': 1 });
+    await setAll({ '#ctl-timescale': 10 });
+    const again = await speed();
+    if (again.value !== '10') failures.push(`${name}: after a long scene the speed slider stops at ${again.value}, not 10`);
     for (const [key, extra] of Object.entries({ heapMB: 2, nodes: 20, listeners: 0 })) {
       if (old[key] > young[key] + extra) failures.push(`${name}: ${key} grew from ${young[key]} to ${old[key]} in one long scene`);
     }

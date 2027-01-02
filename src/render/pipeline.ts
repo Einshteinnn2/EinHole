@@ -20,13 +20,8 @@ import {
   PARTICLES_FRAG,
   PARTICLES_VERT,
 } from './shaders/particles.glsl.ts';
-import {
-  ACES_COMPOSITE_FRAG,
-  BLIT_COPY_FRAG,
-  BRIGHT_PASS_FRAG,
-  KAWASE_DOWN_FRAG,
-  KAWASE_UP_FRAG,
-} from './shaders/postprocess.glsl.ts';
+import { BLIT_COPY_FRAG } from './shaders/postprocess.glsl.ts';
+import { createHdrTarget, GlarePass } from './glarePass.ts';
 import starsUrl from './sky/stars.webp';
 import milkyWayUrl from './sky/milkyway.webp';
 import marsUrl from './planets/mars.webp';
@@ -37,21 +32,20 @@ import { columnMass, type ColumnFrame } from './gas/column.ts';
 import { GAS_READY, GasLayer } from './gas/gasLayer.ts';
 import { SKY_ANISOTROPY } from './shaders/sky.glsl.ts';
 
-const BLOOM_MIP_LEVELS = 5;
 const MAX_RENDER_BHS = 4;
 const MAX_STARS_PLANETS = BODY_MAX;
 /** A click this close to the image of a body picks it. */
 const PICK_CSS_PX = 8;
 const GAS_SIZE = 96;
-// Reference mass of the original disk (25,000 parcels at 1e-4 each).
-const FULL_DISK_MASS = 2.5;
+// Mass of the full disk of a scene (see populateDiskParticles): it draws at full density.
+const FULL_DISK_MASS = 0.25;
 const RAY_PIXEL_BUDGET = 900_000;
 const SCREEN_PIXEL_BUDGET = 3_000_000;
 const RIPPLE_SECONDS = 3.5;
 
 /** Screen brightness per unit of the engine's jet power: one linear gain, zero stays zero.
  *  A display choice. */
-const JET_GLOW = 20;
+const JET_GLOW = 200;
 
 export class RelativisticRenderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -104,14 +98,7 @@ export class RelativisticRenderer {
   private readonly trajectoryLine: THREE.Line;
   private readonly impulseRing: THREE.Mesh;
 
-  // Pass 3: Dual-Kawase HDR Bloom mip chain + ACES Filmic composite
-  private bloomBrightTarget!: THREE.WebGLRenderTarget;
-  private bloomDownTargets: THREE.WebGLRenderTarget[] = [];
-  private bloomUpTargets: THREE.WebGLRenderTarget[] = [];
-  private readonly brightPassMaterial: THREE.RawShaderMaterial;
-  private readonly kawaseDownMaterial: THREE.RawShaderMaterial;
-  private readonly kawaseUpMaterial: THREE.RawShaderMaterial;
-  private readonly acesMaterial: THREE.RawShaderMaterial;
+  private readonly glare: GlarePass;
 
   private readonly skyMaps = [starsUrl, milkyWayUrl].map((url) => this.loadSkyMap(url));
   private readonly noiseTexture = createNoiseTexture();
@@ -393,60 +380,7 @@ export class RelativisticRenderer {
     this.impulseRing.visible = false;
     this.overlayScene.add(this.impulseRing);
 
-    // Pass 3: Bloom & ACES Materials
-    this.brightPassMaterial = new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: FULLSCREEN_VERT,
-      fragmentShader: BRIGHT_PASS_FRAG,
-      depthTest: false,
-      depthWrite: false,
-      uniforms: {
-        uSource: { value: null },
-      },
-    });
-
-    this.kawaseDownMaterial = new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: FULLSCREEN_VERT,
-      fragmentShader: KAWASE_DOWN_FRAG,
-      depthTest: false,
-      depthWrite: false,
-      uniforms: {
-        uSource: { value: null },
-        uHalfPixel: { value: new THREE.Vector2(0.001, 0.001) },
-      },
-    });
-
-    this.kawaseUpMaterial = new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: FULLSCREEN_VERT,
-      fragmentShader: KAWASE_UP_FRAG,
-      depthTest: false,
-      depthWrite: false,
-      uniforms: {
-        uSource: { value: null },
-        uAdd: { value: null },
-        uBelow: { value: 1 },
-        uWeight: { value: 0 },
-        uHalfPixel: { value: new THREE.Vector2(0.001, 0.001) },
-      },
-    });
-
-    this.acesMaterial = new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: FULLSCREEN_VERT,
-      fragmentShader: ACES_COMPOSITE_FRAG,
-      depthTest: false,
-      depthWrite: false,
-      uniforms: {
-        uSceneHdr: { value: null },
-        uBloomHdr: { value: null },
-        uHorizonDepth: { value: null },
-        uBloomIntensity: { value: this.settings.glareShare },
-        uExposure: { value: this.settings.exposure },
-        uRipple: { value: new THREE.Vector4() },
-      },
-    });
+    this.glare = new GlarePass(this.renderer, this.quadScene, this.quadCamera, this.quadMesh);
 
     this.allocateRenderTargets(window.innerWidth || 1280, window.innerHeight || 720);
 
@@ -475,7 +409,7 @@ export class RelativisticRenderer {
 
   /** Screen-space gravitational wave ripple after a merger. */
   private updateRipple(engine: PhysicsEngine): void {
-    const ripple = this.acesMaterial.uniforms.uRipple.value as THREE.Vector4;
+    const ripple = this.glare.ripple;
     const merger = engine.lastMerger;
     const age = merger ? engine.simTime - merger.time : Infinity;
     if (!merger || age > RIPPLE_SECONDS) {
@@ -515,18 +449,6 @@ export class RelativisticRenderer {
     }
   }
 
-  private createHdrTarget(w: number, h: number, withDepth = false): THREE.WebGLRenderTarget {
-    return new THREE.WebGLRenderTarget(Math.max(1, w), Math.max(1, h), {
-      type: THREE.HalfFloatType,
-      format: THREE.RGBAFormat,
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      depthBuffer: withDepth,
-      stencilBuffer: false,
-      generateMipmaps: false,
-    });
-  }
-
   private allocateRenderTargets(cssWidth: number, cssHeight: number): void {
     this.disposeTargets();
 
@@ -550,23 +472,9 @@ export class RelativisticRenderer {
     this.rebuildPass1Target(fullW, fullH);
 
     // Pass 2 Full-res HDR composite target (with depth buffer for solid stars/planets)
-    this.hdrSceneTarget = this.createHdrTarget(fullW, fullH, true);
+    this.hdrSceneTarget = createHdrTarget(fullW, fullH, true);
 
-    // Pass 3 Dual-Kawase Bloom targets
-    const bw = Math.max(2, fullW >> 1);
-    const bh = Math.max(2, fullH >> 1);
-    this.bloomBrightTarget = this.createHdrTarget(bw, bh, false);
-
-    this.bloomDownTargets = [];
-    this.bloomUpTargets = [];
-    let mw = bw;
-    let mh = bh;
-    for (let i = 0; i < BLOOM_MIP_LEVELS; i++) {
-      mw = Math.max(2, mw >> 1);
-      mh = Math.max(2, mh >> 1);
-      this.bloomDownTargets.push(this.createHdrTarget(mw, mh, false));
-      this.bloomUpTargets.push(this.createHdrTarget(mw, mh, false));
-    }
+    this.glare.allocate(fullW, fullH);
   }
 
   private rebuildPass1Target(fullW: number, fullH: number): void {
@@ -1038,69 +946,13 @@ export class RelativisticRenderer {
     this.renderer.render(this.overlayScene, this.camera);
 
     // === PASS 3: Dual-Kawase Linear HDR Bloom + ACES Filmic Tone Mapping ===
-    // 3a. Copy of the scene, without fireflies
-    this.brightPassMaterial.uniforms.uSource.value = this.hdrSceneTarget.texture;
-    this.quadMesh.material = this.brightPassMaterial;
-    this.renderer.setRenderTarget(this.bloomBrightTarget);
-    this.renderer.render(this.quadScene, this.quadCamera);
-
-    // 3b. Downsample mip chain
-    let prevTex = this.bloomBrightTarget.texture;
-    let prevW = this.bloomBrightTarget.width;
-    let prevH = this.bloomBrightTarget.height;
-    this.quadMesh.material = this.kawaseDownMaterial;
-
-    for (let i = 0; i < BLOOM_MIP_LEVELS; i++) {
-      const dst = this.bloomDownTargets[i];
-      this.kawaseDownMaterial.uniforms.uSource.value = prevTex;
-      this.kawaseDownMaterial.uniforms.uHalfPixel.value.set(0.5 / prevW, 0.5 / prevH);
-      this.renderer.setRenderTarget(dst);
-      this.renderer.render(this.quadScene, this.quadCamera);
-      prevTex = dst.texture;
-      prevW = dst.width;
-      prevH = dst.height;
-    }
-
-    // 3c. Upsample mip chain. Every width of blur gets the same weight: each octave of angle
-    // holds the same share of the scattered light (Stiles-Holladay, veil ~ 1 / angle^2).
-    this.quadMesh.material = this.kawaseUpMaterial;
-    const up = this.kawaseUpMaterial.uniforms;
-    for (let i = BLOOM_MIP_LEVELS - 1; i >= 0; i--) {
-      const dst = i === 0 ? this.bloomBrightTarget : this.bloomUpTargets[i - 1];
-      up.uSource.value = prevTex;
-      up.uHalfPixel.value.set(0.5 / prevW, 0.5 / prevH);
-      // The widest blur arrives alone, the last step only enlarges the sum.
-      up.uBelow.value = i === BLOOM_MIP_LEVELS - 1 ? 1 / BLOOM_MIP_LEVELS : 1;
-      up.uWeight.value = i === 0 ? 0 : 1 / BLOOM_MIP_LEVELS;
-      up.uAdd.value = i === 0 ? prevTex : this.bloomDownTargets[i - 1].texture;
-      this.renderer.setRenderTarget(dst);
-      this.renderer.render(this.quadScene, this.quadCamera);
-      prevTex = dst.texture;
-      prevW = dst.width;
-      prevH = dst.height;
-    }
-
-    // 3d. Final ACES Filmic Composite to screen
-    this.acesMaterial.uniforms.uSceneHdr.value = this.hdrSceneTarget.texture;
-    this.acesMaterial.uniforms.uBloomHdr.value = prevTex;
-    this.acesMaterial.uniforms.uHorizonDepth.value = this.pass1Mrt.textures[1];
-    this.acesMaterial.uniforms.uBloomIntensity.value =
-      this.settings.glareShare + audio.bloomBoost;
-    this.acesMaterial.uniforms.uExposure.value = this.settings.exposure;
-
-    this.quadMesh.material = this.acesMaterial;
-    this.renderer.setRenderTarget(null);
-    this.renderer.render(this.quadScene, this.quadCamera);
+    this.glare.render(this.hdrSceneTarget.texture, this.pass1Mrt.textures[1],
+      this.settings.glareShare + audio.bloomBoost, this.settings.exposure);
   }
 
   private disposeTargets(): void {
     this.pass1Mrt?.dispose();
     this.hdrSceneTarget?.dispose();
-    this.bloomBrightTarget?.dispose();
-    for (const t of this.bloomDownTargets) t.dispose();
-    for (const t of this.bloomUpTargets) t.dispose();
-    this.bloomDownTargets = [];
-    this.bloomUpTargets = [];
   }
 
   dispose(): void {
@@ -1125,10 +977,7 @@ export class RelativisticRenderer {
     (this.impulseRing.material as THREE.Material).dispose();
     for (const m of this.bodyMaterials) m.dispose();
     if (this.bodyMeshes.length > 0) this.bodyMeshes[0].geometry.dispose();
-    this.brightPassMaterial.dispose();
-    this.kawaseDownMaterial.dispose();
-    this.kawaseUpMaterial.dispose();
-    this.acesMaterial.dispose();
+    this.glare.dispose();
     this.renderer.dispose();
   }
 }
