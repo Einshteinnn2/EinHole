@@ -29,6 +29,8 @@
 import { describe, expect, it } from 'vitest';
 import { loadScenePreset, SCENE_PRESETS, SUPPLIED_SCENES } from '../scenes/presets.ts';
 import { PhysicsEngine } from './engine.ts';
+import { copyAlongOrbit, regrid } from './gasPool.ts';
+import { ParticlePool } from './particlePool.ts';
 
 const COUNT = 2000;
 
@@ -280,4 +282,23 @@ describe('Gas supply of the common ring', () => {
     expect(fed.size / p.count).toBeLessThan(0.69);
   // About 4 s of computation, close to the 5 s default of the runner.
   }, 20_000);
+});
+
+describe('the gas pool resize without an engine', () => {
+  it('keeps the total gas mass with fewer and with more parcels', () => {
+    const p = new ParticlePool(64);
+    for (let i = 0; i < 16; i++) p.setParticle(i, i + 1, 0, 0, 0, 0, 0, 3500, 0.1 * (i + 1));
+    const total = () => {
+      let sum = 0;
+      for (let i = 0; i < p.count; i++) if (p.flags[i]) sum += p.mass[i];
+      return sum;
+    };
+    const before = total();
+    expect(regrid(p, 6, () => {})).toBe(true);
+    expect(p.aliveCount).toBe(6);
+    expect(total()).toBeCloseTo(before, 5);
+    expect(regrid(p, 20, (from, slot) => copyAlongOrbit(p, from, slot, [], () => 0.25))).toBe(true);
+    expect(p.aliveCount).toBe(20);
+    expect(total()).toBeCloseTo(before, 5);
+  });
 });
