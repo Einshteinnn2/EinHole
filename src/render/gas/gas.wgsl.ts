@@ -1,3 +1,5 @@
+import { tgpu } from 'typegpu';
+import { dragShareWgsl } from '../../physics/laws.ts';
 import { DEFAULT_PHYSICS_CONFIG, DISK_ASPECT, MAX_MASSIVE_BODIES, PAIR_DISK_ASPECT, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
 import { FULL } from './seed.ts';
 /**
@@ -12,6 +14,9 @@ export const CELLS = GRID[0] * GRID[1] * GRID[2];
 const SCALE = 8192;
 /** Size of the Params uniform: holes and settings, then MAX_MASSIVE_BODIES stars and planets. */
 export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 16;
+
+/** WGSL of the drag law, made from the function that the engine runs. */
+const DRAG = tgpu.resolve([dragShareWgsl]);
 
 const COMMON = /* wgsl */ `
 // Sound speed squared of the gas of a lone hole.
@@ -110,7 +115,7 @@ fn at(c: vec3i, fallback: vec3f) -> vec3f {
 }`;
 
 /** Gas force from the grid, then the gravity of all bodies in short substeps. */
-export const MOVE = COMMON + /* wgsl */ `
+export const MOVE = COMMON + DRAG + /* wgsl */ `
 struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
 @group(0) @binding(0) var<storage, read> potential: array<vec2f>;
 @group(0) @binding(1) var<storage, read_write> parcels: array<Parcel>;
@@ -243,9 +248,9 @@ fn ringGas(id: u32) -> Parcel {
       if (bound) {
         let v = p.vel - params.motion[owner].xyz;
         let tangent = v - out * (dot(v, out) / (r * r));
-        // (H/r)²: the disks of a pair are thinner than a single disk (check-gas.mjs).
-        let aspect2 = select(${DISK_ASPECT ** 2}, ${PAIR_DISK_ASPECT ** 2}, params.holeCount > 1u);
-        p.vel -= min(0.02, 0.75 * params.viscosity * aspect2 * length(tangent) * h / r) * tangent;
+        // The disks of a pair are thinner than a single disk (check-gas.mjs).
+        let aspect = select(${DISK_ASPECT}, ${PAIR_DISK_ASPECT}, params.holeCount > 1u);
+        p.vel -= dragShare(params.viscosity, aspect, length(tangent), h, r) * tangent;
       }
     }
     p.vel += h * accel;

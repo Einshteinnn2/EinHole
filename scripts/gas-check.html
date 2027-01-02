@@ -2,6 +2,7 @@
 <meta charset="utf-8">
 <script type="module">
   import * as THREE from 'three';
+  import { drag } from './drag-probe.ts';
   import { InteractionController } from '../src/controls/interactionController.ts';
   import { PhysicsEngine } from '../src/physics/engine.ts';
   import { loadScenePreset } from '../src/scenes/presets.ts';
@@ -217,6 +218,7 @@
   };
   // The user's action in the two-hole scene: the impulse tool, one click on the gas, scene paused
   // (gasImpulse.law.test.ts). Real controller, real gas layer; only the renderer is a stand-in.
+  window.drag = drag;
   window.impulse = async (mode) => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'binary', 2000);
