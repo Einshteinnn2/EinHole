@@ -116,17 +116,19 @@ void main() { outColor = vec4(starColour(uTempK, 1.0, 1.0, vec3(1.0)), 1.0); }`;
   // Gas with no donor star (a Roche stream, a torn planet): the engine's heat must not paint it white.
   it('shows donorless torn gas no hotter than recombining hydrogen', async () => {
     const probe = PARTICLES_FRAG.replace(/^(flat )?in /gm, 'uniform ').replace(/gl_PointCoord/g, 'vec2(0.5)');
-    const seen = async (heated: number) => (await renderRows(probe, [{
+    const seen = async (heated: number, factor = 1) => (await renderRows(probe, [{
       width: 1, output: 0,
       uniforms: {
         ...one('vAlive', 1), ...one('vTidal', 1), ...one('vDepth', 12), ...one('vTemp', heated), ...one('vAge', 0),
-        ...one('vShift', 1), ...one('uOpacity', 1), ...one('vDonorKelvin', 0), ...one('vSqueeze', 1),
+        ...one('vShift', 1), ...one('uOpacity', 1), ...one('vDonorKelvin', 0), ...one('vSqueeze', factor),
         vStreak: { type: '2f' as const, value: [1, 0] },
         uResolution: { type: '2f' as const, value: [1, 1] },
       },
     }]))[0];
     const hot = await seen(22000), recombining = await seen(5000);
     hot.forEach((c, i) => expect(c).toBeCloseTo(recombining[i], 3));
+    // The engine's temperature has the compression factor already: the shader does not add it again.
+    (await seen(5000, 2)).forEach((c, i) => expect(c).toBeCloseTo(recombining[i], 3));
   }, 120_000);
 
   it('spreads kappa times mass over the footprint, whatever the sprite size and stretch', async () => {
@@ -190,7 +192,8 @@ ${block}
   }, 120_000);
 
   // Reference computed apart from the shader (scipy.constants): B(5000 s) / B(7000) at 550 nm.
-  it.each([[0.9, 0.123], [1.1, 0.355]])('shows torn gas with adiabatic factor %f at its own temperature', async (factor, share) => {
+  // At a factor of 4 the gas would pass its 7000 K star: it shows as the star, no hotter.
+  it.each([[0.9, 0.123], [1.1, 0.355], [4, 1]])('shows torn gas with adiabatic factor %f at its own temperature', async (factor, share) => {
     const probe = PARTICLES_FRAG.replace(/^(flat )?in /gm, 'uniform ').replace(/gl_PointCoord/g, 'vec2(0.5)');
     const centre = `precision highp float;
 uniform float uTempK, uShare;
@@ -198,7 +201,7 @@ out vec4 outColor;
 ${cut(PARTICLES_FRAG, 'vec3 blackbodyRGB', 'return pow(vec3(r, g, b)')}}
 ${STAR_LIGHT_GLSL}
 void main() { outColor = vec4(starColour(uTempK, 1.0, 1.0, vec3(uShare)), 1.0); }`;
-    const [want] = await renderRows(centre, [{ width: 1, output: 0, uniforms: { ...one('uTempK', 5000 * factor), ...one('uShare', share) } }]);
+    const [want] = await renderRows(centre, [{ width: 1, output: 0, uniforms: { ...one('uTempK', Math.min(7000, 5000 * factor)), ...one('uShare', share) } }]);
     const [[r, g, b, a]] = await renderRows(probe, [{
       width: 1, output: 0,
       uniforms: {

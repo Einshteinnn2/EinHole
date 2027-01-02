@@ -52,8 +52,9 @@ const float DEBRIS_OPACITY = 10000.0;
 // A merger throws 600 parcels over a whole shell. They do not cover it, and an opaque one reads
 // as a bead, so they keep the value chosen by eye until they get a smoothing length.
 const float EJECTA_OPACITY = 40.0;
-// kappa * m of optical depth, spread over the parcel's clipped Gaussian footprint
-// of 0.205 * size^2 / stretch pixels. Total light then follows mass, not sprite count.
+// kappa * m of optical depth, spread over the parcel's Gaussian footprint of
+// 0.205 * size^2 / stretch pixels, size before the 64 px limit. Total light then follows mass, not
+// sprite count; a limited sprite shows only the middle of the footprint.
 float parcelDepth(float mass, float pxPerUnit, float size, float stretch) {
   return DEBRIS_OPACITY * mass * pxPerUnit * pxPerUnit * stretch / (0.205 * size * size);
 }
@@ -301,8 +302,9 @@ void parcel() {
     float g = pow(vShift, 1.0 / 3.0);
     float start = vDonorKelvin > 0.0 ? vDonorKelvin : min(vTemp / g, 5000.0);
     float kelvin = mix(start, min(start, 5000.0), clamp(vAge / 9.0, 0.0, 1.0)); // 9 s: by eye
-    // Compression heats the gas and expansion cools it, as the engine's gas step reads it.
-    kelvin *= vSqueeze;
+    // Compression heats the gas and expansion cools it, up to the star's own temperature. Gas with
+    // no donor has the factor in the engine's temperature already.
+    if (vDonorKelvin > 0.0) kelvin = min(kelvin * vSqueeze, vDonorKelvin);
     float share = vDonorKelvin > 0.0 ? min(1.0, planckShare(kelvin, vDonorKelvin)) : 1.0;
     vec3 source = starColour(kelvin, g, 1.0, vec3(share));
     outColor = debrisLight(tau, source);
