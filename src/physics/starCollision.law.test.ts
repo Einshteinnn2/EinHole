@@ -29,7 +29,7 @@ function pair(speed: number, offset: number, seconds = 60) {
     e.addBody({
       name: `star ${s}`, kind: 'star', mass: M, radius: R, posX: 5 * s, posY: 0, posZ: (offset / 2) * s,
       velX: -speed * s, velY: 0, velZ: 0.1, colorTemp: 7000, diskNormalX: 0, diskNormalY: 1, diskNormalZ: 0,
-      diskInnerMul: 2, diskOuterMul: 4, spin: 0, accX: 0, accY: 0, accZ: 0, flareEnergy: 0, absorbedCount: 0,
+      diskInnerMul: 2, diskOuterMul: 4, spin: 0,
     });
   }
   e.initializeState();
