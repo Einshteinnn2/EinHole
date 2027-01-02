@@ -781,11 +781,11 @@ export class PhysicsEngine {
 
   /**
    * Where the card draws the gas, it alone moves it: the engine's copy is not stepped. Torn gas
-   * lives on the processor only, so while some flies the engine steps everything.
+   * lives on the processor only. Beside one hole it meets the disk, so the engine steps everything.
    */
   private sleepOrWake(): void {
     const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
-    if (!this.cardGas || this.tidal.length || !holes.length) return this.wakeGas();
+    if (!this.cardGas || !holes.length || (this.tidal.length && holes.length < 2)) return this.wakeGas();
     if (this.slept.asleep) return;
     this.flushBulkDrift();
     this.slept.sleep(holes, this.particles);
