@@ -8,7 +8,7 @@
         "pathNot": "\\.test\\.ts$"
       },
       "to": {
-        "pathNot": "^src/physics/"
+        "pathNot": "^(src/physics/|node_modules/typegpu/)"
       }
     },
     {
