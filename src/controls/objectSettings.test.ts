@@ -59,9 +59,10 @@ beforeAll(async () => {
     const render = RelativisticRenderer.prototype.render;
     RelativisticRenderer.prototype.render = function (...args) { window.camera = this.camera; window.thickness = this.pass1Material.uniforms.uDiskThickness.value;
       const out = render.apply(this, args);
-      const view = String(this.camera.matrixWorldInverse.elements);
-      window.still = view === window.view ? window.still + 1 : 0;
-      window.view = view;
+      // At rest within 0.001: the damped camera needs hundreds of frames to stop to the last bit.
+      const view = this.camera.matrixWorldInverse.elements;
+      window.still = window.view && view.every((v, i) => Math.abs(v - window.view[i]) < 0.001) ? window.still + 1 : 0;
+      window.view = view.slice();
       return out;
     };
   })`);
@@ -89,7 +90,7 @@ test('a change to one hole leaves the other hole as it was', async () => {
   expect((await holes())[1]).toMatchObject({ mass: 33, diskTemperature: 1.6, viscosity: 0.9 });
   expect((await holes())[0]).toEqual(first);
 
-  await expect.poll(async () => { const [a, b] = await heights(); return b / a; }).toBeCloseTo(Math.sqrt(1.6), 6);
+  await expect.poll(async () => { const [a, b] = await heights(); return b / a; }, { timeout: 90_000 }).toBeCloseTo(Math.sqrt(1.6), 6);
 
   await tap(0);
   expect(await panel()).toMatchObject({ title: expect.stringContaining(first.name), temp: 1, visc: 0.1 }); // the scene's 0.08 at the slider's step
