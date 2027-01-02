@@ -1,4 +1,10 @@
-// Adding a second hole must not show the CPU disk parcels as grains while the card gets ready.
+/**
+ * @law A disk is a continuous fluid, and its parcels are only samples of it: the drawn gas does not
+ *      turn into separate grains because the user adds a second hole.
+ * Source: https://doi.org/10.1088/0034-4885/68/8/R01 (Monaghan 2005: particles of smoothed particle
+ *      hydrodynamics are interpolation points of a continuum, and a field is their kernel sum).
+ *      The card draws that sum; the CPU parcels draw as points until the card takes over.
+ */
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { expect, test } from 'vitest';
