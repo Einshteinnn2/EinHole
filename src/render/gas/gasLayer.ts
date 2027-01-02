@@ -1,6 +1,7 @@
 import type { PhysicsEngine } from '../../physics/engine.ts';
 import { MAX_PARTICLES, type MassiveBody } from '../../physics/types.ts';
 import { GpuGas, type GasBody, type GasHole, type GasModel, type GasView } from './gpuGas.ts';
+import type { ColumnFrame } from './column.ts';
 import { FEWEST, FULL, seedGas } from './seed.ts';
 
 /** Most GPU parcels; four to a CPU parcel, so the particle slider still counts. */
@@ -70,6 +71,14 @@ export class GasLayer {
   private simTime = 0;
   private speed: 'unknown' | 'measuring' | 'known' = 'unknown';
 
+  /** True while the gas of the card is the gas of the scene (the last frame said so). */
+  private live = false;
+  private denser = 1;
+  /** The card's column as it came, and scaled to the gas slider: the same object until either changes. */
+  private raw: Float32Array | null = null;
+  private scaled: Float32Array | null = null;
+  private scaledBy = 1;
+
   constructor(scene: HTMLCanvasElement) {
     this.canvas = document.createElement('canvas');
     this.canvas.id = 'gas';
@@ -79,10 +88,27 @@ export class GasLayer {
     void GpuGas.create(this.canvas, GAS_SCALE).then((gas) => (this.gas = gas));
   }
 
+  /**
+   * The disk grid of the card's gas, torn gas excluded, or null where the CPU parcels are the gas.
+   * `ask` asks for a new one; it arrives later and sends GAS_READY, so that a paused scene draws it.
+   */
+  column(frame: ColumnFrame, ask: boolean): Float32Array | null {
+    if (!this.live || !this.gas) return null;
+    if (ask) this.gas.askColumn(frame, () => globalThis.dispatchEvent?.(new Event(GAS_READY)));
+    const column = this.gas.takeColumn();
+    if (column !== this.raw || this.denser !== this.scaledBy) {
+      this.raw = column;
+      this.scaledBy = this.denser;
+      this.scaled = column && column.map((m) => m * this.denser);
+    }
+    return this.scaled;
+  }
+
   /** True when this frame's disk gas comes from the graphics card. */
   frame(engine: PhysicsEngine, view: GasView, drawnHoles: readonly GasHole[]): boolean {
     // Until this frame says otherwise, the CPU counts the gas that falls into the holes.
     engine.cardGas = false;
+    this.live = false;
     const gas = this.gas;
     if (!gas) return false;
     const holes = engine.bodies.filter((b) => b.active && b.kind === 'black_hole');
@@ -137,7 +163,8 @@ export class GasLayer {
     this.canvas.style.visibility = '';
     // From here the gas of the card alone counts: what fell in earlier frames arrives now.
     engine.cardGas = true;
-    const denser = engine.gasScale / this.seededScale;
+    this.live = true;
+    const denser = (this.denser = engine.gasScale / this.seededScale);
     for (const f of gas.takeFallen()) {
       engine.gasFell(f.id, f.mass * denser, f.weighed * denser, f.px * denser, f.py * denser, f.pz * denser);
     }

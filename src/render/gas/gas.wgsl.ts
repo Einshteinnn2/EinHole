@@ -294,6 +294,45 @@ fn ringGas(id: u32) -> Parcel {
   parcels[id.x] = p;
 }`;
 
+/**
+ * Column mass of the disk in the grid of column.ts, by the same rule as columnMass there
+ * (gasColumn.law.test.ts). Counted in units of the fallen gas.
+ */
+export const COLUMN = /* wgsl */ `
+struct Parcel { pos: vec3f, alive: f32, vel: vec3f, mass: f32 }
+struct Frame {
+  origin: vec3f, radius: f32,
+  across: vec3f, inner: f32,
+  down: vec3f, height: f32,
+  normal: vec3f, unit: f32,
+  side: u32, parcels: u32,
+}
+@group(0) @binding(0) var<storage, read> parcels: array<Parcel>;
+@group(0) @binding(1) var<uniform> frame: Frame;
+@group(0) @binding(2) var<storage, read_write> cells: array<atomic<u32>>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= frame.parcels) { return; }
+  let p = parcels[id.x];
+  if (p.alive == 0.0) { return; }
+  let d = p.pos - frame.origin;
+  let h = dot(d, frame.normal) / frame.height;
+  let a = dot(d, frame.across);
+  let b = dot(d, frame.down);
+  let r2 = a * a + b * b;
+  if (abs(h) >= 1.0 || r2 <= frame.inner * frame.inner || r2 >= frame.radius * frame.radius) { return; }
+  let side = f32(frame.side);
+  let at = (side - 1.0) / 2.0 + side / (2.0 * frame.radius) * vec2f(a, b);
+  if (any(at < vec2f(0.0)) || any(at >= vec2f(side - 1.0))) { return; }
+  let cell = vec2u(at);
+  let part = fract(at);
+  let m = abs(p.mass) * (1.0 - h * h) / frame.unit;
+  for (var k = 0u; k < 4u; k++) {
+    let o = vec2u(k & 1u, k >> 1u);
+    let w = select(1.0 - part, part, o == vec2u(1u));
+    atomicAdd(&cells[(cell.y + o.y) * frame.side + cell.x + o.x], u32(round(m * w.x * w.y)));
+  }
+}`;
+
 /** The user's impulse, by the law of engine.applyImpulse (gasImpulse.law.test.ts). */
 export const IMPULSE = /* wgsl */ `
 struct Parcel { pos: vec3f, alive: f32, vel: vec3f, pad: f32 }
