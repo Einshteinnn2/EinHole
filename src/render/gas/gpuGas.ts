@@ -1,7 +1,7 @@
 /// <reference types="@webgpu/types" />
 import { DONOR_RATE, MAX_MASSIVE_BODIES, type ImpulseParams } from '../../physics/types.ts';
 import { packFrame, type ColumnFrame } from './column.ts';
-import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, IMPULSE, MOVE, PARAMS_BYTES, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
+import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, GRAVITY, IMPULSE, MOVE, PARAMS_BYTES, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
 import { FEWEST, FULL, GAS_STRIDE } from './seed.ts';
 
 
@@ -39,7 +39,7 @@ export interface GasView {
 }
 
 /** The settings of the force law that the user can change. */
-export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number; feed?: boolean; ringSupply?: number; softening?: number }
+export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number; feed?: boolean; ringSupply?: number; softening?: number; G?: number }
 
 /** Longest gravity substep in simulated seconds. */
 const SUBSTEP = 0.02;
@@ -119,7 +119,7 @@ export class GpuGas {
       if (!adapter) return null;
       const device = await adapter.requestDevice();
       const module = (code: string) => device.createShaderModule({ code });
-      const compute = await Promise.all([CLEAR, DEPOSIT, FIELD, POTENTIAL, MOVE].map((code) =>
+      const compute = await Promise.all([CLEAR, DEPOSIT, FIELD, POTENTIAL, MOVE, GRAVITY].map((code) =>
         device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(code) } })));
       const push = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(IMPULSE) } });
       const bin = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(COLUMN) } });
@@ -149,6 +149,8 @@ export class GpuGas {
 
   /** Parcels loaded since the last step: the grid does not know them yet. */
   private fresh = false;
+  /** Some parcel loaded has a mass that counts: the rest is test gas. */
+  private weighs = false;
 
   /** Replace all parcels. Layout: see seed.ts. */
   load(data: Float32Array<ArrayBuffer>): void {
@@ -167,13 +169,14 @@ export class GpuGas {
           layout: pipeline.getBindGroupLayout(0),
           entries: buffers.flatMap((buffer, binding) => (buffer ? [{ binding, resource: { buffer } }] : [])),
         });
-      const [clear, deposit, field, potential, move] = this.compute;
+      const [clear, deposit, field, potential, move, gravity] = this.compute;
       this.groups = [
         bind(clear, this.mass),
         bind(deposit, this.mass, this.parcels, this.params),
         bind(field, this.mass, this.field, this.params),
         bind(potential, this.field, this.potential),
         bind(move, this.potential, this.parcels, this.params, this.due, this.fallen),
+        bind(gravity, this.parcels, this.params),
       ];
       this.drawGroup = bind(this.draw, this.parcels, this.view, this.field);
       this.kickGroup = bind(this.push, this.parcels, this.kick);
@@ -184,6 +187,7 @@ export class GpuGas {
     let total = 0;
     for (let i = 7; i < data.length; i += GAS_STRIDE) total += Math.abs(data[i]);
     this.unit = total / count / 1024 || 1;
+    this.weighs = data.some((m, i) => i % GAS_STRIDE === 7 && m > 0);
     this.loads++;
     this.holeIds = [-1, -1, -1, -1];
     this.arrived = [];
@@ -222,6 +226,7 @@ export class GpuGas {
     });
     u[60 + 8 * MAX_MASSIVE_BODIES] = bodies.length;
     f[61 + 8 * MAX_MASSIVE_BODIES] = this.unit;
+    f[62 + 8 * MAX_MASSIVE_BODIES] = model.G ?? 0;
     // A hole keeps its place in the counts: after a merger the counts on the way stay its own.
     const ids = holes.slice(0, 4).map((h) => h.id ?? 0);
     ids.forEach((id, i) => {
@@ -238,7 +243,8 @@ export class GpuGas {
     this.device.queue.writeBuffer(this.due, 0, new Int32Array([returned]));
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
-    const items = [CELLS * 4, this.count, CELLS, CELLS, this.count];
+    // The last pass takes one parcel in 24 (GRAVITY), and none where no gas weighs.
+    const items = [CELLS * 4, this.count, CELLS, CELLS, this.count, this.weighs && model.G ? Math.ceil(this.count / 24) : 0];
     const passes = dt > 0 ? this.compute : this.compute.slice(0, 3);
     this.fresh = false;
     passes.forEach((pipeline, i) => {

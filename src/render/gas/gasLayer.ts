@@ -46,7 +46,7 @@ export function gasForces(engine: PhysicsEngine): { holes: GasHole[]; solids: Ga
   }
   const model = {
     newtonian: !engine.config.usePaczynskiWiita, viscosity: engine.config.viscosityAlpha,
-    softening: engine.config.softening,
+    softening: engine.config.softening, G: engine.config.G,
     feed: engine.config.enableAccretionFeed, ringSupply: engine.ringSupply,
   };
   return { holes, solids, model };
