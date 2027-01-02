@@ -175,7 +175,8 @@ export class InteractionController {
     } else if (this.tool === 'impulse') {
       if (this.getPlaneHit(e, this.impulsePoint)) {
         this.isImpulsing = true;
-        this.fireImpulse(0.6);
+        // A click is one push and must be seen: gas 3 units away gets about its orbital speed. A drag repeats small ones.
+        this.fireImpulse(2.7);
       }
     }
   }
