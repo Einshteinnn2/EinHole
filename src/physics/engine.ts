@@ -936,7 +936,7 @@ export class PhysicsEngine {
    * over the width of that ring. With two or more holes the gas solver owns the disks.
    */
   private diskInflow(bh: MassiveBody): number {
-    // A pass over all parcels costs about 1 ms at 25,000: measured again after 30 steps.
+    // A pass over all parcels costs about 1 ms at 25,000: measured again after 30 steps, or on a new card ring.
     const last = this.diskRate.get(bh.id);
     if (last && this.stepCount - last.step < 30) return last.rate;
     const rate = this.measureDiskInflow(bh);
