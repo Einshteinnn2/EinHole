@@ -14,7 +14,7 @@ import {
   DEBRIS_BUDGET,
   DEBRIS_LIFE,
 } from './types.ts';
-import { captureRadius, dragShare, holePull } from './laws.ts';
+import { captureRadius, dragShare, gravity, holePotential } from './laws.ts';
 import { GasGravity } from './gasGravity.ts';
 import { mainSequenceTemperature } from './mainSequence.ts';
 import { GasCollisions, DENSITY_CELL, mergeDebris } from './collisions.ts';
@@ -116,11 +116,6 @@ function innerPoint(donor: number, companion: number): number {
     if (force < 0) low = x; else high = x;
   }
   return low;
-}
-
-/** Potential of that pull, per unit of both masses. */
-function holePotential(G: number, rs: number, r: number): number {
-  return -G / Math.max(r - rs, 0.05 * rs);
 }
 
 /** A drag shorter than this share of the distance is a tap: a finger that trembles. */
@@ -732,15 +727,11 @@ export class PhysicsEngine {
         const dy = bj.posY - bi.posY;
         const dz = bj.posZ - bi.posZ;
 
-        const r2 = dx * dx + dy * dy + dz * dz + eps2;
-        const invR = 1 / Math.sqrt(r2);
-        const invR3 = invR * invR * invR;
         // A hole pulls a star or planet by the same law as it pulls gas, so
         // debris keeps the orbit of the body it was torn from.
         const hi = bi.kind === 'black_hole', hj = bj.kind === 'black_hole';
-        const gInvR3 = hi !== hj && this.config.usePaczynskiWiita
-          ? holePull(G, hi ? bi.radius : bj.radius, Math.sqrt(dx * dx + dy * dy + dz * dz))
-          : G * invR3;
+        const rs = hi !== hj && this.config.usePaczynskiWiita ? (hi ? bi.radius : bj.radius) : 0;
+        const gInvR3 = gravity(G, rs, dx * dx + dy * dy + dz * dz, eps2);
 
         const mi = bi.mass;
         const mj = bj.mass;
@@ -795,14 +786,8 @@ export class PhysicsEngine {
         const dx = x - posX[i], dy = y - posY[i], dz = z - posZ[i];
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 <= capture2) continue;
-        let kernel: number;
-        if (rs > 0) {
-          kernel = holePull(G, rs, Math.sqrt(d2));
-        } else {
-          // Uniform-density stellar interior avoids a point singularity.
-          const inv = 1 / Math.sqrt(Math.max(d2, surface2) + eps2);
-          kernel = G * inv * inv * inv;
-        }
+        // Uniform-density stellar interior avoids a point singularity. A hole has no surface2.
+        const kernel = gravity(G, rs, Math.max(d2, surface2), eps2);
         const pull = m * kernel;
         accX[i] += dx * pull;
         accY[i] += dy * pull;
@@ -1801,11 +1786,8 @@ export class PhysicsEngine {
           const dx = px[j] - px[i];
           const dy = py[j] - py[i];
           const dz = pz[j] - pz[i];
-          const r2 = dx * dx + dy * dy + dz * dz + eps2;
-          const invR = 1 / Math.sqrt(r2);
-          const gInvR3 = hole[i] !== hole[j] && this.config.usePaczynskiWiita
-            ? holePull(G, rs[hole[i] ? i : j], Math.sqrt(dx * dx + dy * dy + dz * dz))
-            : G * invR * invR * invR;
+          const horizon = hole[i] !== hole[j] && this.config.usePaczynskiWiita ? rs[hole[i] ? i : j] : 0;
+          const gInvR3 = gravity(G, horizon, dx * dx + dy * dy + dz * dz, eps2);
           ax[i] += dx * m[j] * gInvR3;
           ay[i] += dy * m[j] * gInvR3;
           az[i] += dz * m[j] * gInvR3;

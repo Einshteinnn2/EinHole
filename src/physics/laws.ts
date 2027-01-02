@@ -20,12 +20,29 @@ export function dragShare(alpha: number, aspect: number, speed: number, h: numbe
 
 /** The same function with its WGSL types: tgpu.resolve gives its shader source. */
 /** Paczyński-Wiita pull of a hole per unit of separation vector (arXiv:0904.0913); G here is G M. */
-export function holePull(G: number, rs: number, r: number): number {
+function holePull(G: number, rs: number, r: number): number {
   'use gpu';
   const gap = Math.max(r - rs, 0.05 * rs);
   return G / (r * (gap * gap));
 }
 export const holePullWgsl = tgpu.fn([d.f32, d.f32, d.f32], d.f32)(holePull);
+
+/**
+ * The one law of gravity of the engine: the pull per unit of separation vector and of source mass
+ * (G is G here). A source with a horizon radius rs pulls by Paczyński-Wiita (arXiv:0904.0913);
+ * rs = 0 is Newton with the softening soft2 added to the squared distance r2.
+ */
+export function gravity(G: number, rs: number, r2: number, soft2: number): number {
+  'use gpu';
+  if (rs > 0) return holePull(G, rs, Math.sqrt(r2));
+  const inv = 1 / Math.sqrt(r2 + soft2);
+  return G * inv * inv * inv;
+}
+
+/** Potential of the Paczyński-Wiita pull, per unit of both masses. */
+export function holePotential(G: number, rs: number, r: number): number {
+  return -G / Math.max(r - rs, 0.05 * rs);
+}
 
 /**
  * Softened pull of one gas mass on another per unit of separation vector and of mass; d2 holds the
