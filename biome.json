@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "linter": {
+    "rules": {
+      "preset": "none",
+      "suspicious": { "noSkippedTests": "error", "noFocusedTests": "error" },
+      "style": { "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 500 } } }
+    }
+  },
+  "overrides": [
+    { "includes": ["**/src/ui/hud.ts"], "linter": { "rules": { "style": { "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 642 } } } } } },
+    { "includes": ["**/src/render/pipeline.ts"], "linter": { "rules": { "style": { "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 1134 } } } } } },
+    { "includes": ["**/src/physics/engine.ts"], "linter": { "rules": { "style": { "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 1886 } } } } } },
+    { "includes": ["**/*.test.ts", "**/shaders/*.glsl.ts", "**/src/render/gas/gas.wgsl.ts", "**/src/scenes/presets.ts"], "linter": { "rules": { "style": { "noExcessiveLinesPerFile": "off" } } } }
+  ]
+}
