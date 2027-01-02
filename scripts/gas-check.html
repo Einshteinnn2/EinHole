@@ -72,8 +72,8 @@
       }),
     });
     /** Draws, then gives the pixels as RGBA or BGRA bytes. */
-    const draw = async (view) => {
-      gas.render(view, []);
+    const draw = async (view, holes = []) => {
+      gas.render(view, holes);
       const read = device.createBuffer({ size: size * height * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
       const encoder = device.createCommandEncoder();
       encoder.copyTextureToBuffer({ texture }, { buffer: read, bytesPerRow: size * 4 }, [size, height]);
@@ -456,7 +456,8 @@
     return gas.takeRing();
   };
 
-  // A ring at radius 6 drawn with and without the ray-traced disk of the hole under it.
+  // A ring at radius 6 round a hole off the centre, drawn with and without its ray-traced disk.
+  // Gives linear light against the same ring drawn with no disk. rs is tiny: no lens, no shadow.
   window.sheet = async () => {
     const { gas, draw } = await screen(128);
     const eye = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
@@ -464,22 +465,24 @@
     eye.lookAt(0, 0, 0);
     eye.updateMatrixWorld();
     const view = { viewProjection: new THREE.Matrix4().multiplyMatrices(eye.projectionMatrix,
-      eye.matrixWorldInverse).elements, camera: eye.position, size: 0.05, brightness: 1, temperature: 1,
+      eye.matrixWorldInverse).elements, camera: eye.position, size: 0.05, brightness: 0.05, temperature: 1,
       doppler: 0, occluders: [] };
-    const slab = { x: 0, y: 1, z: 0, w: 12 };
-    const light = async (height, strength) => {
+    const hole = { x: 4, y: 0, z: 0, rs: 1e-4 };
+    const light = async (height, disk) => {
       const data = ring(4000, 16, 1.28, 6);
-      for (let k = 0; k < 4000; k++) data[k * GAS_STRIDE + 1] = height;
+      for (let k = 0; k < 4000; k++) { data[k * GAS_STRIDE] += hole.x; data[k * GAS_STRIDE + 1] = height; }
       gas.load(data);
       gas.step([], 0, { newtonian: false, viscosity: 0, pressure: 0 });
-      const pixels = await draw({ ...view, disk: { slab, sheet: { x: 0.5, y: strength } } });
+      const pixels = await draw({ ...view, disk }, [hole]);
       let sum = 0;
-      for (let i = 0; i < pixels.length; i++) if (i % 4 !== 3) sum += pixels[i];
+      for (let i = 0; i < pixels.length; i++) if (i % 4 !== 3) sum += decoded(pixels[i]);
       return sum;
     };
-    const lit = [await light(0, 0), await light(3, 0)];
-    return { inside: (await light(0, 1)) / lit[0], beside: (await light(3, 1)) / lit[1],
-      off: (await light(0, 0)) / lit[0], error: gas.error || '' };
+    const disk = (w, strength) => ({ slab: { x: 0, y: 1, z: 0, w }, sheet: { x: 0.5, y: strength } });
+    const flatRing = await light(0), raised = await light(3);
+    return { inside: (await light(0, disk(12, 1))) / flatRing, half: (await light(0, disk(12, 0.5))) / flatRing,
+      beside: (await light(3, disk(12, 1))) / raised, outside: (await light(0, disk(4, 1))) / flatRing,
+      off: (await light(0, disk(12, 0))) / flatRing, error: gas.error || '' };
   };
 
   window.heating = async () => {

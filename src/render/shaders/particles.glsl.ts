@@ -99,7 +99,7 @@ void main() {
   }
 
   // Parcels inside the ray-traced disk already shape its column density;
-  // drawn again as dots they read as sand.
+  // drawn again as dots they read as sand. Same rule for card gas: gas/gas.wgsl.ts DRAW.
   vec3 fromHole = position - uBhPosRs[0].xyz;
   float height = dot(fromHole, uDiskSlab.xyz);
   float radial = length(fromHole - uDiskSlab.xyz * height);
