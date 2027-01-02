@@ -249,6 +249,31 @@
     gas.destroy();
     return Array.from(out);
   };
+  // The user adds a second hole to a one-hole scene (gasStart.law.test.ts): true when the card
+  // draws the gas from the first frame on, so the CPU parcels never show as grains.
+  window.secondHole = async () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'gargantua', 2000);
+    const canvas = document.body.appendChild(document.createElement('canvas'));
+    const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 1000);
+    camera.position.set(0, 60, 40);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    const view = { viewProjection: new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements,
+      camera: camera.position, size: 1, brightness: 1, temperature: 1, doppler: 0, occluders: [] };
+    const layer = new GasLayer(canvas);
+    // The visit so far: frames of the one-hole scene.
+    for (const end = performance.now() + 60_000; performance.now() < end && layer.speed !== 'known';) {
+      layer.frame(engine, view, []);
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    const alone = layer.frame(engine, view, []);
+    const hole = engine.bodies.find((b) => b.kind === 'black_hole');
+    engine.addBody({ kind: 'black_hole', posX: hole.posX + 25, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0, mass: 12 });
+    const first = layer.frame(engine, view, []);
+    layer.dispose();
+    return { alone, first };
+  };
   window.impulse = async (mode) => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'binary', 2000);
