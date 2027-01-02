@@ -14,6 +14,7 @@ import {
   DEBRIS_BUDGET,
   DEBRIS_LIFE,
 } from './types.ts';
+import { dragShare } from './laws.ts';
 import { GasGravity } from './gasGravity.ts';
 import { mainSequenceTemperature } from './mainSequence.ts';
 import { GasCollisions, DENSITY_CELL, mergeDebris } from './collisions.ts';
@@ -1092,7 +1093,7 @@ export class PhysicsEngine {
     const tx = vx - radial * rx, ty = vy - radial * ry, tz = vz - radial * rz;
     // dl/dt = l v_r / (2r) for a Keplerian orbit.
     const aspect = holes.length > 1 ? PAIR_DISK_ASPECT : DISK_ASPECT;
-    const k = Math.min(0.02, (0.75 * this.config.viscosityAlpha * aspect ** 2 * Math.hypot(tx, ty, tz) * dt) / r);
+    const k = dragShare(this.config.viscosityAlpha, aspect, Math.hypot(tx, ty, tz), dt, r);
     p.velX[i] -= k * tx;
     p.velY[i] -= k * ty;
     p.velZ[i] -= k * tz;
