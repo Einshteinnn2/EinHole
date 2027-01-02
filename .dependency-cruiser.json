@@ -47,6 +47,17 @@
       }
     },
     {
+      "name": "picture-reads-the-physics-view",
+      "severity": "error",
+      "from": {
+        "path": "^src/render/",
+        "pathNot": "^src/render/gas/|\\.test\\.ts$"
+      },
+      "to": {
+        "path": "^src/physics/engine\\.ts$"
+      }
+    },
+    {
       "name": "controls-imports-only-physics-render",
       "severity": "error",
       "from": {

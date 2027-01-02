@@ -4,7 +4,7 @@
  * Source: https://doi.org/10.1086/154033 (Cunningham 1975; here with the spin set to zero)
  */
 import { describe, expect, it } from 'vitest';
-import { createSeededRng } from '../physics/engine.ts';
+import { createSeededRng } from '../physics/rng.ts';
 import { renderRows } from './glsl.fixture.ts';
 import { cut } from './shader.fixture.ts';
 

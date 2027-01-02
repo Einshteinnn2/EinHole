@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { PhysicsEngine, ringdown } from './engine.ts';
+import { PhysicsEngine } from './engine.ts';
+import { ringdown } from './laws.ts';
 
 /** Two bare holes on a bound, tight ellipse that gravitational waves will close. */
 function pair() {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createSeededRng, PhysicsEngine } from '../../physics/engine.ts';
+import { PhysicsEngine } from '../../physics/engine.ts';
+import { createSeededRng } from '../../physics/rng.ts';
 import { PARTICLE_FLAG_TIDAL } from '../../physics/particlePool.ts';
 import { loadScenePreset } from '../../scenes/presets.ts';
 import { GAS_STRIDE, seedGas } from './seed.ts';

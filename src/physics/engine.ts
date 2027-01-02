@@ -33,19 +33,7 @@ import {
   ParticlePool,
   SUPPLIED_GAS,
 } from './particlePool.ts';
-
-/**
- * Deterministic fast PRNG (Mulberry32) so scenes and tidal stripping are reproducible.
- */
-export function createSeededRng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { createSeededRng } from './rng.ts';
 
 /**
  * Pure TypeScript, headless-testable gravitational physics engine.
@@ -67,16 +55,6 @@ const COLLISION_TIME = 0.8;
 const STEP_BUDGET_MS = 12;
 /** Ten times speed at 60 frames a second. The GPU gas follows at most 0.2 s a frame. */
 const MAX_SUBSTEPS = 20;
-
-/**
- * The new hole's horizon swings as cos(ωt)·e^(-t/τ): the fundamental
- * quadrupole mode of a Schwarzschild hole, Mω = 0.37367, M/τ = 0.08896
- * (Berti, Cardoso & Starinets 2009), with M = rs/2 and time in M/c.
- */
-export function ringdown(rs: number, c: number, t: number): number {
-  const perSecond = (2 * c) / rs;
-  return Math.cos(0.37367 * perSecond * t) * Math.exp(-0.08896 * perSecond * t);
-}
 
 /**
  * Paczynski-Wiita pull of a hole as acceleration per unit mass and per unit of

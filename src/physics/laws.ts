@@ -62,3 +62,13 @@ export function captureRadius(rs: number, mul: number): number {
 export const captureRadiusWgsl = tgpu.fn([d.f32, d.f32], d.f32)(captureRadius);
 
 export const dragShareWgsl = tgpu.fn([d.f32, d.f32, d.f32, d.f32, d.f32], d.f32)(dragShare);
+
+/**
+ * The new hole's horizon swings as cos(ωt)·e^(-t/τ): the fundamental
+ * quadrupole mode of a Schwarzschild hole, Mω = 0.37367, M/τ = 0.08896
+ * (Berti, Cardoso & Starinets 2009), with M = rs/2 and time in M/c.
+ */
+export function ringdown(rs: number, c: number, t: number): number {
+  const perSecond = (2 * c) / rs;
+  return Math.cos(0.37367 * perSecond * t) * Math.exp(-0.08896 * perSecond * t);
+}
