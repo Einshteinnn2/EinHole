@@ -196,7 +196,8 @@ fn supplied(id: u32, j: u32) -> Parcel {
   // The true radius here, as in the pull below: rs above only sizes the annulus.
   let speed = sqrt(params.holes[j].w * r) / (r - params.motion[j].w * (1.0 - params.newtonian));
   let pos = params.holes[j].xyz + r * radial + (random(seed + 2u) - 0.5) * rs * 0.55 * n;
-  return Parcel(pos, 1.0, params.motion[j].xyz + speed * cross(n, radial), 0.0);
+  // An edge of 0 means no disk to feed: the parcel stays dead.
+  return Parcel(pos, select(0.0, 1.0, edge > 0.0), params.motion[j].xyz + speed * cross(n, radial), 0.0);
 }
 // The pair's centre of mass, and from the first hole to the second.
 fn centre() -> vec3f {

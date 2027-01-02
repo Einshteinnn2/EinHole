@@ -110,4 +110,9 @@ describe('GPU gas disk feed', () => {
       expect(Math.hypot(px - a, z)).toBeLessThan(limit + 0.01);
     }
   }, 120_000);
+
+  it('with a companion too near for a disk: parcels stay gone', async () => {
+    const a = 8, out = await swallow(1, RS, a);
+    for (let i = 0; i < N; i++) expect(out[8 * i + 3]).toBe(0);
+  }, 120_000);
 });

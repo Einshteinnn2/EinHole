@@ -76,4 +76,13 @@ describe('Disks of two holes', () => {
     const far = brought.filter((i) => distance(added, p.posX[i], p.posY[i], p.posZ[i]) > 1.05 * limit);
     expect(far).toEqual([]);
   });
+
+  it('a pair too close for a disk gets no new gas', () => {
+    const { engine, main, added } = tap(12);
+    const p = engine.particles;
+    const supply = engine as unknown as { respawnInAccretionStream(i: number, hole: typeof main): void };
+    supply.respawnInAccretionStream(0, main);
+    expect(p.flags[0]).toBe(0);
+    expect(addDiskAround(engine, added, createSeededRng(7), 1)).toBe(0);
+  });
 });

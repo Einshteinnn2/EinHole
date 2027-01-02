@@ -1343,8 +1343,10 @@ export class PhysicsEngine {
     for (const o of this.bodies) {
       if (o === bh || !o.active || o.kind !== 'black_hole') continue;
       rMax = diskEdge(rMax, rs, Math.hypot(o.posX - bh.posX, o.posY - bh.posY, o.posZ - bh.posZ), bh.mass, o.mass);
+      // Our choice: a cut disk is fed in its outer quarter.
       rMin = Math.min(rMin, 0.75 * rMax);
     }
+    if (rMax === 0) return this.particles.kill(index); // no disk to feed: the gas is gone
     const r = rMin + this.rng() * (rMax - rMin);
     const angle = this.rng() * Math.PI * 2;
     const height = (this.rng() - 0.5) * rs * 0.55;
