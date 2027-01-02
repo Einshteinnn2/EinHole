@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GasCollisions } from './collisions.ts';
 import { ParticlePool } from './particlePool.ts';
 import { PhysicsEngine } from './engine.ts';
@@ -841,4 +841,19 @@ describe('recurring infall', () => {
     }
     expect(taken).toBeGreaterThan(own * 0.03);
   }, 120_000);
+});
+
+describe('Step cost', () => {
+  // Math.hypot is several times slower than sqrt of a sum of squares in V8, and the step calls it per parcel.
+  it.each(['gargantua', 'binary', 'tidal_collision', 'algol', 'merger', 'cloud'] as const)(
+    'a step of %s calls no Math.hypot', (id) => {
+      const engine = new PhysicsEngine();
+      loadScenePreset(engine, id, 4000);
+      engine.config.enableAccretionFeed = true;
+      const spy = vi.spyOn(Math, 'hypot');
+      for (let k = 0; k < 240; k++) engine.step(1 / 120);
+      const calls = spy.mock.calls.length;
+      spy.mockRestore();
+      expect(calls).toBe(0);
+    });
 });
