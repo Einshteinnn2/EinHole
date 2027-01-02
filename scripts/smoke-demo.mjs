@@ -976,12 +976,14 @@ try {
     // A new body does not cover the scene with its numbers.
     await page.locator('[data-open="create"]').click();
     await page.locator('[data-create="black_hole"]').click();
+    const speed = await page.locator('#ctl-timescale').inputValue();
     await page.mouse.move(300, 250);
     await page.mouse.down();
     await page.mouse.move(300, 235, { steps: 5 });
     await page.mouse.up();
-    // The spawn happened: a thrown body speeds time up on the slider.
-    await page.waitForFunction(() => Number(document.querySelector('#ctl-timescale').value) > 1);
+    // The spawn happened, and it left the speed of time to the user.
+    await page.locator('#placement-banner').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#ctl-timescale').inputValue(), speed, 'A thrown body changed the time speed');
     assert(await page.locator('#body-inspector').isHidden(), 'Creating a body opened its panel');
     await page.close();
     if (server && name === 'desktop') {
