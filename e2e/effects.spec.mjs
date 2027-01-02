@@ -12,7 +12,7 @@ async function open(page, scene) {
     Math.random = () => (s = (s * 48271) % 2147483647) / 2147483647;
   });
   await page.clock.install({ time: 0 });
-  await page.clock.pauseAt(1000); // no frame runs by itself: only run() and the lag test move time
+  await page.clock.pauseAt(60_000); // no frame runs by itself: only run() and the lag test move time
   await page.goto('/');
   await page.clock.runFor(100);
   await page.evaluate((name) => document.querySelector(`[data-scene="${name}"]`).click(), scene);
@@ -199,13 +199,16 @@ test.describe('on a sharp screen', () => {
     await algol(page);
     await press(page, '#btn-pause');
     await run(page, 600); // the camera glides on after the pause: let it rest
+    const drawn = [];
     const draw = async (detail) => {
       await set(page, 'ctl-detail', detail);
       await run(page, 2);
+      drawn.push(await page.evaluate(() => document.getElementById('viewport').width));
       return shot(page);
     };
     const full = await draw(1);
     const half = await draw(0.5);
+    expect(drawn[1]).toBeLessThan(drawn[0]); // the simplification was applied
     const seen = (picture) => [redGas, warmStar, blueStar].map((colour) => pixels(picture, colour).length);
     const [before, after] = [seen(full), seen(half)];
     console.log('8', before.join(' '), '/', after.join(' '));
