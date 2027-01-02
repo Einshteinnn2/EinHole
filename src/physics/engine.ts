@@ -14,7 +14,7 @@ import {
   DEBRIS_BUDGET,
   DEBRIS_LIFE,
 } from './types.ts';
-import { dragShare } from './laws.ts';
+import { captureRadius, dragShare, holePull } from './laws.ts';
 import { GasGravity } from './gasGravity.ts';
 import { mainSequenceTemperature } from './mainSequence.ts';
 import { GasCollisions, DENSITY_CELL, mergeDebris } from './collisions.ts';
@@ -82,10 +82,6 @@ export function ringdown(rs: number, c: number, t: number): number {
  * separation (arXiv:0904.0913). The floor at 0.05 rs only keeps the number finite:
  * gas and bodies are swallowed at 2 rs, before the pull diverges.
  */
-function holePull(G: number, rs: number, r: number): number {
-  return G / (r * Math.max(r - rs, 0.05 * rs) ** 2);
-}
-
 /** Blandford-Znajek jet power over the rest-mass inflow, for a disk that holds as much magnetic
  *  flux as it can (Tchekhovskoy et al. 2010, eq. for P(Omega_H); 2011, flux phi = 50). */
 export function jetEfficiency(spin: number): number {
@@ -193,6 +189,10 @@ export class PhysicsEngine {
   /** Two holes inside a common ring: their separation when the scene made it, 0 without a ring.
    *  Swallowed and flung-out gas comes back at the ring's inner side. A scene sets this. */
   ringSupply = 0;
+  /** Product of the factors of scaleGasMass, for gas that the card got before a change. */
+  gasScale = 1;
+  /** True while the gas of the graphics card runs: it then counts what falls into the holes. */
+  cardGas = false;
 
   constructor(config?: Partial<PhysicsConfig>, particleCapacity: number = MAX_PARTICLES) {
     this.config = { ...DEFAULT_PHYSICS_CONFIG, ...config };
@@ -223,6 +223,8 @@ export class PhysicsEngine {
     this.donorDue = 0;
     this.diskParcelMass = 0;
     this.ringSupply = 0;
+    this.cardGas = false;
+    this.gasScale = 1;
     this.accumulator = 0;
     this.initialEnergy = 0;
     this.energyInitialized = false;
@@ -441,7 +443,7 @@ export class PhysicsEngine {
       for (const bh of bodies) {
         if (!bh.active || bh.kind !== 'black_hole') continue;
         const d2 = (bh.posX - b.posX) ** 2 + (bh.posY - b.posY) ** 2 + (bh.posZ - b.posZ) ** 2;
-        if (d2 <= (bh.radius * this.config.absorptionRadiusMul) ** 2) {
+        if (d2 <= captureRadius(bh.radius, this.config.absorptionRadiusMul) ** 2) {
           // A body swallowed whole never became a gas flow: it feeds no jet.
           this.accrete(bh, b.mass, b.velX, b.velY, b.velZ);
           b.active = false;
@@ -746,7 +748,7 @@ export class PhysicsEngine {
       if (!b.active) continue;
       const isBH = b.kind === 'black_hole';
       const rs = isBH && usePaczynskiWiita ? b.radius : 0;
-      const capture2 = isBH ? (b.radius * absorptionRadiusMul) ** 2 : 0;
+      const capture2 = isBH ? captureRadius(b.radius, absorptionRadiusMul) ** 2 : 0;
       const surface2 = isBH ? 0 : b.radius * b.radius;
       const x = b.posX, y = b.posY, z = b.posZ, m = b.mass;
       let ax = 0, ay = 0, az = 0;
@@ -880,6 +882,26 @@ export class PhysicsEngine {
   /** Gas falls into a hole: the hole gains it and its inflow, which powers the jet, counts it. */
   private swallowGas(bh: MassiveBody, mass: number, vx: number, vy: number, vz: number, weigh = true): void {
     this.accrete(bh, mass, vx, vy, vz, weigh);
+    this.feedJet(bh, mass);
+  }
+
+  /**
+   * Gas of the graphics card that fell into a hole: the weighed part gives the hole mass and
+   * momentum, all of it flares and feeds the jet. A hole that has merged since passes it to the heaviest.
+   */
+  gasFell(holeId: number, mass: number, weighed: number, px: number, py: number, pz: number): void {
+    const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
+    const bh = holes.find((b) => b.id === holeId) ?? holes.sort((a, b) => b.mass - a.mass)[0];
+    if (!bh) return;
+    if (weighed > 0) {
+      this.gain(bh, weighed, px / weighed, py / weighed, pz / weighed);
+      bh.radius = schwarzschildRadius(bh.mass, this.config.G, this.config.c);
+    }
+    bh.flareEnergy = Math.min(3, bh.flareEnergy + 80 * mass);
+    this.feedJet(bh, mass);
+  }
+
+  private feedJet(bh: MassiveBody, mass: number): void {
     let fed = this.inflow.get(bh.id);
     if (!fed) this.inflow.set(bh.id, fed = { eaten: 0, rate: 0 });
     fed.eaten += mass;
@@ -1005,12 +1027,18 @@ export class PhysicsEngine {
         const dx = x - bh.posX, dy = y - bh.posY, dz = z - bh.posZ;
         const d2 = dx * dx + dy * dy + dz * dz;
         if (heat && bh.mass / d2 > pull) { pull = bh.mass / d2; owner = bh; }
-        const limit = bh.radius * absorptionRadiusMul;
+        const limit = captureRadius(bh.radius, absorptionRadiusMul);
         if (d2 <= limit * limit) {
           const pm = p.mass[i];
           // Supplied ring gas is made of test particles (ringSupply.law.test.ts): an endless supply
           // with weight would grow the holes and change their orbit.
-          this.swallowGas(bh, pm, vx, vy, vz, isTidal !== 0 || p.donor[i] !== SUPPLIED_GAS);
+          if (this.cardGas && !isTidal) {
+            // The card counts this gas (gasFell); here only the tally of parcels goes on.
+            bh.absorbedCount++;
+            this.absorbedTotal++;
+          } else {
+            this.swallowGas(bh, pm, vx, vy, vz, isTidal !== 0 || p.donor[i] !== SUPPLIED_GAS);
+          }
           swallowed = true;
           if (ring && !isTidal) {
             this.respawnInRing(i, ring[0], ring[1]);
@@ -1111,6 +1139,7 @@ export class PhysicsEngine {
     if (!(factor > 0) || factor === 1) return;
     for (let i = 0; i < count; i++) mass[i] *= factor;
     this.diskParcelMass *= factor;
+    this.gasScale *= factor;
     for (const [id, rho] of this.donorDensity) this.donorDensity.set(id, rho * factor);
     // New masses are not a compression: the next pass measures the density afresh.
     this.particles.density.fill(-1);

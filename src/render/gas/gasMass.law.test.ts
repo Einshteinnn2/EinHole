@@ -17,7 +17,7 @@ async function card() {
   const device = {
     createBuffer: () => ({ destroy: noop }), createBindGroup: noop, createShaderModule: noop,
     createComputePipelineAsync: pipeline, createRenderPipelineAsync: pipeline,
-    createCommandEncoder: () => ({ beginComputePass: () => pass, finish: noop }),
+    createCommandEncoder: () => ({ beginComputePass: () => pass, copyBufferToBuffer: noop, clearBuffer: noop, finish: noop }),
     addEventListener: noop, lost: new Promise(noop),
     queue: { submit: noop, writeBuffer: (_: unknown, __: number, data: ArrayBuffer) => {
       if (data.byteLength === PARAMS_BYTES) params = new Float32Array(data);

@@ -36,6 +36,7 @@ export function gasForces(engine: PhysicsEngine): { holes: GasHole[]; solids: Ga
   for (const b of engine.bodies) {
     if (!b.active) continue;
     const state = {
+      id: b.id,
       x: b.posX + lag * b.velX, y: b.posY + lag * b.velY, z: b.posZ + lag * b.velZ,
       vx: b.velX, vy: b.velY, vz: b.velZ, mass: b.mass * engine.config.G,
     };
@@ -58,6 +59,8 @@ export function gasForces(engine: PhysicsEngine): { holes: GasHole[]; solids: Ga
  * CPU disk parcels stay.
  */
 export class GasLayer {
+  /** engine.gasScale when the card got its parcels. */
+  private seededScale = 1;
   private gas: GpuGas | null = null;
   private readonly canvas: HTMLCanvasElement;
   private readonly seeded = new Set<MassiveBody>();
@@ -78,6 +81,8 @@ export class GasLayer {
 
   /** True when this frame's disk gas comes from the graphics card. */
   frame(engine: PhysicsEngine, view: GasView, drawnHoles: readonly GasHole[]): boolean {
+    // Until this frame says otherwise, the CPU counts the gas that falls into the holes.
+    engine.cardGas = false;
     const gas = this.gas;
     if (!gas) return false;
     const holes = engine.bodies.filter((b) => b.active && b.kind === 'black_hole');
@@ -99,6 +104,7 @@ export class GasLayer {
         const data = seedGas(engine, Math.min(this.cap, 4 * engine.targetParticleCount), Math.random);
         if (data.some((x) => x !== 0)) {
           gas.load(data);
+          this.seededScale = engine.gasScale;
           pushes.length = 0;
           holes.forEach((h) => this.seeded.add(h));
         } else {
@@ -129,6 +135,12 @@ export class GasLayer {
       return false;
     }
     this.canvas.style.visibility = '';
+    // From here the gas of the card alone counts: what fell in earlier frames arrives now.
+    engine.cardGas = true;
+    const denser = engine.gasScale / this.seededScale;
+    for (const f of gas.takeFallen()) {
+      engine.gasFell(f.id, f.mass * denser, f.weighed * denser, f.px * denser, f.py * denser, f.pz * denser);
+    }
     advance(Math.min(0.2, time - this.simTime));
     this.simTime = Math.max(this.simTime, time);
     return true;

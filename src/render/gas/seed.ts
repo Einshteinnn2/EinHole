@@ -1,7 +1,7 @@
 import type { PhysicsEngine } from '../../physics/engine.ts';
-import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from '../../physics/particlePool.ts';
+import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, SUPPLIED_GAS } from '../../physics/particlePool.ts';
 
-/** Floats per GPU parcel: position, alive flag, velocity, padding. */
+/** Floats per GPU parcel: position, alive flag, velocity, signed mass (MOVE). */
 export const GAS_STRIDE = 8;
 /** Gas parcels of the full picture, and the fewest a device gets: the gas is always there. */
 export const FULL = 100_000;
@@ -47,7 +47,8 @@ export function seedGas(engine: PhysicsEngine, count: number, random: () => numb
       owner.velX + c * vx + s * (ny * vz - nz * vy),
       owner.velY + c * vy + s * (nz * vx - nx * vz),
       owner.velZ + c * vz + s * (nx * vy - ny * vx),
-      0,
+      // The parent's mass over its children; below zero for supplied gas, which weighs nothing.
+      (p.donor[i] === SUPPLIED_GAS ? -1 : 1) * p.mass[i] * parents.length / count,
     ], k * GAS_STRIDE);
   }
   return out;
