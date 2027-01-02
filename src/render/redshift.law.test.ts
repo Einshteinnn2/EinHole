@@ -2,6 +2,9 @@
  * @law Frequency shift of gas on a circular orbit around a non-spinning hole, seen far away:
  *      g = √(1 − 3M/r) / (1 − Ω·b), Ω = √(M/r³), b = photon angular momentum about the orbit axis / energy.
  * Source: https://doi.org/10.1086/154033 (Cunningham 1975; here with the spin set to zero)
+ *      Gravitational time dilation at rest: a clock at r runs at √(1 − rs/r) of a far clock, so the
+ *      light of a body there arrives red-shifted by that factor (measured by Pound & Rebka 1960).
+ * Source: https://doi.org/10.1103/PhysRevLett.4.337
  */
 import { describe, expect, it } from 'vitest';
 import { createSeededRng } from '../physics/rng.ts';
@@ -58,5 +61,23 @@ describe('disk redshift', () => {
     });
     console.log('disk redshift: worst relative difference', worst.toExponential(2));
     expect(worst).toBeLessThan(1e-4); // single-precision GPU arithmetic
+  }, 120_000);
+});
+
+const clock = `precision highp float;
+uniform float uR;
+out vec4 outColor;
+const int uBhCount = 1;
+const vec4 uBhPosRs[4] = vec4[4](vec4(0.0, 0.0, 0.0, 2.0), vec4(0.0), vec4(0.0), vec4(0.0));
+${cut('float lapseAt(vec3 p) {', 'return sqrt')}}
+void main() { outColor = vec4(lapseAt(vec3(uR, 0.0, 0.0))); }`;
+
+describe('gravitational time dilation', () => {
+  it('slows a clock by √(1 − rs/r): slower closer to the hole', async () => {
+    const radii = [4, 6, 11, 22, 200];
+    const rows = await renderRows(clock, radii.map((r) => ({
+      width: 1, output: 0, uniforms: { uR: { type: '1f' as const, value: [r] } },
+    })));
+    radii.forEach((r, i) => expect(rows[i][0]).toBeCloseTo(Math.sqrt(1 - 2 / r), 5));
   }, 120_000);
 });
