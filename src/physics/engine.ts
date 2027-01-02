@@ -36,6 +36,7 @@ import { systemEnergy, systemMomentum } from './energy.ts';
 import { tidalField } from './tides.ts';
 import { launchVelocity } from './launch.ts';
 import { collideStars } from './starCollision.ts';
+import { barycentre, copyAlongOrbit, hillOwner, regrid, type Frame } from './gasPool.ts';
 import { sumSystem, unbound } from './escape.ts';
 import { disruptStars, measureDonors } from './disruption.ts';
 import { pushGas } from './impulse.ts';
@@ -76,32 +77,6 @@ export const DISK_ROOM = 0.88;
 /** Seconds of scene time over which the inflow into a hole is averaged. Our choice: long against
  *  the arrival of single parcels, short against the draining of a disk. */
 const INFLOW_TIME = 5;
-
-/** Where a thing is and how it moves. */
-type Frame = Pick<MassiveBody, 'posX' | 'posY' | 'posZ' | 'velX' | 'velY' | 'velZ'>;
-
-/** Index of the hole in whose Hill region the point lies (half way to every other), else -1. */
-function hillOwner(holes: readonly (Frame & { mass: number })[], x: number, y: number, z: number): number {
-  let owner = -1, pull = 0;
-  holes.forEach((h, j) => {
-    const strength = h.mass / ((x - h.posX) ** 2 + (y - h.posY) ** 2 + (z - h.posZ) ** 2);
-    if (strength > pull) { pull = strength; owner = j; }
-  });
-  const o = holes[owner];
-  return o && holes.every((h) => h === o || Math.hypot(x - o.posX, y - o.posY, z - o.posZ)
-    < 0.5 * Math.hypot(h.posX - o.posX, h.posY - o.posY, h.posZ - o.posZ)) ? owner : -1;
-}
-
-function barycentre(bodies: readonly (Frame & { mass: number })[]): Frame {
-  const c = { posX: 0, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0 };
-  const M = bodies.reduce((sum, b) => sum + b.mass, 0);
-  for (const b of bodies) {
-    const w = b.mass / M;
-    c.posX += w * b.posX; c.posY += w * b.posY; c.posZ += w * b.posZ;
-    c.velX += w * b.velX; c.velY += w * b.velY; c.velZ += w * b.velZ;
-  }
-  return c;
-}
 
 export class PhysicsEngine {
   readonly config: PhysicsConfig;
@@ -1073,65 +1048,7 @@ export class PhysicsEngine {
     // The same gas in more parcels: each one lighter.
     this.diskParcelMass *= this.targetParticleCount / goal;
     this.targetParticleCount = goal;
-    const gas: number[] = [];
-    for (let i = 0; i < p.count; i++) {
-      if (p.flags[i] === PARTICLE_FLAG_ALIVE) gas.push(i);
-    }
-    const n = gas.length;
-    if (!n || goal === n) return;
-    if (goal < n) {
-      let total = 0, kept = 0;
-      const survivors: number[] = [];
-      for (let k = 0; k < n; k++) {
-        const i = gas[k];
-        total += p.mass[i];
-        if (Math.floor(((k + 1) * goal) / n) > Math.floor((k * goal) / n)) {
-          survivors.push(i);
-          kept += p.mass[i];
-        } else p.kill(i);
-      }
-      // Parcels differ in mass, so scale by what is really left.
-      for (const i of survivors) p.mass[i] *= total / kept;
-    } else {
-      const add = Math.min(goal - n, p.capacity - p.aliveCount);
-      let total = 0, copied = 0;
-      for (const i of gas) total += p.mass[i];
-      for (let k = 0; k < add; k++) copied += p.mass[gas[k % n]];
-      for (const i of gas) p.mass[i] *= total / (total + copied);
-      for (let k = 0; k < add; k++) {
-        const slot = p.acquireSlot(p.capacity);
-        if (p.flags[slot]) break; // taken, asleep included
-        this.copyAlongOrbit(gas[k % n], slot);
-      }
-    }
-    this.initializeState();
-  }
-
-  /** Rotate a parcel about the axis it orbits and put the copy into `slot`. */
-  private copyAlongOrbit(from: number, slot: number): void {
-    const p = this.particles;
-    const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
-    // Gas outside every Hill sphere orbits the pair, not one hole.
-    const j = hillOwner(holes, p.posX[from], p.posY[from], p.posZ[from]);
-    const frame = j < 0 ? barycentre(holes) : holes[j];
-    const c = { x: frame.posX, y: frame.posY, z: frame.posZ, vx: frame.velX, vy: frame.velY, vz: frame.velZ,
-      nx: j < 0 ? 0 : holes[j].diskNormalX, ny: j < 0 ? 1 : holes[j].diskNormalY, nz: j < 0 ? 0 : holes[j].diskNormalZ };
-    const angle = this.rng() * 2 * Math.PI;
-    const cos = Math.cos(angle), sin = Math.sin(angle);
-    const turn = (x: number, y: number, z: number): [number, number, number] => {
-      const dot = (x * c.nx + y * c.ny + z * c.nz) * (1 - cos);
-      return [
-        x * cos + (c.ny * z - c.nz * y) * sin + c.nx * dot,
-        y * cos + (c.nz * x - c.nx * z) * sin + c.ny * dot,
-        z * cos + (c.nx * y - c.ny * x) * sin + c.nz * dot,
-      ];
-    };
-    const [x, y, z] = turn(p.posX[from] - c.x, p.posY[from] - c.y, p.posZ[from] - c.z);
-    const [vx, vy, vz] = turn(p.velX[from] - c.vx, p.velY[from] - c.vy, p.velZ[from] - c.vz);
-    p.setParticle(slot, c.x + x, c.y + y, c.z + z, c.vx + vx, c.vy + vy, c.vz + vz,
-      p.temp[from], p.mass[from]);
-    p.age[slot] = p.age[from];
-    p.donor[slot] = p.donor[from];
+    if (regrid(p, goal, (from, slot) => copyAlongOrbit(p, from, slot, this.bodies, this.rng))) this.initializeState();
   }
 
   /**
