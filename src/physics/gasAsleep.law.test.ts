@@ -6,12 +6,15 @@
  *
  * Source: https://doi.org/10.1086/151823 (Toomre & Toomre 1972, restricted three-body)
  * Source: https://doi.org/10.1086/160960 (Eggleton 1983, radii of Roche lobes)
+ * Source: https://doi.org/10.3847/1538-4357/ab2b40 (Chan et al. 2019, stream-disk collision: the
+ * effect that is missing while torn gas flies past a hidden disk, which is not the disk on screen)
  */
 import { describe, expect, it } from 'vitest';
 import { loadScenePreset } from '../scenes/presets.ts';
 import { seedGas } from '../render/gas/seed.ts';
 import { PhysicsEngine } from './engine.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
+import { circularOrbitalSpeed } from './types.ts';
 
 const DT = 1 / 120;
 
@@ -122,14 +125,40 @@ describe('The hidden copy of the card gas', () => {
     expect(h.mass).toBe(mass);
   });
 
-  it('is stepped where torn gas flies, and where the card does not draw', () => {
-    for (const engine of [binary(), binary(false)]) {
-      if (engine.cardGas) engine.particles.setParticle(0, 60, 0, 0, 0, 0, 0, 5000, 0.1, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
-      const x = engine.particles.posX[1];
-      run(engine, 30);
-      expect(engine.gasAsleep).toBe(false);
-      expect(engine.particles.posX[1]).not.toBe(x);
-    }
+  // The copy is not the disk on screen, so torn gas must neither hit it nor wake it.
+  it('lets torn gas fly as if the hidden disk were not there', () => {
+    const scene = (hidden: boolean) => {
+      const engine = binary(), p = engine.particles;
+      run(engine, 2);
+      const [h] = engine.bodies, torn: number[] = [];
+      const { G, c, usePaczynskiWiita } = engine.config;
+      const speed = circularOrbitalSpeed(h.mass, 8, G, c, usePaczynskiWiita);
+      // A clump of torn gas that crosses the disk of one hole.
+      for (let k = 0; k < 200; k++) {
+        // New slots at the end: both scenes put the clump at the same places.
+        const slot = p.count++;
+        torn.push(slot);
+        p.setParticle(slot, h.posX + 8 + (k % 10) * 0.05, h.posY, h.posZ + (k % 7) * 0.05,
+          h.velX, h.velY, h.velZ + speed * (1 - (k % 20) * 0.02), 6000, 0.01, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
+      }
+      if (!hidden) for (let i = 0; i < torn[0]; i++) { p.flags[i] = 0; p.aliveCount--; }
+      engine.initializeState();
+      run(engine, 240);
+      const state = torn.map((i) => [p.flags[i], p.posX[i], p.posY[i], p.posZ[i], p.velX[i], p.velY[i], p.velZ[i]]);
+      return { engine, state, bodies: engine.bodies.map((b) => [b.posX, b.posZ, b.velX, b.velZ, b.mass]) };
+    };
+    const over = scene(true), bare = scene(false);
+    expect(over.engine.gasAsleep).toBe(true);
+    expect(over.state.filter((t) => t[0] & PARTICLE_FLAG_TIDAL).length).toBeGreaterThan(100);
+    expect(over.state).toEqual(bare.state);
+    expect(over.bodies).toEqual(bare.bodies);
+  });
+
+  it('is stepped where the card does not draw', () => {
+    const engine = binary(false), x = engine.particles.posX[1];
+    run(engine, 30);
+    expect(engine.gasAsleep).toBe(false);
+    expect(engine.particles.posX[1]).not.toBe(x);
   });
 });
 
