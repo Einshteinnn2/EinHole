@@ -151,6 +151,7 @@ export class GpuGas {
   private fresh = false;
   /** Some parcel loaded has a mass that counts: the rest is test gas. */
   private weighs = false;
+  private readonly lags = new Array<number>(24).fill(0);
 
   /** Replace all parcels. Layout: see seed.ts. */
   load(data: Float32Array<ArrayBuffer>): void {
@@ -187,6 +188,7 @@ export class GpuGas {
     let total = 0;
     for (let i = 7; i < data.length; i += GAS_STRIDE) total += Math.abs(data[i]);
     this.unit = total / count / 1024 || 1;
+    this.lags.fill(0);
     this.weighs = data.some((m, i) => i % GAS_STRIDE === 7 && m > 0);
     this.loads++;
     this.holeIds = [-1, -1, -1, -1];
@@ -227,6 +229,9 @@ export class GpuGas {
     u[60 + 8 * MAX_MASSIVE_BODIES] = bodies.length;
     f[61 + 8 * MAX_MASSIVE_BODIES] = this.unit;
     f[62 + 8 * MAX_MASSIVE_BODIES] = model.G ?? 0;
+    // The time since the parcels that the gravity pass kicks now were last kicked: one period of steps.
+    this.lags[u[57] % this.lags.length] = dt;
+    f[63 + 8 * MAX_MASSIVE_BODIES] = this.lags.reduce((a, b) => a + b, 0);
     // A hole keeps its place in the counts: after a merger the counts on the way stay its own.
     const ids = holes.slice(0, 4).map((h) => h.id ?? 0);
     ids.forEach((id, i) => {

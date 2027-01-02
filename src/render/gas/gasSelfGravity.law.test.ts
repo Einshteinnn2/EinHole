@@ -8,7 +8,11 @@ import { createServer, type ViteDevServer } from 'vite';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-const G = 1, SOFTENING = 0.05, DT = 1e-3, PERIOD = 24;
+const G = 2, SOFTENING = 0.05, PERIOD = 24;
+/** Two periods of uneven steps, as on a device that stalls: one step is twenty times the others. */
+const STEPS = Array.from({ length: 2 * PERIOD }, (_, k) => (k === 30 ? 1e-2 : 5e-4));
+/** A parcel is kicked at step i % 24 of each period: by then the gas has felt this long a pull. */
+const felt = (i: number) => STEPS.slice(0, PERIOD + (i % PERIOD) + 1).reduce((a, b) => a + b, 0);
 /** The card's own floor of the softening, where parcels stand for a continuous gas. */
 const FLOOR = 0.25;
 
@@ -53,25 +57,26 @@ describe('Self-gravity of the gas of the card', () => {
     await server?.close();
   });
 
-  /** The acceleration of each parcel, from the speed it gains at rest in one period. */
-  async function card(list: [number, number, number, number][]): Promise<[number, number, number][]> {
+  /** The acceleration of each parcel, from the speed it gains at rest. */
+  async function card(list: [number, number, number, number][], denser = 1): Promise<[number, number, number][]> {
     const data = list.flatMap(([x, y, z, m]) => [x, y, z, 1, 0, 0, 0, m]);
     const out = await page.evaluate(([data, model]) => (globalThis as unknown as
       { selfGravity(d: unknown, m: unknown): Promise<number[]> }).selfGravity(data, model),
-    [data, { G, softening: SOFTENING, dt: DT, steps: PERIOD }] as const);
-    return list.map((_, i) => [0, 1, 2].map((k) => out[i * 8 + 4 + k] / (DT * PERIOD)) as [number, number, number]);
+    [data, { G, softening: SOFTENING, dts: STEPS, denser }] as const);
+    return list.map((_, i) => [0, 1, 2].map((k) => out[i * 8 + 4 + k] / felt(i)) as [number, number, number]);
   }
 
-  it('is the direct sum for a gas of few parcels, and leaves test gas out', async () => {
+  it('is the direct sum for a gas of few parcels, over uneven steps, and leaves test gas out', async () => {
     // Every fourth parcel is supplied test gas.
     const list = disk(1500, 2.5).map((p, i) => (i % 4 ? p : [p[0], p[1], p[2], -p[3]] as typeof p));
-    const got = await card(list);
-    const want = list.map((p, i) => (p[3] > 0 ? exact(list, i) : [0, 0, 0]));
+    // The gas slider at three after the parcels were made: every mass counts three times.
+    const got = await card(list, 3);
+    const want = list.map((p, i) => (p[3] > 0 ? exact(list, i).map((a) => 3 * a) : [0, 0, 0]));
     const rms = Math.sqrt(want.reduce((s, a) => s + a[0] ** 2 + a[1] ** 2 + a[2] ** 2, 0) / list.length);
     let worst = 0;
     got.forEach((a, i) => (worst = Math.max(worst, Math.hypot(...a.map((v, k) => v - want[i][k])))));
     expect(rms).toBeGreaterThan(1e-3);
-    // f32 parcels that move by a*dt^2 during the period.
+    // f32 parcels that move by a*t^2 during the steps.
     expect(worst / rms).toBeLessThan(0.01);
   }, 60_000);
 
@@ -89,8 +94,8 @@ describe('Self-gravity of the gas of the card', () => {
         n++;
       });
       expect(n).toBeGreaterThan(30);
-      // The pull itself is 0.002 to 0.004 here and the sample is off by 0.0005 at most.
-      expect(Math.abs(have - want) / n).toBeLessThan(0.0007);
+      // The pull itself is 0.004 to 0.008 here and the sample is off by 0.001 at most.
+      expect(Math.abs(have - want) / n).toBeLessThan(0.0014);
     }
   }, 120_000);
 });

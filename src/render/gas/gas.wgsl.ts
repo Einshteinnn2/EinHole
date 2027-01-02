@@ -43,6 +43,7 @@ struct Params {
   solidCount: u32,
   unit: f32,                  // mass of one count of the fallen gas
   G: f32,                     // gravity between the parcels; 0: none
+  since: f32,                 // the time of the last 24 steps
   slots: vec4u,               // where each hole's fallen gas is counted; a hole keeps its place
 }
 fn nodeIndex(c: vec3i) -> u32 { return u32((c.x * GRID.y + c.y) * GRID.z + c.z); }
@@ -120,7 +121,7 @@ fn at(c: vec3i, fallback: vec3f) -> vec3f {
 
 /**
  * The gas that weighs pulls on itself (gasSelfGravity.law.test.ts), as in engine gasGravity: test gas,
- * with a negative mass, stays out. Each step kicks one parcel in PERIOD by the pull of that long, so the
+ * with a negative mass, stays out. Each step kicks one parcel in PERIOD by the pull of the time since its last kick, so the
  * cost stays level. Above SOURCES parcels every stride-th one stands for its neighbours, another set each
  * period. SOFT is the length below which the parcels are not a gas: our choice.
  */
@@ -144,7 +145,7 @@ const SOFT = 0.25;
     let d = parcels[j].pos - at;
     pull += d * (pairPull(params.G, dot(d, d) + params.soft + SOFT * SOFT) * mass);
   }
-  parcels[i].vel += pull * (f32(stride) * params.dt * f32(PERIOD));
+  parcels[i].vel += pull * (f32(stride) * params.since);
 }`;
 
 /** Gas force from the grid, then the gravity of all bodies in short substeps. */

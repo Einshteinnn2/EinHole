@@ -164,11 +164,15 @@
     return { lit, light };
   };
 
-  // The parcels at rest after one period of the self-gravity pass (gasSelfGravity.law.test.ts).
-  window.selfGravity = async (list, { G, softening, dt, steps }) => {
+  // The parcels at rest after some steps of self-gravity, with the model that the layer builds from the
+  // engine (gasSelfGravity.law.test.ts). `denser` is the gas slider since the parcels were made.
+  window.selfGravity = async (list, { G, softening, dts, denser }) => {
     const { gas } = await screen();
+    const engine = new PhysicsEngine();
+    Object.assign(engine.config, { G, softening });
+    const model = { ...gasForces(engine, denser).model, viscosity: 0, pressure: 0, feed: false };
     gas.load(new Float32Array(list));
-    for (let k = 0; k < steps; k++) gas.step([], dt, { newtonian: false, viscosity: 0, pressure: 0, softening, G });
+    for (const dt of dts) gas.step([], dt, model);
     return Array.from(await gas.read());
   };
 

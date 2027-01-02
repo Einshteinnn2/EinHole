@@ -31,7 +31,7 @@ function diskOf(b: MassiveBody): [number, number, number, number] {
  * Bodies are at their drawn places: ahead of the last physics step.
  * @public Also imported by scripts/gas-check.html (gasBody.law.test.ts).
  */
-export function gasForces(engine: PhysicsEngine): { holes: GasHole[]; solids: GasBody[]; model: GasModel } {
+export function gasForces(engine: PhysicsEngine, denser = 1): { holes: GasHole[]; solids: GasBody[]; model: GasModel } {
   const lag = engine.frameLag;
   const holes: GasHole[] = [], solids: GasBody[] = [];
   for (const b of engine.bodies) {
@@ -46,7 +46,9 @@ export function gasForces(engine: PhysicsEngine): { holes: GasHole[]; solids: Ga
   }
   const model = {
     newtonian: !engine.config.usePaczynskiWiita, viscosity: engine.config.viscosityAlpha,
-    softening: engine.config.softening, G: engine.config.G,
+    softening: engine.config.softening,
+    // The gas slider since the parcels were made scales the mass of each, here through G.
+    G: engine.config.G * denser,
     feed: engine.config.enableAccretionFeed, ringSupply: engine.ringSupply,
   };
   return { holes, solids, model };
@@ -148,7 +150,7 @@ export class GasLayer {
       return false;
     }
     this.canvas.style.display = 'block';
-    const { holes: states, solids, model } = gasForces(engine);
+    const { holes: states, solids, model } = gasForces(engine, engine.gasScale / this.seededScale);
     const advance = (dt: number) => {
       for (const push of pushes.splice(0)) gas.impulse(push);
       gas.step(states, dt, model, solids);
