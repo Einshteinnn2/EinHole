@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { GasCollisions } from './collisions.ts';
 import { ParticlePool } from './particlePool.ts';
-import { createSeededRng, PhysicsEngine } from './engine.ts';
+import { PhysicsEngine } from './engine.ts';
+import { createSeededRng } from './rng.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
 import { addDiskAround, loadScenePreset, spawnInfallingStar } from '../scenes/presets.ts';
 import { dive } from './law.fixture.ts';

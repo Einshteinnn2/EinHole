@@ -33,19 +33,7 @@ import {
   ParticlePool,
   SUPPLIED_GAS,
 } from './particlePool.ts';
-
-/**
- * Deterministic fast PRNG (Mulberry32) so scenes and tidal stripping are reproducible.
- */
-export function createSeededRng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { createSeededRng } from './rng.ts';
 
 /**
  * Pure TypeScript, headless-testable gravitational physics engine.
@@ -67,16 +55,6 @@ const COLLISION_TIME = 0.8;
 const STEP_BUDGET_MS = 12;
 /** Ten times speed at 60 frames a second. The GPU gas follows at most 0.2 s a frame. */
 const MAX_SUBSTEPS = 20;
-
-/**
- * The new hole's horizon swings as cos(ωt)·e^(-t/τ): the fundamental
- * quadrupole mode of a Schwarzschild hole, Mω = 0.37367, M/τ = 0.08896
- * (Berti, Cardoso & Starinets 2009), with M = rs/2 and time in M/c.
- */
-export function ringdown(rs: number, c: number, t: number): number {
-  const perSecond = (2 * c) / rs;
-  return Math.cos(0.37367 * perSecond * t) * Math.exp(-0.08896 * perSecond * t);
-}
 
 /**
  * Paczynski-Wiita pull of a hole as acceleration per unit mass and per unit of
@@ -958,7 +936,8 @@ export class PhysicsEngine {
   }
 
   private measureDiskInflow(bh: MassiveBody): number {
-    const { viscosityAlpha, G, c, usePaczynskiWiita } = this.config;
+    const { G, c, usePaczynskiWiita } = this.config;
+    const viscosityAlpha = bh.viscosity ?? this.config.viscosityAlpha;
     if (viscosityAlpha <= 0 || this.bodies.some((b) => b !== bh && b.active && b.kind === 'black_hole')) return 0;
     const p = this.particles, inner = 3 * bh.radius, outer = 2 * inner;
     let flux = 0;
@@ -1079,7 +1058,6 @@ export class PhysicsEngine {
     const blend = Math.min(1, dt * 6 * Math.max(1, this.pairStride / 4));
     const n = endPair ? count : this.tidal.length;
     let survivingTides = 0;
-    const viscosity = this.config.viscosityAlpha;
     const dragDt = dt * (this.pairStride > 1 ? this.pairStride : 4);
     for (let k = 0; k < n; k++) {
       const i = endPair ? k : this.tidal[k];
@@ -1149,7 +1127,7 @@ export class PhysicsEngine {
         p.kill(i);
         owner = null;
       }
-      if (owner && viscosity > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) this.viscousDrag(i, owner, holes, dragDt);
+      if (owner && (owner.viscosity ?? this.config.viscosityAlpha) > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) this.viscousDrag(i, owner, holes, dragDt);
       // A captured slot can be reused for a new tip in this very step.
       if (isTidal && (flags[i] & PARTICLE_FLAG_ALIVE)) this.tidal[survivingTides++] = i;
       if (heat && p.age[i] > 0 && (flags[i] & PARTICLE_FLAG_ALIVE)) {
@@ -1203,7 +1181,7 @@ export class PhysicsEngine {
     const tx = vx - radial * rx, ty = vy - radial * ry, tz = vz - radial * rz;
     // dl/dt = l v_r / (2r) for a Keplerian orbit.
     const aspect = holes.length > 1 ? PAIR_DISK_ASPECT : DISK_ASPECT;
-    const k = dragShare(this.config.viscosityAlpha, aspect, Math.hypot(tx, ty, tz), dt, r);
+    const k = dragShare(bh.viscosity ?? this.config.viscosityAlpha, aspect, Math.hypot(tx, ty, tz), dt, r);
     p.velX[i] -= k * tx;
     p.velY[i] -= k * ty;
     p.velZ[i] -= k * tz;

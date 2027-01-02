@@ -12,7 +12,8 @@
  * Source: https://doi.org/10.1111/j.1365-2966.2005.08905.x
  */
 import { describe, expect, it } from 'vitest';
-import { PhysicsEngine, createSeededRng } from './engine.ts';
+import { PhysicsEngine } from './engine.ts';
+import { createSeededRng } from './rng.ts';
 import { addDiskAround, loadScenePreset } from '../scenes/presets.ts';
 
 const distance = (a: { posX: number; posY: number; posZ: number }, x: number, y: number, z: number) =>

@@ -28,8 +28,8 @@ test('the CPU drag follows the α-disk rate and its cap', () => {
 
 test('the gas shader takes the drag from the same source', () => {
   expect(MOVE).toContain('fn dragShare(');
-  expect(MOVE).toContain('dragShare(params.viscosity, aspect, length(tangent), h, r)');
-  expect(MOVE).not.toContain('0.75 * params.viscosity');
+  expect(MOVE).toContain('dragShare(params.alphas[owner], aspect, length(tangent), h, r)');
+  expect(MOVE).not.toContain('0.75 * params.alphas');
 });
 
 test('the GPU gives the CPU result, and TypeGPU writes into the pipeline\'s own buffer', async () => {
@@ -49,6 +49,31 @@ test('the GPU gives the CPU result, and TypeGPU writes into the pipeline\'s own 
     const worst = Math.max(...CASES.map((c, k) => Math.abs(out.gpu[k]! / dragShare(...c) - 1)));
     console.log(`drag: ${CASES.length} cases, worst CPU/GPU relative difference ${worst.toExponential(2)}`);
     expect(worst).toBeLessThan(2e-6);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+}, 240_000);
+
+test('the α of one hole drags its own disk only', async () => {
+  const server = await createServer({ logLevel: 'error', server: { port: 0 } });
+  await server.listen();
+  const browser = await chromium.launch({
+    executablePath: import.meta.env.CHROMIUM_PATH,
+    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader'],
+  });
+  try {
+    const page = await browser.newPage();
+    await page.goto(new URL('/scripts/gas-check.html', server.resolvedUrls!.local[0]).href);
+    await page.waitForFunction(() => 'ownViscosity' in window);
+    const run = (alpha: number) => page.evaluate((a) => (window as unknown as {
+      ownViscosity: (alpha: number) => Promise<number[]>;
+    }).ownViscosity(a), alpha);
+    const none = await run(0), first = await run(1);
+    const half = none.length / 2;
+    // The same run twice is the same numbers, so the other disk must match exactly.
+    expect(first.slice(half)).toEqual(none.slice(half));
+    expect(first.slice(0, half)).not.toEqual(none.slice(0, half));
   } finally {
     await browser.close();
     await server.close();

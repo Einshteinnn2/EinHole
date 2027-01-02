@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { PhysicsEngine, ringdown } from '../physics/engine.ts';
-import type { MassiveBody } from '../physics/types.ts';
+import type { PhysicsView } from '../physics/view.ts';
+import { ringdown } from '../physics/laws.ts';
 import { PARTICLE_FLAG_TIDAL } from '../physics/particlePool.ts';
 import { MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
 import {
@@ -29,7 +29,8 @@ import jupiterUrl from './planets/jupiter.webp';
 import { createNoiseTexture } from './noiseTexture.ts';
 import { TornColumn } from './debrisColumn.ts';
 import { columnMass, type ColumnFrame } from './gas/column.ts';
-import { GAS_READY, GasLayer } from './gas/gasLayer.ts';
+import { GAS_READY } from './gas/gasLayer.ts';
+import type { DiskGas } from './gas/pass.ts';
 import { SKY_ANISOTROPY } from './shaders/sky.glsl.ts';
 
 const MAX_RENDER_BHS = 4;
@@ -43,8 +44,7 @@ const RAY_PIXEL_BUDGET = 900_000;
 const SCREEN_PIXEL_BUDGET = 3_000_000;
 const RIPPLE_SECONDS = 3.5;
 
-/** Screen brightness per unit of the engine's jet power: one linear gain, zero stays zero.
- *  A display choice. */
+/** Screen brightness per unit of the engine's jet power: a linear gain, a display choice. */
 const JET_GLOW = 200;
 
 export class RelativisticRenderer {
@@ -53,7 +53,6 @@ export class RelativisticRenderer {
   readonly settings: RenderSettings;
 
   drsScale = 1.0;
-  private gasLayer: GasLayer | null = null;
   private readonly gasViewProjection = new THREE.Matrix4();
   contextLost = false;
 
@@ -120,7 +119,7 @@ export class RelativisticRenderer {
   private readonly lightPower = new THREE.Vector4();
   /** The hole of a one-hole scene, for the gravitational shift of mesh stars. */
   /** The star or planet behind each body mesh of this frame. */
-  private readonly meshBodies: MassiveBody[] = [];
+  private readonly meshBodies: PhysicsView['bodies'][number][] = [];
   private planetMaps: THREE.Texture[] = [];
   private lightCount = 0;
   private diskLight = -1;
@@ -224,7 +223,7 @@ export class RelativisticRenderer {
         uRingdown: { value: this.ringdown },
         uBhDiskNormalSpin: { value: this.bhDiskNormalSpin },
         uBhDiskParams: { value: this.bhDiskParams },
-        uDiskThickness: { value: this.settings.diskThickness },
+        uDiskThickness: { value: new THREE.Vector4() },
         uDiskTempScale: { value: this.settings.diskTemperature },
         uDiskDensity: { value: this.settings.diskDensity },
         uDopplerStrength: { value: this.settings.dopplerStrength },
@@ -393,7 +392,6 @@ export class RelativisticRenderer {
       this.contextLost = false;
       this.allocateRenderTargets(this.width, this.height);
     };
-    this.gasLayer = new GasLayer(canvas);
     canvas.addEventListener('webglcontextlost', this.onContextLostBound, false);
     canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound, false);
   }
@@ -408,7 +406,7 @@ export class RelativisticRenderer {
   }
 
   /** Screen-space gravitational wave ripple after a merger. */
-  private updateRipple(engine: PhysicsEngine): void {
+  private updateRipple(engine: PhysicsView): void {
     const ripple = this.glare.ripple;
     const merger = engine.lastMerger;
     const age = merger ? engine.simTime - merger.time : Infinity;
@@ -627,7 +625,7 @@ export class RelativisticRenderer {
     this.lightCount++;
   }
 
-  private updateDiskGas(engine: PhysicsEngine): void {
+  private updateDiskGas(engine: PhysicsView, gas: DiskGas): void {
     const time = engine.simTime;
     const radius = this.bhDiskParams[0].y;
     const inner = this.bhDiskParams[0].x;
@@ -653,7 +651,7 @@ export class RelativisticRenderer {
       inner, radius, height: center.w * this.settings.diskThickness, side,
     };
     // Where the gas of the card runs, its grid is the disk; the CPU adds the torn gas it still holds.
-    const card = this.gasLayer?.column(engine, frame, due) ?? null;
+    const card = gas.column(frame, due);
     if (!due && card === this.gasColumn) return;
     this.gasColumn = card;
     this.gasTime = time;
@@ -685,7 +683,7 @@ export class RelativisticRenderer {
     this.diskGas.needsUpdate = true;
   }
 
-  render(engine: PhysicsEngine, elapsedSec: number, audio: AudioModulation = ZERO_AUDIO_MODULATION): void {
+  render(engine: PhysicsView, gas: DiskGas, elapsedSec: number, audio: AudioModulation = ZERO_AUDIO_MODULATION): void {
     if (this.contextLost) return;
 
     const fullW = this.hdrSceneTarget.width;
@@ -745,15 +743,17 @@ export class RelativisticRenderer {
               outer = Math.min(outer, 0.3 * d * Math.cbrt(b.mass / (3 * o.mass)));
             }
           }
+          const heat = b.diskTemperature ?? this.settings.diskTemperature;
+          this.pass1Material.uniforms.uDiskThickness.value.setComponent(bhCount, this.settings.diskThickness * Math.sqrt(heat)); // H / r = c_s / v_K
           this.bhDiskParams[bhCount].set(
             visualRs * b.diskInnerMul,
             Math.max(visualRs * b.diskInnerMul * 1.15, outer),
-            b.colorTemp,
+            b.colorTemp * (heat / this.settings.diskTemperature), // the shader applies the scene's scale
             b.flareEnergy
           );
           // The mid disk is about half as hot as its inner-edge setting.
           this.diskLight = this.lightCount;
-          this.addLight(b, b.colorTemp * this.settings.diskTemperature * 0.5,
+          this.addLight(b, b.colorTemp * heat * 0.5,
             Math.min(1, this.settings.diskDensity));
           // A freshly merged hole swings until it settles.
           const merger = engine.lastMerger;
@@ -828,10 +828,8 @@ export class RelativisticRenderer {
     p1u.uTime.value = elapsedSec;
     p1u.uLightSpeed.value = engine.config.c;
     p1u.uBhCount.value = bhCount;
-    if (bhCount === 1) this.updateDiskGas(engine);
+    if (bhCount === 1) this.updateDiskGas(engine, gas);
     else this.invalidateDiskGas();
-    // Pressure holds a disk up: H / r = c_s / v_K, and c_s grows as sqrt(T).
-    p1u.uDiskThickness.value = this.settings.diskThickness * Math.sqrt(this.settings.diskTemperature);
     // A lone hole lights a planet only as much as it has gas, known only now.
     if (bhCount === 1 && this.diskLight >= 0) {
       this.lightPower.setComponent(this.diskLight, Math.min(1, this.settings.diskDensity * this.diskMassFactor));
@@ -926,7 +924,7 @@ export class RelativisticRenderer {
     this.gasViewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     const drawn = this.bhPosRs.slice(0, bhCount).map((h) =>
       ({ x: h.x, y: h.y, z: h.z, vx: 0, vy: 0, vz: 0, mass: 0, rs: h.w }));
-    p2u.uHideDisk.value = this.gasLayer?.frame(engine,
+    p2u.uHideDisk.value = gas.draw(
       {
         viewProjection: this.gasViewProjection.elements,
         camera: this.camera.position,
@@ -960,7 +958,6 @@ export class RelativisticRenderer {
     canvas.removeEventListener('webglcontextlost', this.onContextLostBound);
     canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
 
-    this.gasLayer?.dispose();
     this.disposeTargets();
     this.quadMesh.geometry.dispose();
     this.pass1Material.dispose();

@@ -17,7 +17,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { addDiskAround, loadScenePreset } from '../scenes/presets.ts';
-import { createSeededRng, PhysicsEngine } from './engine.ts';
+import { PhysicsEngine } from './engine.ts';
+import { createSeededRng } from './rng.ts';
 import type { MassiveBody } from './types.ts';
 
 const SECONDS = 120; // more than one revolution of the scene star (about 80 s)

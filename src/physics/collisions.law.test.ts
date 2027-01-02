@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { GasCollisions } from './collisions.ts';
-import { createSeededRng } from './engine.ts';
+import { createSeededRng } from './rng.ts';
 import { ParticlePool } from './particlePool.ts';
 
 describe('gas collisions', () => {

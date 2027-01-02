@@ -1,6 +1,7 @@
 import { diskEdge } from '../physics/laws.ts';
 import type { MassiveBody } from '../physics/types.ts';
-import { PhysicsEngine, createSeededRng, DISK_ROOM } from '../physics/engine.ts';
+import { PhysicsEngine, DISK_ROOM } from '../physics/engine.ts';
+import { createSeededRng } from '../physics/rng.ts';
 import { PARTICLE_FLAG_ALIVE, SUPPLIED_GAS } from '../physics/particlePool.ts';
 import { circularOrbitalSpeed, DEFAULT_PARTICLE_COUNT } from '../physics/types.ts';
 import { mainSequenceTemperature } from '../physics/mainSequence.ts';
