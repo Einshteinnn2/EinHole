@@ -25,7 +25,7 @@ assert.deepEqual(rows.map((row) => Number(row.split('|')[1])), [1, 2, 3, 4, 5, 6
 for (const row of rows) {
   const [, number, , tests, state] = row.split('|').map((cell) => cell.trim());
   const files = [...tests.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
-  for (const file of files) assert.ok(/\.test\.(ts|mjs)$|^scripts\/check-[\w-]+\.mjs$/.test(file) && existsSync(file), `Invariant ${number}: no test file ${file}`);
+  for (const file of files) assert.ok(/\.test\.(ts|mjs)$|^scripts\/check-[\w-]+\.mjs$|^e2e\/[\w-]+\.spec\.mjs$/.test(file) && existsSync(file), `Invariant ${number}: no test file ${file}`);
   assert.match(state, /^(held$|part: |open$)/, `Invariant ${number}: state is held, part or open`);
   assert.equal(files.length === 0, state === 'open', `Invariant ${number}: only an open one has no test`);
 }
