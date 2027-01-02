@@ -16,7 +16,6 @@ import {
 } from './types.ts';
 import { captureRadius, dragShare, gravity, holePotential, diskEdge } from './laws.ts';
 import { GasGravity } from './gasGravity.ts';
-import { mainSequenceTemperature } from './mainSequence.ts';
 import { GasCollisions, DENSITY_CELL, mergeDebris } from './collisions.ts';
 import type {
   ImpulseParams,
@@ -34,7 +33,10 @@ import {
 } from './particlePool.ts';
 import { createSeededRng } from './rng.ts';
 import { systemEnergy } from './energy.ts';
-import { rocheLobe, tidalField } from './tides.ts';
+import { tidalField } from './tides.ts';
+import { launchVelocity } from './launch.ts';
+import { collideStars } from './starCollision.ts';
+import { pushGas } from './impulse.ts';
 import { predictTrajectory, type CandidateBody } from './trajectory.ts';
 
 /**
@@ -46,8 +48,6 @@ import { predictTrajectory, type CandidateBody } from './trajectory.ts';
  */
 /** Mirrored parcel pairs a fully disrupted star breaks into. */
 const DISRUPTION_PAIRS = 1200;
-/** Gas parcels each star sheds in a merger. Our choice: enough to show the tails. */
-const COLLISION_PARCELS = 300;
 
 /** Simulated seconds in which colliding parcels lose most relative motion. */
 const COLLISION_TIME = 0.8;
@@ -88,20 +88,6 @@ function innerPoint(donor: number, companion: number): number {
     if (force < 0) low = x; else high = x;
   }
   return low;
-}
-
-/** A drag shorter than this share of the distance is a tap: a finger that trembles. */
-const TAP_DRAG = 0.12;
-
-/** Unit vector along the orbit that turns with the hole's disk. Null above its pole. */
-function progradeTangent(hole: MassiveBody, rx: number, ry: number, rz: number): [number, number, number] | null {
-  const tx = hole.diskNormalY * rz - hole.diskNormalZ * ry;
-  const ty = hole.diskNormalZ * rx - hole.diskNormalX * rz;
-  const tz = hole.diskNormalX * ry - hole.diskNormalY * rx;
-  const length = Math.hypot(tx, ty, tz);
-  if (length < 1e-6) return null;
-  const k = (hole.spin >= 0 ? 1 : -1) / length;
-  return [tx * k, ty * k, tz * k];
 }
 
 /** Where a thing is and how it moves. */
@@ -513,7 +499,7 @@ export class PhysicsEngine {
       for (let j = i + 1; j < bodies.length; j++) {
         const a = bodies[i], b = bodies[j];
         if (a.active && b.active && a.kind === 'star' && b.kind === 'star') {
-          this.collideStars(a, b);
+          if (collideStars(a, b, this.particles, this.config, this.tidal)) this.energyInitialized = false;
           continue;
         }
         if (!a.active || !b.active || a.kind !== 'black_hole' || b.kind !== 'black_hole') continue;
@@ -575,106 +561,6 @@ export class PhysicsEngine {
     // The ring belonged to the pair that is gone.
     this.ringSupply = 0;
     this.lastMerger = { time: this.simTime, x: keep.posX, y: keep.posY, z: keep.posZ, hole: keep.id };
-  }
-
-  /**
-   * Two stars that touch merge when the pass loses enough orbit energy in the stars: periastron
-   * inside the capture radius of Lai, Rasio & Shapiro 1993 as given by Rose et al. (eq. 1,
-   * arXiv 2511.01811), or an orbit that is already bound. The remnant sheds the mass share of
-   * Lombardi et al. 2002 (eq. 1, doi 10.1086/339060), with the radii of an n = 3 polytrope. The
-   * shed gas starts just outside the remnant, on the far side of each star. Ejected means unbound:
-   * it moves out at the escape speed and keeps the sideways motion of its star, which winds the
-   * tails. The remnant takes what is left of mass centre, momentum and angular momentum (as its
-   * rotation). Our choices: the cap shape, and a remnant radius that keeps the volume.
-   * Not modelled: capture without contact, the mass lost in a pass that does not capture, and
-   * gas that later falls back onto the remnant changing its rotation.
-   */
-  private collideStars(a: MassiveBody, b: MassiveBody): void {
-    const x = b.posX - a.posX, y = b.posY - a.posY, z = b.posZ - a.posZ;
-    const r = Math.hypot(x, y, z), touch = a.radius + b.radius;
-    if (r > touch) return;
-    const vx = b.velX - a.velX, vy = b.velY - a.velY, vz = b.velZ - a.velZ;
-    const mu = this.config.G * (a.mass + b.mass);
-    // The softened potential of the pair force, so the energy stays the same through the pass.
-    const energy = (vx * vx + vy * vy + vz * vz) / 2 - mu / Math.hypot(r, this.config.softening);
-    const h2 = (y * vz - z * vy) ** 2 + (z * vx - x * vz) ** 2 + (x * vy - y * vx) ** 2;
-    const periastron = h2 / (mu * (1 + Math.sqrt(Math.max(0, 1 + (2 * energy * h2) / mu ** 2))));
-    if (energy > 0) {
-      // u = speed at infinity over escape speed at contact. The fit is for equal stars; unequal
-      // ones use the mean mass (our choice). A mass unit is a solar mass.
-      const u = Math.sqrt((energy * touch) / mu);
-      const capture = 0.95 * ((a.mass + b.mass) / 10) ** 0.064 * (0.112 / u) ** (0.18 + Math.sqrt(u / 5.65));
-      if (periastron > capture * touch) return;
-    }
-    const total = a.mass + b.mass;
-    const share = 0.157 * (a.mass * b.mass / total ** 2) * (0.4652 * touch) / (0.2833 * touch + 1.8 * periastron);
-
-    const p = this.particles;
-    const at = (axis: 'posX' | 'posY' | 'posZ' | 'velX' | 'velY' | 'velZ') => (a[axis] * a.mass + b[axis] * b.mass) / total;
-    const com = [at('posX'), at('posY'), at('posZ')], cv = [at('velX'), at('velY'), at('velZ')];
-    const reduced = (a.mass * b.mass) / total;
-    const orbit = [reduced * (y * vz - z * vy), reduced * (z * vx - x * vz), reduced * (x * vy - y * vx)];
-    const radius = Math.cbrt(a.radius ** 3 + b.radius ** 3);
-    const n = r > 0 ? [x / r, y / r, z / r] : [1, 0, 0];
-    const flat = Math.hypot(n[0], n[2]);
-    const u = flat > 0 ? [n[2] / flat, 0, -n[0] / flat] : [1, 0, 0];
-    const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
-    // What the shed gas takes, about the centre of mass and in its frame.
-    let shed = 0;
-    const moment = [0, 0, 0], momentum = [0, 0, 0], turned = [0, 0, 0];
-    const count = Math.max(0, Math.min(COLLISION_PARCELS, Math.floor((p.capacity - p.aliveCount) / 2)));
-    for (const star of [a, b]) {
-      const side = star === a ? -1 : 1;
-      const mass = count ? (share * star.mass) / count : 0;
-      const own = [star.velX - cv[0], star.velY - cv[1], star.velZ - cv[2]];
-      let emitted = 0;
-      for (let k = 0; k < count; k++) {
-        const slot = p.acquireSlot(p.capacity);
-        if (p.flags[slot]) break; // taken, asleep included
-        // A uniform cap of half angle 60 degrees around the star's side.
-        const cos = 1 - 0.5 * ((k + 0.5) / count), sin = Math.sqrt(1 - cos * cos), turn = k * 2.399963;
-        const dir = [0, 1, 2].map((i) => side * cos * n[i] + sin * (Math.cos(turn) * u[i] + Math.sin(turn) * v[i]));
-        const d = 1.02 * radius;
-        const q = dir.map((c) => c * d);
-        const out = Math.sqrt((2 * mu) / d), along = own[0] * dir[0] + own[1] * dir[1] + own[2] * dir[2];
-        const w = [0, 1, 2].map((i) => out * dir[i] + own[i] - along * dir[i]);
-        for (let i = 0; i < 3; i++) {
-          const j = (i + 1) % 3, l = (i + 2) % 3;
-          moment[i] += mass * q[i];
-          momentum[i] += mass * w[i];
-          turned[i] += mass * (q[j] * w[l] - q[l] * w[j]);
-        }
-        p.setParticle(slot, com[0] + q[0], com[1] + q[1], com[2] + q[2], cv[0] + w[0], cv[1] + w[1], cv[2] + w[2],
-          star.colorTemp, mass, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
-        p.donor[slot] = 0;
-        this.tidal.push(slot);
-        emitted++;
-      }
-      shed += mass * emitted;
-      star.mass -= mass * emitted;
-    }
-
-    const [keep, gone] = a.mass >= b.mass ? [a, b] : [b, a];
-    const M = total - shed;
-    const offset = moment.map((m) => -m / M), drift = momentum.map((m) => -m / M);
-    const spin = [0, 1, 2].map((i) => {
-      const j = (i + 1) % 3, l = (i + 2) % 3;
-      return orbit[i] - turned[i] - M * (offset[j] * drift[l] - offset[l] * drift[j]) +
-        (a.angularMomentum?.[i] ?? 0) + (b.angularMomentum?.[i] ?? 0);
-    }) as [number, number, number];
-    keep.posX = com[0] + offset[0];
-    keep.posY = com[1] + offset[1];
-    keep.posZ = com[2] + offset[2];
-    keep.velX = cv[0] + drift[0];
-    keep.velY = cv[1] + drift[1];
-    keep.velZ = cv[2] + drift[2];
-    keep.radius = radius;
-    keep.mass = M;
-    keep.angularMomentum = spin;
-    keep.colorTemp = mainSequenceTemperature(M);
-    gone.active = false;
-    gone.mass = 0;
-    this.energyInitialized = false;
   }
 
   private computeMassiveAccelerations(): void {
@@ -1537,130 +1423,13 @@ export class PhysicsEngine {
     if (this.impulses.push({ ...params }) > 64) this.impulses.shift();
     this.wakeGas();
     this.flushBulkDrift();
-    const p = this.particles;
-    const count = p.count;
-    const r2Max = params.radius * params.radius;
-    const invR = 1 / Math.max(params.radius, 1e-4);
-    let affected = 0;
-
-    const dirLen = Math.hypot(params.dirX ?? 0, params.dirY ?? 0, params.dirZ ?? 0) || 1;
-    const dxNorm = (params.dirX ?? 0) / dirLen;
-    const dyNorm = (params.dirY ?? 0) / dirLen;
-    const dzNorm = (params.dirZ ?? 0) / dirLen;
-
-    const axLen = Math.hypot(params.axisX ?? 0, params.axisY ?? 1, params.axisZ ?? 0) || 1;
-    const axX = (params.axisX ?? 0) / axLen;
-    const axY = (params.axisY ?? 1) / axLen;
-    const axZ = (params.axisZ ?? 0) / axLen;
-
-    for (let i = 0; i < count; i++) {
-      if ((p.flags[i] & PARTICLE_FLAG_ALIVE) === 0) continue;
-      const dx = p.posX[i] - params.x;
-      const dy = p.posY[i] - params.y;
-      const dz = p.posZ[i] - params.z;
-      const d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 >= r2Max || d2 < 1e-8) continue;
-
-      const d = Math.sqrt(d2);
-      const falloff = 1 - d * invR;
-      const mag = params.strength * falloff * falloff;
-
-      if (params.mode === 'directional') {
-        p.velX[i] += dxNorm * mag;
-        p.velY[i] += dyNorm * mag;
-        p.velZ[i] += dzNorm * mag;
-      } else if (params.mode === 'attract' || params.mode === 'repel') {
-        const s = params.mode === 'repel' ? 1 : -1;
-        const invD = 1 / d;
-        p.velX[i] += dx * invD * s * mag;
-        p.velY[i] += dy * invD * s * mag;
-        p.velZ[i] += dz * invD * s * mag;
-      } else if (params.mode === 'swirl') {
-        const tx = axY * dz - axZ * dy;
-        const ty = axZ * dx - axX * dz;
-        const tz = axX * dy - axY * dx;
-        const tLen = Math.hypot(tx, ty, tz) || 1;
-        p.velX[i] += (tx / tLen) * mag;
-        p.velY[i] += (ty / tLen) * mag;
-        p.velZ[i] += (tz / tLen) * mag;
-      }
-      affected++;
-    }
-    return affected;
+    return pushGas(this.particles, params);
   }
 
-  /**
-   * Velocity of a thrown body. The drag sets speed in units of the circular
-   * orbit: a drag half as long as the distance gives an orbit. A tap gives the
-   * prograde circular orbit. Far outside a pair of holes the orbit is around both.
-   */
+  /** Velocity of a thrown body (launch.ts). */
   launchVelocity(x: number, y: number, z: number, dx: number, dy: number, dz: number,
     holeMass = 0, bodyMass = 0): [number, number, number] {
-    const holes = this.bodies.filter((b) => b.active && b.kind === 'black_hole');
-    const gap = (h: MassiveBody) => Math.hypot(h.posX - x, h.posY - y, h.posZ - z);
-    const stars = holeMass > 0 ? [] : this.bodies.filter((b) => b.active && b.kind === 'star' && b.mass > 0);
-    const centres = holes.length ? holes : stars;
-    if (!centres.length) return [dx * 0.22, dy * 0.22, dz * 0.22];
-    const pull = (a: MassiveBody, h: MassiveBody) => (h.mass / gap(h) ** 2 > a.mass / gap(a) ** 2 ? h : a);
-    // A star or planet placed inside a star's Roche lobe starts from that star's motion.
-    const hosts = stars.filter((s) => [...holes, ...stars].every((o) => o === s ||
-      gap(s) < rocheLobe(s.mass / o.mass) * Math.hypot(o.posX - s.posX, o.posY - s.posY, o.posZ - s.posZ)));
-    const host = hosts.length ? hosts.reduce(pull) : undefined;
-    const owner = host ?? centres.reduce(pull);
-    const local = host !== undefined || centres.length === 1 || (holes.length > 0 && holes.every((h) => h === owner || gap(owner) <
-      0.5 * Math.hypot(h.posX - owner.posX, h.posY - owner.posY, h.posZ - owner.posZ)));
-    if (holeMass > 0) {
-      // Inside one member's Hill sphere the new hole orbits that member.
-      const orbit = this.tappedHoleOrbit(local ? [owner] : holes, x, y, z, Math.hypot(dx, dy, dz), holeMass);
-      if (orbit) return orbit;
-    }
-    let mass = owner.mass;
-    let c = [owner.posX, owner.posY, owner.posZ, owner.velX, owner.velY, owner.velZ];
-    if (!local) {
-      mass = centres.reduce((sum, h) => sum + h.mass, 0);
-      c = [0, 1, 2, 3, 4, 5].map((k) => centres.reduce((sum, h) =>
-        sum + h.mass / mass * [h.posX, h.posY, h.posZ, h.velX, h.velY, h.velZ][k], 0));
-    }
-    const r = Math.max(Math.hypot(c[0] - x, c[1] - y, c[2] - z), host?.radius ?? 1e-3);
-    const drag = Math.hypot(dx, dy, dz);
-    // A star or planet moves by the hole's Paczynski-Wiita pull; a hole orbits a hole by Newton's.
-    // The body pulls its centre too: the relative orbit needs G (M + m), with the centre's own
-    // horizon. A new hole's mass is handled by tappedHoleOrbit.
-    const circular = circularOrbitalSpeed(mass, r, this.config.G, this.config.c,
-      holeMass <= 0 && this.config.usePaczynskiWiita && !host && holes.length > 0, !host && holes.length > 0) *
-      Math.sqrt(1 + (holeMass > 0 ? 0 : bodyMass) / mass);
-    if (drag <= TAP_DRAG * r) {
-      // A body left at rest has no angular momentum and falls straight in.
-      const main = local ? owner : centres.reduce((a, h) => (h.mass > a.mass ? h : a));
-      const t = progradeTangent(main, x - c[0], y - c[1], z - c[2]);
-      if (t) return [c[3] + t[0] * circular, c[4] + t[1] * circular, c[5] + t[2] * circular];
-    }
-    const k = drag > 0 ? circular * Math.min(1.8, (2 * drag) / r) / drag : 0;
-    return [c[3] + dx * k, c[4] + dy * k, c[5] + dz * k];
-  }
-
-  /**
-   * A hole placed without a real drag starts on a prograde circle around the
-   * others. A dive towards them would cut their disks below the innermost
-   * stable orbit (Pichardo, Sparke & Aguilar 2005, eq. 6).
-   * Null when the user's drag decides instead.
-   */
-  private tappedHoleOrbit(holes: MassiveBody[], x: number, y: number, z: number,
-    drag: number, holeMass: number): [number, number, number] | null {
-    let mass = 0, cx = 0, cy = 0, cz = 0, vx = 0, vy = 0, vz = 0;
-    for (const h of holes) {
-      mass += h.mass;
-      cx += h.mass * h.posX; cy += h.mass * h.posY; cz += h.mass * h.posZ;
-      vx += h.mass * h.velX; vy += h.mass * h.velY; vz += h.mass * h.velZ;
-    }
-    const rx = x - cx / mass, ry = y - cy / mass, rz = z - cz / mass;
-    const r = Math.hypot(rx, ry, rz);
-    if (r < 1e-3 || drag > TAP_DRAG * r) return null;
-    const main = holes.reduce((a, h) => (h.mass > a.mass ? h : a));
-    const t = progradeTangent(main, rx, ry, rz);
-    if (!t) return null;
-    const speed = circularOrbitalSpeed(mass + holeMass, r, this.config.G, this.config.c, false, true);
-    return [vx / mass + speed * t[0], vy / mass + speed * t[1], vz / mass + speed * t[2]];
+    return launchVelocity(this.bodies, this.config, x, y, z, dx, dy, dz, holeMass, bodyMass);
   }
 
   /** Move to the frame where the holes' common centre rests. Physics is unchanged. */
