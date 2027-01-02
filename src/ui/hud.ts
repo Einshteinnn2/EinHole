@@ -345,6 +345,11 @@ export class HudController {
     };
     this.q('#btn-cam-bary').addEventListener('click', () => {
       this.setTool('inspect');
+      // Free flight looks where it was steered, not at a centre: only orbit can show this one.
+      if (this.cameraCtrl.mode === 'free') {
+        this.setActiveChoice('[data-cam]', (option) => option.dataset.cam === 'orbit');
+        this.cameraCtrl.setMode('orbit');
+      }
       centerCamera();
       this.toggleSheet('camera', true);
     });
@@ -453,6 +458,8 @@ export class HudController {
     const isSpawn = tool === 'spawn';
     const isPointerTool = tool !== 'inspect';
     this.q('#placement-banner').hidden = !isPointerTool;
+    // What the tool holds; the control test reads it.
+    this.q('#placement-banner').dataset.impulse = this.interactCtrl.impulseConfig.mode;
     const create = this.q('[data-open="create"]');
     const label = isPointerTool ? 'Скасувати' : 'Створити';
     create.innerHTML = isPointerTool ? ICONS.close : ICONS.create;
