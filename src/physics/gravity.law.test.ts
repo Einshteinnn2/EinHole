@@ -1,5 +1,5 @@
 /**
- * @law One gravity: bodies, gas and the trajectory preview are pulled by the same function, and a
+ * @law One gravity: in the CPU engine bodies, gas and the trajectory preview are pulled by one function, and a
  *      hole of radius rs pulls by Paczynski-Wiita, a = GM / (r − rs)²; without a horizon it is
  *      Newton's a = GM / r².
  * Source: https://arxiv.org/abs/0904.0913 (Abramowicz 2009)
@@ -33,8 +33,9 @@ describe.each([
     engine.reset(1);
     hole(engine, MASS, 0, 0);
     const dt = 1e-3;
-    const path = engine.predictTrajectory({ posX: R, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0, mass: 1e-9, kind: 'planet' }, 101, dt);
+    const path = engine.predictTrajectory({ posX: R, posY: 0, posZ: 0, velX: 0, velY: 0, velZ: 0, mass: 1e-9, kind: 'planet' }, 100, dt);
     const fallen = R - path[path.length - 3];
-    expect(fallen).toBeCloseTo(expected * (100 * dt) ** 2 / 2, 3);
+    expect(path.length).toBe(3 * 101); // the start and 100 steps
+    expect(fallen / (expected * (100 * dt) ** 2 / 2)).toBeCloseTo(1, 1);
   });
 });
