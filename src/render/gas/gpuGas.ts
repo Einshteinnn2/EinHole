@@ -1,36 +1,15 @@
 /// <reference types="@webgpu/types" />
 import { decodeFallen, decodePush, FALLEN_INTS, Places, PUSH_COUNTS_PER_GAS, type FallenGas, type GasPush } from './fallen.ts';
 import type { GasView } from '../types.ts';
+import type { GasBody, GasHole, GasModel } from './forces.ts';
 import { DONOR_RATE, MAX_MASSIVE_BODIES, type ImpulseParams } from '../../physics/types.ts';
 import { packFrame, type ColumnFrame } from './column.ts';
 import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, GRAVITY, GRAVITY_PERIOD, HEAT, IMPULSE, KICK_DT, KICKS, MOVE, PARAMS_BYTES, POTENTIAL, RECOIL, SMOOTH, TONEMAP, HEAT_EVERY } from './gas.wgsl.ts';
 import { FEWEST, FULL, GAS_STRIDE } from './seed.ts';
 
-export type { FallenGas };
-
-export interface GasHole {
-  id?: number;
-  x: number; y: number; z: number;
-  vx: number; vy: number; vz: number;
-  mass: number; rs: number;
-  /** α of this hole's disk; without it the model's. */
-  viscosity?: number;
-  /** Spin axis of the hole's disk and its outer edge in Rs, for the feed. */
-  disk?: readonly [x: number, y: number, z: number, outer: number];
-}
-
-/** A star or planet: it pulls the gas, and gas that reaches its surface stays there. */
-export interface GasBody {
-  id?: number;
-  x: number; y: number; z: number;
-  vx: number; vy: number; vz: number;
-  mass: number; radius: number;
-}
+export type { FallenGas, GasBody, GasHole, GasModel };
 
 export type { GasView };
-
-/** The settings of the force law that the user can change. */
-export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number; feed?: boolean; ringSupply?: number; softening?: number; G?: number }
 
 /** Longest gravity substep in simulated seconds. */
 const SUBSTEP = 0.02;
@@ -67,6 +46,8 @@ export class GpuGas {
   private readonly fallen: GPUBuffer;
   private readonly fallenBack: GPUBuffer;
   private reading = false;
+  /** The counts on their way back. */
+  private returning = Promise.resolve();
   private loads = 0;
   private unit = 1;
   private readonly holePlaces = new Places(4);
@@ -160,8 +141,8 @@ export class GpuGas {
   private kicked = 0;
   private readonly lastKick = new Array<number>(GRAVITY_PERIOD).fill(0);
 
-  /** Replace all parcels. Layout: see seed.ts. */
-  load(data: Float32Array<ArrayBuffer>): void {
+  /** Replace all parcels. Layout: see seed.ts. Carried parcels bring their heat (readThermal). */
+  load(data: Float32Array<ArrayBuffer>, heat = new Float32Array((data.length / GAS_STRIDE) * 4)): void {
     const count = data.length / GAS_STRIDE;
     if (count !== this.count) {
       this.parcels?.destroy();
@@ -201,8 +182,8 @@ export class GpuGas {
       this.kickGroup = bind(this.push, this.parcels, this.kick);
     }
     this.device.queue.writeBuffer(this.parcels!, 0, data);
-    // No history: nothing of the new gas was squeezed yet.
-    this.device.queue.writeBuffer(this.thermal!, 0, new Float32Array(count * 4));
+    // New gas has no history: nothing of it was squeezed yet.
+    this.device.queue.writeBuffer(this.thermal!, 0, heat);
     this.fresh = true;
     // Counts of the gas before are void.
     let total = 0;
@@ -302,14 +283,25 @@ export class GpuGas {
       pass.dispatchWorkgroups(Math.ceil(this.count / 4096), u[34] + bodies.length);
     }
     pass.end();
-    if (read) {
-      encoder.copyBufferToBuffer(this.fallen, 0, this.fallenBack, 0, FALLEN_BYTES);
-      encoder.clearBuffer(this.fallen);
-    }
+    if (read) this.copyCounts(encoder);
     this.device.queue.submit([encoder.finish()]);
     // The ring is counted for a lone hole only: its id names the measurement.
     const lone = holes.length === 1 ? holes[0].id ?? 0 : null;
-    if (read) void this.bringBack(this.holePlaces.ids(), this.solidPlaces.ids(), this.loads, lone);
+    if (read) this.returning = this.bringBack(this.holePlaces.ids(), this.solidPlaces.ids(), this.loads, lone);
+  }
+
+  private copyCounts(encoder: GPUCommandEncoder): void {
+    encoder.copyBufferToBuffer(this.fallen, 0, this.fallenBack, 0, FALLEN_BYTES);
+    encoder.clearBuffer(this.fallen);
+  }
+
+  /** Bring back every count still on the card, before a load() voids them. No step meanwhile. */
+  async settle(): Promise<void> {
+    await this.returning;
+    const encoder = this.device.createCommandEncoder();
+    this.copyCounts(encoder);
+    this.device.queue.submit([encoder.finish()]);
+    await (this.returning = this.bringBack(this.holePlaces.ids(), this.solidPlaces.ids(), this.loads, null));
   }
 
   private async bringBack(holes: readonly number[], solids: readonly number[], loads: number, lone: number | null): Promise<void> {
@@ -472,16 +464,21 @@ export class GpuGas {
 
   /** The shown temperature factor of each parcel (HEAT). For checks, not for the frame loop. */
   async readHeat(): Promise<number[]> {
-    const all = await this.readBuffer(this.thermal!, this.count * 16);
+    const all = await this.readThermal();
     return Array.from({ length: this.count }, (_, i) => 1 + all[4 * i + 2]);
   }
 
-  /** Copy the parcels back. For checks, not for the frame loop. */
-  read(): Promise<Float32Array> {
+  /** The heat history of each parcel, as load() takes it. */
+  readThermal(): Promise<Float32Array<ArrayBuffer>> {
+    return this.readBuffer(this.thermal!, this.count * 16);
+  }
+
+  /** Copy the parcels back. Once per thrown hole and for checks, not for the frame loop. */
+  read(): Promise<Float32Array<ArrayBuffer>> {
     return this.readBuffer(this.parcels!, this.count * GAS_STRIDE * 4);
   }
 
-  private async readBuffer(source: GPUBuffer, size: number): Promise<Float32Array> {
+  private async readBuffer(source: GPUBuffer, size: number): Promise<Float32Array<ArrayBuffer>> {
     const staging = this.device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     const encoder = this.device.createCommandEncoder();
     encoder.copyBufferToBuffer(source, 0, staging, 0, size);
