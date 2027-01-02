@@ -11,7 +11,9 @@
     "test": "depcruise --config .dependency-cruiser.json src && vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "biome lint --error-on-warnings src && knip && node scripts/check-docs.mjs",
-    "check:laws": "node scripts/check-laws.mjs",
+    "check:laws-1": "node scripts/check-laws.mjs --part=1/3",
+    "check:laws-2": "node scripts/check-laws.mjs --part=2/3",
+    "check:laws-3": "node scripts/check-laws.mjs --part=3/3",
     "gate": "node scripts/gate.mjs",
     "check:code": "npm run lint && npm test -- --exclude \"src/render/**\"",
     "check:render-1": "vitest run src/render --shard=1/2",
@@ -24,7 +26,7 @@
     "check:settings": "node scripts/smoke-demo.mjs --only=settings",
     "check:controls-1": "node scripts/smoke-demo.mjs --only=controls --part=1/2",
     "check:controls-2": "node scripts/smoke-demo.mjs --only=controls --part=2/2",
-    "verify": "npm run check:code && npm run check:render-1 && npm run check:render-2 && npm run check:laws && npm run build && npm run check:load && npm run check:gas && npm run check:e2e && npm run check:desktop && npm run check:phone && npm run check:settings && npm run check:controls-1 && npm run check:controls-2"
+    "verify": "npm run check:code && npm run check:render-1 && npm run check:render-2 && npm run check:laws-1 && npm run check:laws-2 && npm run check:laws-3 && npm run build && npm run check:load && npm run check:gas && npm run check:e2e && npm run check:desktop && npm run check:phone && npm run check:settings && npm run check:controls-1 && npm run check:controls-2"
   },
   "dependencies": {
     "es-toolkit": "^1.54.0",

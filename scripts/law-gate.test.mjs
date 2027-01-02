@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { lawGate } from './law-gate.mjs';
+import { readFileSync } from 'node:fs';
+import { lawGate, partViews, views } from './law-gate.mjs';
 
 const same = async () => true;
 const differs = async () => false;
@@ -35,5 +36,12 @@ describe('law gate', () => {
   });
   it('ignores tests and files outside the governed folders', async () => {
     expect(await lawGate(['src/main.ts', 'src/render/x.test.ts'], [], never)).toEqual([]);
+  });
+  it('has one CI job for each view of the comparison', () => {
+    const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
+    const jobs = Object.entries(scripts).filter(([name]) => name.startsWith('check:laws'));
+    expect(jobs.flatMap(([, command]) => partViews(command.split(' ')))).toEqual(views);
+    expect(() => partViews(['--part=1/2'])).toThrow('parts');
+    expect(() => partViews(['--part=4/3'])).toThrow('parts');
   });
 });
