@@ -43,15 +43,15 @@ const MAX_STARS_PLANETS = BODY_MAX;
 /** A click this close to the image of a body picks it. */
 const PICK_CSS_PX = 8;
 const GAS_SIZE = 96;
-// Reference mass of the original disk (25,000 parcels at 1e-4 each).
-const FULL_DISK_MASS = 2.5;
+// Mass of the full disk of a scene (see populateDiskParticles): it draws at full density.
+const FULL_DISK_MASS = 0.25;
 const RAY_PIXEL_BUDGET = 900_000;
 const SCREEN_PIXEL_BUDGET = 3_000_000;
 const RIPPLE_SECONDS = 3.5;
 
 /** Screen brightness per unit of the engine's jet power: one linear gain, zero stays zero.
  *  A display choice. */
-const JET_GLOW = 20;
+const JET_GLOW = 200;
 
 export class RelativisticRenderer {
   readonly renderer: THREE.WebGLRenderer;
