@@ -20,6 +20,8 @@ export interface ImpulseConfig {
 }
 
 export class InteractionController {
+  // A click is one push and must be seen: gas 3 units away gets about its orbital speed. A drag repeats small ones.
+  static readonly CLICK_PUSH = 2.7;
   tool: InteractionTool = 'inspect';
   spawnConfig: SpawnConfig = { kind: 'star', mass: 1.5 };
   impulseConfig: ImpulseConfig = { mode: 'swirl', radius: 10.0, strength: 1.8 };
@@ -175,7 +177,7 @@ export class InteractionController {
     } else if (this.tool === 'impulse') {
       if (this.getPlaneHit(e, this.impulsePoint)) {
         this.isImpulsing = true;
-        this.fireImpulse(0.6);
+        this.fireImpulse(InteractionController.CLICK_PUSH);
       }
     }
   }
