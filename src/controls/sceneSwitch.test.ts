@@ -28,6 +28,7 @@ beforeAll(async () => {
   });
   page = await browser.newPage({ viewport: { width: 320, height: 200 } });
   await page.goto(server.resolvedUrls!.local[0]);
+  await page.evaluate(() => document.querySelector<HTMLElement>('[data-scene="gargantua"]')!.click()); // a load picks its scene by chance
   // A string: Vitest rewrites import() in a function, and the page cannot run that.
   await page.evaluate(`import('/src/physics/engine.ts').then(({ PhysicsEngine }) => {
     const update = PhysicsEngine.prototype.update;

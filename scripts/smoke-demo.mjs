@@ -50,6 +50,9 @@ function stubMedia() {
   window.musicSource = () => [...playing][0]?.src ?? '';
 }
 
+// A load picks its scene by chance: the checks below start from the lab.
+const toLab = (page) => page.locator('[data-scene="gargantua"]').evaluate((button) => button.click());
+
 const errors = [];
 try {
   assert(!only || profiles[only], `Unknown profile ${only}`);
@@ -84,6 +87,7 @@ try {
       const gl = canvas.getContext('webgl2');
       return gl && !gl.isContextLost();
     }), 'Demo has no live WebGL 2 context');
+    await toLab(page);
 
     // Every setting of the scene reaches it: on a paused scene the picture changes, or the
     // saved preset, which is read from the engine, does.
@@ -171,6 +175,7 @@ try {
         // A control that this list does not know, and a listed one that is gone, fail the build.
         await page.reload();
         await page.getByRole('button', { name: 'Сцени', exact: true }).waitFor();
+        await toLab(page);
         await page.locator('#btn-pause').click();
         await set('pcount', '2000');
         await set('detail', '0.5');
@@ -987,12 +992,26 @@ try {
     if (server && name === 'desktop') {
       const other = await browser.newPage(options);
       await other.addInitScript(stubMedia);
+      // Always the same chance: only the memory of the last load can change the next one.
       await other.addInitScript(() => { Math.random = () => 0; });
-      await other.goto(url);
-      await other.getByRole('button', { name: 'Сцени', exact: true }).waitFor();
-      await other.keyboard.press('Shift'); // a first gesture starts the music
-      await other.waitForFunction(() => window.musicSource() !== '');
-      assert(!(await other.evaluate(() => window.musicSource())).includes('5fb00a40'), 'The songs are not shuffled');
+      other.on('pageerror', (error) => errors.push(error.message));
+      other.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+      // Every load shows another scene and starts another song than the load before.
+      let last = {};
+      for (let load = 0; load < 6; load++) {
+        await other.goto(url);
+        await other.getByRole('button', { name: 'Сцени', exact: true }).waitFor();
+        await other.keyboard.press('Shift'); // a first gesture starts the music
+        await other.waitForFunction(() => window.musicSource() !== '');
+        const now = {
+          scene: await other.locator('[data-scene][aria-pressed="true"]').getAttribute('data-scene'),
+          song: await other.evaluate(() => window.musicSource()),
+        };
+        if (!load) assert(!now.song.includes('5fb00a40'), 'The songs are not shuffled');
+        assert.notEqual(now.scene, last.scene, `load ${load}: the same scene again`);
+        assert.notEqual(now.song, last.song, `load ${load}: the same song again`);
+        last = now;
+      }
       await other.close();
     }
     console.log(`${name}: passed`);

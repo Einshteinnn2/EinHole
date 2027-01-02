@@ -17,6 +17,15 @@ import { bindSettings } from './state/bind.ts';
 /** Time speed set when the user throws a body into the scene. */
 const SPAWN_TIME_SCALE = 3;
 const MIN_FRAME_MS = 12;
+/** The items shuffled; the first is not the one that the last load of the page began with. */
+function freshOrder<T>(key: string, items: readonly T[]): T[] {
+  const order = shuffle(items);
+  try {
+    if (String(order[0]) === localStorage.getItem(key)) order.push(...order.splice(0, 1));
+    localStorage.setItem(key, String(order[0]));
+  } catch { /* no storage: plain chance */ }
+  return order;
+}
 /** Seconds of quiet in the lab scene before gravity gets the next star. */
 const NEXT_STAR_DELAY = 14;
 /** Parcels of debris allowed above the chosen count before feeding pauses. */
@@ -41,7 +50,7 @@ class EinHoleApp {
   private touchMultiGesture = false;
   private readonly touchEventAbort = new AbortController();
 
-  private readonly music = new MusicPlayer(shuffle([...TRACKS.keys()]));
+  private readonly music = new MusicPlayer(freshOrder('einhole-last-track', [...TRACKS.keys()]));
   /** Once the music runs or the user touches the sound control, gestures no longer start it. */
   private soundChosen = false;
 
@@ -183,7 +192,7 @@ class EinHoleApp {
     }, touchListenerOptions);
     window.addEventListener('pointercancel', (event) => { if (event.pointerType === 'touch') this.activeTouchIds.delete(event.pointerId); this.touchStart = null; this.touchTapCount = 0; this.priorTouchTap = 0; this.touchMultiGesture = this.activeTouchIds.size > 0; }, touchListenerOptions);
 
-    this.loadScene('gargantua');
+    this.loadScene(freshOrder('einhole-last-scene', SCENE_PRESETS.map((scene) => scene.id))[0]);
 
     // Capture phase: runs before the handler, and the next frame draws its result.
     for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'pointermove', 'keydown', 'click', 'input',
@@ -226,6 +235,7 @@ class EinHoleApp {
     this.starSeenAt = 0;
     this.nextIsPlanet = true;
     this.hud.syncPhysicsControls();
+    this.hud.showScene(id);
     this.selected = null;
     this.hud.setSelectedBody(null);
     this.cameraCtrl.setView(info.defaultCameraPos, info.defaultCameraTarget);

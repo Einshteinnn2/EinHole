@@ -321,7 +321,6 @@ export class HudController {
       button.addEventListener('click', () => {
         const id = button.dataset.scene as ScenePresetId;
         this.setTool('inspect');
-        this.setActiveScene(id);
         this.cb.onSelectScene(id);
         this.toggleSheet('scenes', true);
       });
@@ -438,7 +437,8 @@ export class HudController {
     });
   }
 
-  private setActiveScene(id: ScenePresetId): void {
+  /** The scene that now runs, marked in the list. */
+  showScene(id: ScenePresetId): void {
     this.activeSceneId = id;
     this.setActiveChoice('[data-scene]', (button) => button.dataset.scene === id);
   }
@@ -706,7 +706,6 @@ export class HudController {
     // Orbit speeds depend on G and the force law, so they go in before the load. The preset's
     // speed is the new choice: an older capped one must not come back over it.
     this.settings.getState().change({ physics, render: { ...payload.render, horizonScale: 1, diskThickness: 1 }, speed: timeScale });
-    this.setActiveScene(payload.sceneId);
     this.cb.onSelectScene(payload.sceneId);
     this.cb.onParticleCountChange(payload.particleCount);
     // Loading a scene sets its own regime and speed, so the saved ones go on top.
