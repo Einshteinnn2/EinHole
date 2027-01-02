@@ -479,9 +479,8 @@
     run(5, [{ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: 16, rs: 1.28 }]);
     const shown = median(await gas.readHeat(), () => true);
     const drawn = await screen(128);
-    const blue = async (radius) => {
-      drawn.gas.load(ring(4000, 16, 1.28, radius));
-      drawn.gas.step([], 0, free);
+    /** Blue over red of what the card draws now, looked at from above. */
+    const tint = async () => {
       const eye = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
       eye.position.set(0, 30, 0.1);
       eye.lookAt(0, 0, 0);
@@ -494,7 +493,27 @@
       for (let i = 0; i < pixels.length; i += 4) { r += pixels[i + (bgra ? 2 : 0)]; b += pixels[i + (bgra ? 0 : 2)]; }
       return b / r;
     };
-    return { squeezed, letGo, calm: [shown(0.05), shown(0.95)], inner: await blue(6), outer: await blue(14),
+    const blue = async (radius) => {
+      drawn.gas.load(ring(4000, 16, 1.28, radius));
+      drawn.gas.step([], 0, free);
+      return tint();
+    };
+    // The heat on the screen: the squeezed cloud against the same parcels with no history.
+    drawn.gas.load(cloud);
+    for (let s = 0; s < 60; s++) drawn.gas.step([], 1 / 30, free);
+    const hot = await tint();
+    const state = new Float32Array(await drawn.gas.read());
+    drawn.gas.load(state);
+    drawn.gas.step([], 0, free);
+    const cold = await tint();
+    // A new parcel in a hot parcel's place (alive = 2) is drawn cold at once, and HEAT forgets.
+    drawn.gas.load(cloud);
+    for (let s = 0; s < 60; s++) drawn.gas.step([], 1 / 30, free);
+    for (let i = 0; i < 20000; i++) drawn.gas.device.queue.writeBuffer(drawn.gas.parcels, i * GAS_STRIDE * 4 + 12, new Float32Array([2]));
+    const reborn = await tint();
+    for (let s = 0; s < 3; s++) drawn.gas.step([], 1 / 30, free);
+    const forgot = median(await drawn.gas.readHeat(), inside)(0.5);
+    return { squeezed, letGo, hot, cold, reborn, forgot, calm: [shown(0.05), shown(0.95)], inner: await blue(6), outer: await blue(14),
       error: gas.error || drawn.gas.error || '' };
   };
 

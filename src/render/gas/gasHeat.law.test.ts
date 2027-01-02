@@ -19,12 +19,17 @@ it('heats squeezed gas, keeps a calm disk cool and shows inner gas hotter', asyn
     await page.goto(new URL('/scripts/gas-check.html', server.resolvedUrls!.local[0]).href);
     await page.waitForFunction(() => 'heating' in globalThis);
     const out = await page.evaluate('window.heating()') as
-      { squeezed: number; letGo: number; calm: [number, number]; inner: number; outer: number; error: string };
+      { squeezed: number; letGo: number; calm: [number, number]; inner: number; outer: number;
+        hot: number; cold: number; reborn: number; forgot: number; error: string };
     expect(out.error).toBe('');
     expect(out.squeezed).toBeGreaterThan(1.3);
     expect(out.letGo).toBeLessThan(out.squeezed - 0.2);
     expect(out.calm[0]).toBeGreaterThan(0.9);
     expect(out.calm[1]).toBeLessThan(1.1);
+    // The heat reaches the screen, and a new parcel in a hot one's place takes none of it.
+    expect(out.hot).toBeGreaterThan(1.05 * out.cold);
+    expect(Math.abs(out.reborn - out.cold)).toBeLessThan(0.2 * (out.hot - out.cold));
+    expect(out.forgot).toBeCloseTo(1, 2);
     // Blue over red of the drawn light.
     expect(out.inner).toBeGreaterThan(1.2 * out.outer);
   } finally {

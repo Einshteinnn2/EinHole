@@ -25,7 +25,6 @@ function holePull(G: number, rs: number, r: number): number {
   const gap = Math.max(r - rs, 0.05 * rs);
   return G / (r * (gap * gap));
 }
-export const holePullWgsl = tgpu.fn([d.f32, d.f32, d.f32], d.f32)(holePull);
 
 /**
  * The one law of gravity of the engine: the pull per unit of separation vector and of source mass

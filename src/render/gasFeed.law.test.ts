@@ -12,7 +12,7 @@ import { CELLS, MOVE, PARAMS_BYTES } from './gas/gas.wgsl.ts';
 const GM = 16, RS = 1.28, OUTER = 8, N = 64;
 
 /** One gas step of the real shader, every parcel swallowed by a second hole at x = 100. */
-async function swallow(feed: number, rs = RS, far = 100): Promise<number[]> {
+async function swallow(feed: number, rs = RS, far = 100, gone = false): Promise<number[]> {
   const browser = await chromium.launch({
     executablePath: import.meta.env.CHROMIUM_PATH,
     args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader',
@@ -23,7 +23,7 @@ async function swallow(feed: number, rs = RS, far = 100): Promise<number[]> {
     // WebGPU needs a secure page; this one is served from memory.
     await page.route('http://localhost/law', (route) => route.fulfill({ contentType: 'text/html', body: '' }));
     await page.goto('http://localhost/law');
-    return await page.evaluate(async ({ code, bytes, cells, feed, GM, RS, OUTER, N, far }) => {
+    return await page.evaluate(async ({ code, bytes, cells, feed, GM, RS, OUTER, N, far, gone }) => {
       const device = await (await navigator.gpu.requestAdapter())!.requestDevice();
       const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
       const params = new ArrayBuffer(bytes);
@@ -38,12 +38,13 @@ async function swallow(feed: number, rs = RS, far = 100): Promise<number[]> {
       f.set([0, 1, 0, OUTER], 44);
       f[56] = feed;
       const parcels = new Float32Array(8 * N);
-      for (let i = 0; i < N; i++) parcels.set([far + RS, 0, 0, 1], 8 * i);
+      for (let i = 0; i < N; i++) parcels.set([far + RS, 0, 0, gone ? 0 : 1], 8 * i);
       const uniform = buffer(bytes, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       const potential = buffer(cells * 4, GPUBufferUsage.STORAGE);
       const store = buffer(parcels.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
-      // The donor's budget for gas that was already gone: none here, these parcels die in this step.
-      const due = buffer(4, GPUBufferUsage.STORAGE);
+      // The donor's budget for gas that was already gone: parcels that die in this step need none.
+      const due = buffer(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+      if (gone) device.queue.writeBuffer(due, 0, new Int32Array([N]));
       // Where the shader counts the mass that falls in (gas/gasFall.law.test.ts).
       const fallen = buffer(84, GPUBufferUsage.STORAGE);
       const read = buffer(parcels.byteLength, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
@@ -61,7 +62,7 @@ async function swallow(feed: number, rs = RS, far = 100): Promise<number[]> {
       device.queue.submit([encoder.finish()]);
       await read.mapAsync(GPUMapMode.READ);
       return Array.from(new Float32Array(read.getMappedRange()));
-    }, { code: MOVE, bytes: PARAMS_BYTES, cells: CELLS, feed, GM, RS: rs, OUTER, N, far });
+    }, { code: MOVE, bytes: PARAMS_BYTES, cells: CELLS, feed, GM, RS: rs, OUTER, N, far, gone });
   } finally {
     await browser.close();
   }
@@ -98,6 +99,11 @@ describe('GPU gas disk feed', () => {
       angles.push(Math.atan2(z, x));
     }
     expect(new Set(angles.map((a) => Math.floor((a + Math.PI) / (Math.PI / 2)))).size).toBe(4);
+  }, 120_000);
+
+  it('gas that was gone comes back as a new parcel', async () => {
+    const out = await swallow(1, RS, 100, true);
+    for (let i = 0; i < N; i++) expect(out[8 * i + 3]).toBe(2);
   }, 120_000);
 
   it('with a companion near: parcels return inside the tidal truncation radius', async () => {

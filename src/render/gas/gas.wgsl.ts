@@ -236,6 +236,7 @@ fn ringGas(id: u32) -> Parcel {
       if (params.feed > 1.5 && params.holeCount == 2u) { parcels[id.x] = ringGas(id.x); }
       else { parcels[id.x] = supplied(id.x, heavy); }
       parcels[id.x].mass = mass;
+      if (parcels[id.x].alive != 0.0) { parcels[id.x].alive = 2.0; } // a new parcel: as below
     }
     return;
   }
@@ -622,7 +623,9 @@ ${SEEN_SHIFT}
   // Squeezed gas is hotter (HEAT). Gas that was not squeezed looks by its speed alone; the
   // offset 0.25 lets cold gas show the heat of a squeeze (set by eye).
   let moving = clamp((length(p.vel) - 0.5) / 2.2 * view.extra.z * shift, 0.0, 1.0);
-  let heat = clamp((moving + 0.25) * (1.0 + thermal[n].z) - 0.25, 0.0, 1.0);
+  // A new parcel (2) has no heat yet: HEAT has not cleared what its place held.
+  let squeeze = select(thermal[n].z, 0.0, p.alive == 2.0);
+  let heat = clamp((moving + 0.25) * (1.0 + squeeze) - 0.25, 0.0, 1.0);
   let cool = mix(vec3f(0.75, 0.30, 0.12), vec3f(1.0, 0.62, 0.28), clamp(heat * 2.0, 0.0, 1.0));
   let color = mix(cool, vec3f(0.72, 0.82, 1.0), clamp(heat * 2.0 - 1.0, 0.0, 1.0));
   // Spread the parcel's light over its streak.
