@@ -157,7 +157,10 @@ export class GasLayer {
       this.target = engine.targetParticleCount;
     }
     // After a merger the gas stays: its tails do not vanish with the second hole.
-    if (!this.seeded.size || holes.length > 4 || gas.error) {
+    // A lone hole's disk is painted, but the card is timed now, unseen: a second hole then gets its
+    // gas on its first frame, and the CPU parcels do not show as grains while the card gets ready.
+    const early = this.speed === 'unknown' && holes.length === 1 && !document.hidden && performance.now() >= this.retryAt;
+    if ((!early && !this.seeded.size) || holes.length > 4 || gas.error) {
       this.canvas.style.display = 'none';
       return false;
     }
@@ -171,7 +174,7 @@ export class GasLayer {
     if (this.speed !== 'known') {
       // Hidden, not removed: the gas is drawn at the size it will have.
       this.canvas.style.visibility = 'hidden';
-      // A copy of the scene's own gas, so that a scene change cannot empty the timed parcels.
+      // Parcels seeded from the scene's own gas: its density sets the cost.
       void this.measure(gas, (count) => seedGas(engine, count, Math.random), () => advance(TIMED_DT));
       return false;
     }
@@ -193,13 +196,22 @@ export class GasLayer {
 
   /** Once for a visit: how many parcels fit a frame on this device. */
   private async measure(gas: GpuGas, seed: (count: number) => Float32Array<ArrayBuffer>, frame: () => void): Promise<void> {
+    // Every trial is seeded before the first wait: a scene change must not leave empty parcels to
+    // time, which cost nothing and would give a weak device the largest count.
+    const [smallest, ...larger] = CAPS;
+    const first = seed(smallest!);
+    if (!first.some((x) => x !== 0)) {
+      this.retryAt = performance.now() + 1000;
+      return;
+    }
+    const trials = [first, ...larger.map(seed)];
     this.speed = 'measuring';
     let cap = FEWEST;
     let timed = false;
     try {
-      for (const count of CAPS) {
+      for (const [trial, count] of CAPS.entries()) {
         // Each trial is the gas a device would draw: its density sets the cost of the points.
-        gas.load(seed(count));
+        gas.load(trials[trial]!);
         // The first frame builds what the card builds once. Reading back waits for the card.
         frame();
         await gas.read();
