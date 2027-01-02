@@ -4,7 +4,8 @@
  * Pecaut & Mamajek 2013, table version 2022.04.16: mean mass and effective temperature of dwarfs.
  */
 import { describe, expect, it } from 'vitest';
-import { PhysicsEngine, createSeededRng } from './engine.ts';
+import { PhysicsEngine } from './engine.ts';
+import { createSeededRng } from './rng.ts';
 import { mainSequenceTemperature } from './mainSequence.ts';
 import { loadScenePreset, spawnInfallingStar } from '../scenes/presets.ts';
 

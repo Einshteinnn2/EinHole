@@ -5,7 +5,8 @@
  * Source: https://arxiv.org/abs/1009.3927 (D'Onghia et al. 2010, co-planar test-particle disks)
  */
 import { describe, expect, it } from 'vitest';
-import { createSeededRng, PhysicsEngine } from './engine.ts';
+import { PhysicsEngine } from './engine.ts';
+import { createSeededRng } from './rng.ts';
 
 const G = 1, C = 5, PERICENTRE = 36, FAR = 150, MASS = [16, 8], R0 = [24, 17], N = 1000;
 const M = MASS[0] + MASS[1];

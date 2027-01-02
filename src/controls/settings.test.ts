@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createSeededRng, PhysicsEngine } from '../physics/engine.ts';
+import { PhysicsEngine } from '../physics/engine.ts';
+import { createSeededRng } from '../physics/rng.ts';
 import type { PhysicsConfig } from '../physics/types.ts';
 import { loadScenePreset, spawnInfallingStar, type ScenePresetId } from '../scenes/presets.ts';
 

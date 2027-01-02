@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createSeededRng } from '../physics/engine.ts';
+import { createSeededRng } from '../physics/rng.ts';
 
 const SIZE = 256;
 

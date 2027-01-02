@@ -3,6 +3,7 @@ import { PhysicsEngine } from './physics/engine.ts';
 import { DEBRIS_BUDGET, type MassiveBody } from './physics/types.ts';
 import { addDiskAround, loadScenePreset, spawnInfallingStar, SCENE_PRESETS, type ScenePresetId } from './scenes/presets.ts';
 import { RelativisticRenderer } from './render/pipeline.ts';
+import { cardGas, type DiskGas } from './render/gas/pass.ts';
 import { FrameGate } from './controls/frameGate.ts';
 import { GAS_READY } from './render/gas/gasLayer.ts';
 import { CameraController } from './controls/cameraController.ts';
@@ -36,6 +37,7 @@ class EinHoleApp {
   private readonly settings = createSettings();
   private readonly bound: ReturnType<typeof bindSettings>;
   private readonly renderer: RelativisticRenderer;
+  private readonly gas: DiskGas;
   private readonly cameraCtrl: CameraController;
   private readonly interactCtrl: InteractionController;
   private readonly hud: HudController;
@@ -80,6 +82,7 @@ class EinHoleApp {
     }
 
     this.renderer = new RelativisticRenderer(canvas);
+    this.gas = cardGas(this.engine, canvas);
     this.cameraCtrl = new CameraController(this.renderer.camera, canvas);
     this.bound = bindSettings(this.settings, this.engine, this.renderer, this.cameraCtrl);
 
@@ -320,7 +323,7 @@ class EinHoleApp {
     const { camera } = this.renderer;
     if (this.frameGate.shouldDraw(this.paused, [this.engine.simTime, ...camera.matrixWorld.elements])) {
       this.renderer.updateDrs(frameMs);
-      this.renderer.render(this.engine, this.engine.simTime + this.engine.frameLag);
+      this.renderer.render(this.engine, this.gas, this.engine.simTime + this.engine.frameLag);
     }
 
     this.telemetryTimer += frameMs;
@@ -340,6 +343,7 @@ class EinHoleApp {
     this.interactCtrl.dispose();
     this.cameraCtrl.dispose();
     this.hud.dispose();
+    this.gas.dispose();
     this.renderer.dispose();
   }
 }

@@ -6,7 +6,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { GasCollisions } from './collisions.ts';
-import { createSeededRng, PhysicsEngine } from './engine.ts';
+import { PhysicsEngine } from './engine.ts';
+import { createSeededRng } from './rng.ts';
 import { addDiskAround, loadScenePreset } from '../scenes/presets.ts';
 import { ParticlePool } from './particlePool.ts';
 

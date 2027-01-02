@@ -4,7 +4,8 @@
  * Source: https://doi.org/10.1038/333523a0 (Rees 1988: the whole disrupted star becomes debris)
  */
 import { describe, expect, it } from 'vitest';
-import { createSeededRng, PhysicsEngine } from './engine.ts';
+import { PhysicsEngine } from './engine.ts';
+import { createSeededRng } from './rng.ts';
 import { loadScenePreset, spawnInfallingStar } from '../scenes/presets.ts';
 import { DEBRIS_BUDGET, MAX_PARTICLES } from './types.ts';
 
