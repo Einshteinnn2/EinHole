@@ -59,6 +59,7 @@ async function picture(url: string, parcels: 'behind' | 'none', drawBody: boolea
       };
     }, [parcels, drawBody] as const);
     await page.goto(url, { waitUntil: 'networkidle' });
+    await page.evaluate(() => document.querySelector<HTMLElement>('[data-scene="gargantua"]')!.click()); // a load picks its scene by chance
     await page.addStyleTag({ content: '#hud-root{visibility:hidden}' });
     const step = (n: number) => page.evaluate((frames) => (window as unknown as { step(f: number): void }).step(frames), n);
     await step(100);
