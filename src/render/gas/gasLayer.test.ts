@@ -50,6 +50,26 @@ describe('what the gas layer hands the graphics card', () => {
     expect(engine.gasAsleep).toBe(false);
   });
 
+  it('a lost graphics device comes back without a page reload', async () => {
+    const { gas, layer, engine, measured } = await start(2_000);
+    loadScenePreset(engine, 'binary', 2_000);
+    await measured();
+    expect(layer.frame(engine, {} as never, [])).toBe(true);
+    const timed = gas.load.mock.calls[0]![0].length;
+    engine.step(1 / 120);
+    gas.load.mockClear();
+    Object.assign(gas, { error: 'device lost: reset' });
+    // The browser gives a new device: the same fake, without the error.
+    gas.destroy.mockImplementationOnce(() => { Object.assign(gas, { error: '' }); });
+    expect(layer.frame(engine, {} as never, [])).toBe(false);
+    expect(gas.destroy).toHaveBeenCalledTimes(1);
+    await new Promise((done) => setTimeout(done));
+    expect(layer.frame(engine, {} as never, [])).toBe(true);
+    expect(GpuGas.create).toHaveBeenCalledTimes(2);
+    // The parcel count of the visit stays: a new device is not timed again.
+    expect(gas.load.mock.calls.at(-1)![0].length).toBe(timed);
+  });
+
   it('the parcel count is set once at the start, and a later lag changes nothing', async () => {
     const { gas, layer, engine, measured, wait } = await start(25_000, { per: 24 });
     await measured();
