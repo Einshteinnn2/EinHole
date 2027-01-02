@@ -25,7 +25,6 @@ function holePull(G: number, rs: number, r: number): number {
   const gap = Math.max(r - rs, 0.05 * rs);
   return G / (r * (gap * gap));
 }
-export const holePullWgsl = tgpu.fn([d.f32, d.f32, d.f32], d.f32)(holePull);
 
 /**
  * The one law of gravity of the engine: the pull per unit of separation vector and of source mass
@@ -38,6 +37,8 @@ export function gravity(G: number, rs: number, r2: number, soft2: number): numbe
   const inv = 1 / Math.sqrt(r2 + soft2);
   return G * inv * inv * inv;
 }
+
+export const gravityWgsl = tgpu.fn([d.f32, d.f32, d.f32, d.f32], d.f32)(gravity);
 
 /** Potential of the Paczyński-Wiita pull, per unit of both masses. */
 export function holePotential(G: number, rs: number, r: number): number {
@@ -80,6 +81,32 @@ export function orbitSpeed(G: number, rs: number, r: number): number {
   return Math.sqrt(G / Math.max(r, 1e-4));
 }
 export const orbitSpeedWgsl = tgpu.fn([d.f32, d.f32, d.f32], d.f32)(orbitSpeed);
+
+/**
+ * Compression work on gas: its temperature factor after a pass in which the density changed by
+ * `ratio`, and x = the pass over the cooling time. A monatomic gas has T ∝ ρ^(2/3) (Tsukamoto
+ * et al. 2015, doi 10.1093/mnras/stv1290). The squeeze acts over the whole pass, so the new heat
+ * radiates only for part of it. The bounds are our numerical choice.
+ */
+export function compressionStep(factor: number, ratio: number, x: number): number {
+  'use gpu';
+  const kept = Math.exp(-x);
+  let share = d.f32(1);
+  if (x > 0) { share = (1 - kept) / x; }
+  const added = factor * (Math.pow(ratio, 2 / 3) - 1) * share;
+  return Math.min(8, Math.max(0.25, 1 + (factor - 1) * kept + added));
+}
+export const compressionStepWgsl = tgpu.fn([d.f32, d.f32, d.f32], d.f32)(compressionStep);
+
+/**
+ * Cooling rate of squeezed gas, per second, where G M / d³ is `pull`: a disk cools in β/Ω (Gammie
+ * 2001, doi 10.1086/320631), and far from any body in 5 s. β = 0.035 and the 5 s are our choice.
+ */
+export function coolingRate(pull: number): number {
+  'use gpu';
+  return Math.max(1 / 5, Math.sqrt(pull) / 0.035);
+}
+export const coolingRateWgsl = tgpu.fn([d.f32], d.f32)(coolingRate);
 
 /** Gas inside this radius is swallowed; `mul` 2 is the marginally bound orbit (arXiv:0904.0913). */
 export function captureRadius(rs: number, mul: number): number {

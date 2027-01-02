@@ -456,6 +456,67 @@
     return gas.takeRing();
   };
 
+  window.heating = async () => {
+    const gas = await GpuGas.create();
+    const free = { newtonian: false, viscosity: 0, pressure: 0 };
+    const median = (factors, pick) => {
+      const v = [...factors].filter((_, i) => pick(i)).sort((a, b) => a - b);
+      return (share) => v[Math.floor(share * (v.length - 1))];
+    };
+    // A ball of gas that falls together with no body near, then flies apart again.
+    const cloud = ball(20000, 0, 0, 7);
+    for (let k = 0; k < 20000; k++) {
+      for (let a = 0; a < 3; a++) cloud[k * GAS_STRIDE + 4 + a] = -0.25 * cloud[k * GAS_STRIDE + a];
+    }
+    gas.load(cloud);
+    const inside = (i) => Math.hypot(cloud[i * GAS_STRIDE], cloud[i * GAS_STRIDE + 1], cloud[i * GAS_STRIDE + 2]) < 1.5;
+    const run = (seconds, holes) => { for (let s = 0; s < Math.round(seconds * 30); s++) gas.step(holes, 1 / 30, free); };
+    run(2, []);
+    const squeezed = median(await gas.readHeat(), inside)(0.5);
+    run(8, []);
+    const letGo = median(await gas.readHeat(), inside)(0.5);
+    gas.load(disk(100000, 16, 1.28));
+    run(5, [{ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: 16, rs: 1.28 }]);
+    const shown = median(await gas.readHeat(), () => true);
+    const drawn = await screen(128);
+    /** Blue over red of what the card draws now, looked at from above. */
+    const tint = async () => {
+      const eye = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+      eye.position.set(0, 30, 0.1);
+      eye.lookAt(0, 0, 0);
+      eye.updateMatrixWorld();
+      const pixels = await drawn.draw({ viewProjection: new THREE.Matrix4().multiplyMatrices(eye.projectionMatrix,
+        eye.matrixWorldInverse).elements, camera: eye.position, size: 0.05, brightness: 1, temperature: 1,
+        doppler: 0, occluders: [] });
+      let r = 0, b = 0;
+      const bgra = navigator.gpu.getPreferredCanvasFormat().startsWith('bgra');
+      for (let i = 0; i < pixels.length; i += 4) { r += pixels[i + (bgra ? 2 : 0)]; b += pixels[i + (bgra ? 0 : 2)]; }
+      return b / r;
+    };
+    const blue = async (radius) => {
+      drawn.gas.load(ring(4000, 16, 1.28, radius));
+      drawn.gas.step([], 0, free);
+      return tint();
+    };
+    // The heat on the screen: the squeezed cloud against the same parcels with no history.
+    drawn.gas.load(cloud);
+    for (let s = 0; s < 60; s++) drawn.gas.step([], 1 / 30, free);
+    const hot = await tint();
+    const state = new Float32Array(await drawn.gas.read());
+    drawn.gas.load(state);
+    drawn.gas.step([], 0, free);
+    const cold = await tint();
+    // A new parcel in a hot parcel's place (alive = 2) is drawn cold at once, and HEAT forgets.
+    drawn.gas.load(cloud);
+    for (let s = 0; s < 60; s++) drawn.gas.step([], 1 / 30, free);
+    for (let i = 0; i < 20000; i++) drawn.gas.device.queue.writeBuffer(drawn.gas.parcels, i * GAS_STRIDE * 4 + 12, new Float32Array([2]));
+    const reborn = await tint();
+    for (let s = 0; s < 3; s++) drawn.gas.step([], 1 / 30, free);
+    const forgot = median(await drawn.gas.readHeat(), inside)(0.5);
+    return { squeezed, letGo, hot, cold, reborn, forgot, calm: [shown(0.05), shown(0.95)], inner: await blue(6), outer: await blue(14),
+      error: gas.error || drawn.gas.error || '' };
+  };
+
   window.run = async () => {
     const gas = await GpuGas.create();
     if (!gas) return { error: 'no WebGPU' };
