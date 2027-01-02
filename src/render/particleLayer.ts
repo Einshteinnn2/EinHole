@@ -148,6 +148,12 @@ export class ParticleLayer {
     return massSum;
   }
 
+  /** What `light` gave the dots about the ray-traced disk: the card gas follows the same rule. */
+  get disk() {
+    const u = this.particleMaterial.uniforms;
+    return { slab: u.uDiskSlab.value as THREE.Vector4, sheet: u.uDiskSheet.value as THREE.Vector2 };
+  }
+
   light(engine: PhysicsView, frame: ParticleFrame): void {
     const { camera, settings, bhCount, hole, axis, disk, diskMassFactor, pixelRatio, horizonDepth, fullW, fullH } = frame;
     const p = engine.particles;
