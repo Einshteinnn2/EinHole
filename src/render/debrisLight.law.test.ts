@@ -7,8 +7,15 @@
  *      never more than the star, whatever the engine's shock temperature of the parcel.
  * Source: https://doi.org/10.1088/0004-637X/714/1/155 (Kasen & Ramirez-Ruiz 2010)
  * Source: https://doi.org/10.1093/mnras/stad1347 (Coughlin 2023: the stream is very opaque)
+ * @law A mass-transfer stream of stellar gas is optically thick (tau = kappa Sigma >= 1). With a
+ *      solar mass as the mass unit and Algol's 13.3 solar radii drawn as 4 units, tau >= 1 needs
+ *      only about 1e-6 cm2/g, far below the opacity of stellar gas.
+ * Source: https://doi.org/10.1086/428642 (Ferguson et al. 2005: opacities of cool stellar gas)
+ * Source: https://doi.org/10.1086/153614 (Lubow & Shu 1975: stream from the inner point)
  */
 import { describe, expect, it } from 'vitest';
+import { PhysicsEngine } from '../physics/engine.ts';
+import { loadScenePreset } from '../scenes/presets.ts';
 import { renderRows } from './glsl.fixture.ts';
 import { STAR_LIGHT_GLSL } from './shaders/geodesicRaymarch.glsl.ts';
 import { PARTICLES_FRAG, PARTICLES_VERT } from './shaders/particles.glsl.ts';
@@ -22,6 +29,21 @@ function cut(source: string, from: string, to: string) {
 const one = (name: string, value: number) => ({ [name]: { type: '1f' as const, value: [value] } });
 
 describe('tidal debris light', () => {
+  it('shows the Algol stream the engine sheds as opaque gas', () => {
+    const engine = new PhysicsEngine();
+    loadScenePreset(engine, 'algol', 25_000);
+    for (let s = 0; s < 20 * 60; s++) engine.step(1 / 60);
+    const p = engine.particles;
+    let mass = 0;
+    for (let i = 0; i < p.count; i++) if ((p.flags[i] & 3) === 3) mass += p.mass[i];
+    const [a, b] = engine.bodies;
+    // The column of a strip from surface to surface, a tenth of the separation wide (c_s / Omega).
+    const apart = Math.hypot(a.posX - b.posX, a.posY - b.posY, a.posZ - b.posZ);
+    const strip = (apart - a.radius - b.radius) * 0.1 * apart;
+    const kappa = Number(/const float DEBRIS_OPACITY = ([\d.]+);/.exec(PARTICLES_VERT)?.[1]);
+    expect(kappa * mass / strip).toBeGreaterThanOrEqual(1);
+  }, 120_000);
+
   it('composes to S (1 - exp(-tau)) however many parcels are stacked', async () => {
     // The whole particle shader, with its varyings fed in and the sprite sampled at its centre.
     const probe = PARTICLES_FRAG.replace(/^(flat )?in /gm, 'uniform ').replace(/gl_PointCoord/g, 'vec2(0.5)');

@@ -18,7 +18,7 @@ import { PhysicsEngine } from './engine.ts';
 import { hole } from './law.fixture.ts';
 import { collideStars } from './starCollision.ts';
 import type { MassiveBody } from './types.ts';
-import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
+import { MERGER_EJECTA, PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
 
 const R = 1.83, M = 1.5;
 
@@ -131,6 +131,8 @@ describe('Star collision', () => {
     // The merger alone, with no motion or forces in between.
     (e as unknown as { radiateAndMerge(dt: number): void }).radiateAndMerge(1 / 60);
     expect(stars.filter((s) => s.active)).toHaveLength(1);
+    // The render draws this sparse shell thinner than a stream.
+    for (let i = 0; i < p.count; i++) if (p.flags[i] & PARTICLE_FLAG_TIDAL) expect(p.donor[i]).toBe(MERGER_EJECTA);
     // Parcels are stored in single precision.
     total().forEach((value, i) => expect(value).toBeCloseTo(before[i], 4));
   });
