@@ -23,8 +23,16 @@ describe('room for torn stars', () => {
     engine.initializeState();
     for (let i = 0; i < p.count; i++) if (p.flags[i] & 2) p.age[i] = 100;
     const seed = createSeededRng(1);
+    engine.bodies[1].active = false;
     spawnInfallingStar(engine, seed, 'star');
     const star = engine.bodies.find((b) => b.active && b.kind === 'star')!;
+    // Thrown inward at 0.7 of its speed: the new pericentre lies inside the tidal radius.
+    const [bh] = engine.bodies;
+    star.velX = bh.velX + 0.7 * (star.velX - bh.velX);
+    star.velY = bh.velY + 0.7 * (star.velY - bh.velY);
+    star.velZ = bh.velZ + 0.7 * (star.velZ - bh.velZ);
+    engine.initializeState();
+    for (let i = 0; i < p.count; i++) if (p.flags[i] & 2) p.age[i] = 100;
     let torn = 0;
     for (let k = 0; k < 120 * 40 && star.active; k++) engine.step(1 / 120);
     for (let i = 0; i < p.count; i++) if (p.flags[i] & 2 && p.age[i] < 45) torn++;
