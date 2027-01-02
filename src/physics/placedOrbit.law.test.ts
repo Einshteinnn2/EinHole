@@ -84,10 +84,9 @@ describe('a placed body', () => {
   });
 
   it('keeps a tapped second hole on a bound orbit', () => {
-    // Not a circle: a hole arrives at the far end of a Kepler ellipse (vis-viva).
-    // Its near point, 11, is our design value (engine.ts encounterOrbit), not a law.
+    // A circle: a dive would cut the disks below the innermost stable orbit (twoHoleDisks law).
     const { min, max } = orbit(20, 0, 0, 1, 5, 1, 'black_hole');
-    expect(Math.abs(min / 11 - 1)).toBeLessThan(0.02);
+    expect(Math.abs(min / 20 - 1)).toBeLessThan(0.02);
     expect(Math.abs(max / 20 - 1)).toBeLessThan(0.02);
   });
 
