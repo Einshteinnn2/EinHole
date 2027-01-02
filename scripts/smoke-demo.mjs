@@ -3,8 +3,11 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { chromium, devices } from 'playwright';
 import { preview } from 'vite';
 
-// Usage: node scripts/smoke-demo.mjs [URL] [--only=desktop|phone|settings|controls]. Without a URL it serves dist/ itself.
+// Usage: node scripts/smoke-demo.mjs [URL] [--only=desktop|phone|settings|controls]
+// [--part=1/2, a share of the control checks]. Without a URL it serves dist/ itself.
 const only = process.argv.find((arg) => arg.startsWith('--only='))?.slice('--only='.length);
+const [part, parts] = (process.argv.find((arg) => arg.startsWith('--part='))?.slice('--part='.length) ?? '1/1').split('/').map(Number);
+assert(part >= 1 && part <= parts, 'A part is given as 1/2');
 const target = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
 const server = target
   ? null
@@ -536,7 +539,7 @@ try {
         assert.deepEqual(present.filter((key) => !CONTROLS[key]), [], 'A control has no check of its effect and way back');
         assert.deepEqual(Object.keys(CONTROLS).filter((key) => !present.includes(key)), [], 'A listed control is gone from the interface');
         const failed = [];
-        for (const [name, check] of Object.entries(CONTROLS)) {
+        for (const [name, check] of Object.entries(CONTROLS).filter((_, i) => i % parts === part - 1)) {
           await shut();
           await check().catch((error) => failed.push(`${name}: ${error.message.split('\n')[0]}`));
         }

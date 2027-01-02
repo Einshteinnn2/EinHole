@@ -19,8 +19,9 @@
     "check:desktop": "node scripts/smoke-demo.mjs --only=desktop",
     "check:phone": "node scripts/smoke-demo.mjs --only=phone",
     "check:settings": "node scripts/smoke-demo.mjs --only=settings",
-    "check:controls": "node scripts/smoke-demo.mjs --only=controls",
-    "verify": "npm run check:code && npm run check:render && npm run check:laws && npm run build && npm run check:scene && npm run check:desktop && npm run check:phone && npm run check:settings && npm run check:controls"
+    "check:controls-1": "node scripts/smoke-demo.mjs --only=controls --part=1/2",
+    "check:controls-2": "node scripts/smoke-demo.mjs --only=controls --part=2/2",
+    "verify": "npm run check:code && npm run check:render && npm run check:laws && npm run build && npm run check:scene && npm run check:desktop && npm run check:phone && npm run check:settings && npm run check:controls-1 && npm run check:controls-2"
   },
   "dependencies": {
     "es-toolkit": "^1.54.0",
