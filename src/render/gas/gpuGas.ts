@@ -1,7 +1,7 @@
 /// <reference types="@webgpu/types" />
 import { DONOR_RATE, MAX_MASSIVE_BODIES, type ImpulseParams } from '../../physics/types.ts';
 import { packFrame, type ColumnFrame } from './column.ts';
-import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, IMPULSE, MOVE, PARAMS_BYTES, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
+import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, GRAVITY, GRAVITY_PERIOD, IMPULSE, KICK_DT, KICKS, MOVE, PARAMS_BYTES, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
 import { FEWEST, FULL, GAS_STRIDE } from './seed.ts';
 
 
@@ -39,7 +39,7 @@ export interface GasView {
 }
 
 /** The settings of the force law that the user can change. */
-export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number; feed?: boolean; ringSupply?: number; softening?: number }
+export interface GasModel { newtonian: boolean; viscosity: number; pressure?: number; feed?: boolean; ringSupply?: number; softening?: number; G?: number }
 
 /** Longest gravity substep in simulated seconds. */
 const SUBSTEP = 0.02;
@@ -64,6 +64,7 @@ export class GpuGas {
   private groups: GPUBindGroup[] = [];
   private steps = 0;
   private readonly due: GPUBuffer;
+  private readonly kicks: GPUBuffer;
   private donorDue = 0;
   /** The card's counts per hole (MOVE), and the one buffer that brings them back without waiting. */
   private readonly fallen: GPUBuffer;
@@ -98,6 +99,7 @@ export class GpuGas {
   ) {
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
     this.params = buffer(PARAMS_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.kicks = buffer(16 + 4 * KICKS, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.kick = buffer(48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.view = buffer(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.due = buffer(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
@@ -119,7 +121,7 @@ export class GpuGas {
       if (!adapter) return null;
       const device = await adapter.requestDevice();
       const module = (code: string) => device.createShaderModule({ code });
-      const compute = await Promise.all([CLEAR, DEPOSIT, FIELD, POTENTIAL, MOVE].map((code) =>
+      const compute = await Promise.all([CLEAR, DEPOSIT, FIELD, POTENTIAL, MOVE, GRAVITY].map((code) =>
         device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(code) } })));
       const push = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(IMPULSE) } });
       const bin = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(COLUMN) } });
@@ -149,6 +151,12 @@ export class GpuGas {
 
   /** Parcels loaded since the last step: the grid does not know them yet. */
   private fresh = false;
+  /** Some parcel loaded has a mass that counts: the rest is test gas. */
+  private weighs = false;
+  /** Gravity between the parcels: scene time, phases kicked so far and when each phase had its last. */
+  private clock = 0;
+  private kicked = 0;
+  private readonly lastKick = new Array<number>(GRAVITY_PERIOD).fill(0);
 
   /** Replace all parcels. Layout: see seed.ts. */
   load(data: Float32Array<ArrayBuffer>): void {
@@ -167,13 +175,14 @@ export class GpuGas {
           layout: pipeline.getBindGroupLayout(0),
           entries: buffers.flatMap((buffer, binding) => (buffer ? [{ binding, resource: { buffer } }] : [])),
         });
-      const [clear, deposit, field, potential, move] = this.compute;
+      const [clear, deposit, field, potential, move, gravity] = this.compute;
       this.groups = [
         bind(clear, this.mass),
         bind(deposit, this.mass, this.parcels, this.params),
         bind(field, this.mass, this.field, this.params),
         bind(potential, this.field, this.potential),
         bind(move, this.potential, this.parcels, this.params, this.due, this.fallen),
+        bind(gravity, this.parcels, this.params, this.kicks),
       ];
       this.drawGroup = bind(this.draw, this.parcels, this.view, this.field);
       this.kickGroup = bind(this.push, this.parcels, this.kick);
@@ -184,12 +193,32 @@ export class GpuGas {
     let total = 0;
     for (let i = 7; i < data.length; i += GAS_STRIDE) total += Math.abs(data[i]);
     this.unit = total / count / 1024 || 1;
+    this.clock = this.kicked = 0;
+    this.lastKick.fill(0);
+    this.weighs = data.some((m, i) => i % GAS_STRIDE === 7 && m > 0);
     this.loads++;
     this.holeIds = [-1, -1, -1, -1];
     this.arrived = [];
     this.column = null;
     this.next = null;
     this.device.queue.writeBuffer(this.fallen, 0, new Int32Array(20));
+  }
+
+  /** Choose the phases that this step kicks; returns the invocations of the gravity pass. */
+  private writeKicks(dt: number): number {
+    const count = Math.min(KICKS, Math.max(1, Math.round(dt / KICK_DT)));
+    const per = Math.ceil(this.count / GRAVITY_PERIOD);
+    const data = new ArrayBuffer(16 + 4 * KICKS);
+    new Uint32Array(data).set([this.kicked, count, per]);
+    const lags = new Float32Array(data, 16);
+    this.clock += dt;
+    for (let b = 0; b < count; b++) {
+      const phase = this.kicked++ % GRAVITY_PERIOD;
+      lags[b] = this.clock - this.lastKick[phase];
+      this.lastKick[phase] = this.clock;
+    }
+    this.device.queue.writeBuffer(this.kicks, 0, data);
+    return count * per;
   }
 
   /** Advance by dt. Hole states are those at the end of the interval. */
@@ -222,6 +251,7 @@ export class GpuGas {
     });
     u[60 + 8 * MAX_MASSIVE_BODIES] = bodies.length;
     f[61 + 8 * MAX_MASSIVE_BODIES] = this.unit;
+    f[62 + 8 * MAX_MASSIVE_BODIES] = model.G ?? 0;
     // A hole keeps its place in the counts: after a merger the counts on the way stay its own.
     const ids = holes.slice(0, 4).map((h) => h.id ?? 0);
     ids.forEach((id, i) => {
@@ -238,7 +268,8 @@ export class GpuGas {
     this.device.queue.writeBuffer(this.due, 0, new Int32Array([returned]));
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
-    const items = [CELLS * 4, this.count, CELLS, CELLS, this.count];
+    // The last pass takes a phase per KICK_DT of the step, and none where no gas weighs.
+    const items = [CELLS * 4, this.count, CELLS, CELLS, this.count, this.weighs && model.G && dt > 0 ? this.writeKicks(dt) : 0];
     const passes = dt > 0 ? this.compute : this.compute.slice(0, 3);
     this.fresh = false;
     passes.forEach((pipeline, i) => {

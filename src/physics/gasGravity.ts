@@ -1,4 +1,5 @@
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, SUPPLIED_GAS, type ParticlePool } from './particlePool.ts';
+import { pairPull } from './laws.ts';
 
 const LEAF = 12;
 const MAX_DEPTH = 20;
@@ -103,7 +104,7 @@ export class GasGravity {
         const j = this.order[b];
         const dx = p.posX[j] - x, dy = p.posY[j] - y, dz = p.posZ[j] - z;
         const d2 = dx * dx + dy * dy + dz * dz + this.eps2;
-        const k = this.G / (d2 * Math.sqrt(d2));
+        const k = pairPull(this.G, d2);
         const ki = mi * k, kj = p.mass[j] * k;
         ax += dx * kj;
         ay += dy * kj;

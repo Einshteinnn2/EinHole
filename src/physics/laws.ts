@@ -27,6 +27,16 @@ export function holePull(G: number, rs: number, r: number): number {
 }
 export const holePullWgsl = tgpu.fn([d.f32, d.f32, d.f32], d.f32)(holePull);
 
+/**
+ * Softened pull of one gas mass on another per unit of separation vector and of mass; d2 holds the
+ * softening already (arXiv:astro-ph/0202512).
+ */
+export function pairPull(G: number, d2: number): number {
+  'use gpu';
+  return G / (d2 * Math.sqrt(d2));
+}
+export const pairPullWgsl = tgpu.fn([d.f32, d.f32], d.f32)(pairPull);
+
 /** Gas inside this radius is swallowed; `mul` 2 is the marginally bound orbit (arXiv:0904.0913). */
 export function captureRadius(rs: number, mul: number): number {
   'use gpu';

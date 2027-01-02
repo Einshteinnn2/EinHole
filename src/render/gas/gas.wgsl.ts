@@ -1,5 +1,5 @@
 import { tgpu } from 'typegpu';
-import { captureRadiusWgsl, dragShareWgsl, holePullWgsl } from '../../physics/laws.ts';
+import { captureRadiusWgsl, dragShareWgsl, holePullWgsl, pairPullWgsl } from '../../physics/laws.ts';
 import { DEFAULT_PHYSICS_CONFIG, DISK_ASPECT, MAX_MASSIVE_BODIES, PAIR_DISK_ASPECT, RING_ESCAPE_RADIUS, RING_SUPPLY_RADIUS } from '../../physics/types.ts';
 import { FULL } from './seed.ts';
 /**
@@ -17,6 +17,7 @@ export const PARAMS_BYTES = 240 + 32 * MAX_MASSIVE_BODIES + 32;
 
 /** WGSL of the drag law, made from the function that the engine runs. */
 const LAWS = tgpu.resolve([dragShareWgsl, holePullWgsl, captureRadiusWgsl]);
+const PAIR = tgpu.resolve([pairPullWgsl]);
 
 const COMMON = /* wgsl */ `
 // Sound speed squared of the gas of a lone hole.
@@ -41,6 +42,7 @@ struct Params {
   solidMotion: array<vec4f, ${MAX_MASSIVE_BODIES}>, // velocity, radius
   solidCount: u32,
   unit: f32,                  // mass of one count of the fallen gas
+  G: f32,                     // gravity between the parcels; 0: none
   slots: vec4u,               // where each hole's fallen gas is counted; a hole keeps its place
 }
 fn nodeIndex(c: vec3i) -> u32 { return u32((c.x * GRID.y + c.y) * GRID.z + c.z); }
@@ -114,6 +116,48 @@ fn at(c: vec3i, fallback: vec3f) -> vec3f {
       + at(c + vec3i(0, 0, 1), n.xyz).z - at(c - vec3i(0, 0, 1), n.xyz).z);
   }
   potential[id.x] = vec2f(log(n.w + REST), -VISCOSITY * min(div, 0.0));
+}`;
+
+/**
+ * A parcel is one of GRAVITY_PERIOD phases. A step kicks one phase per KICK_DT of its scene time, so two
+ * kicks of a parcel are 1.6 s apart at any speed of time; an orbit of the disk takes 15 s or more.
+ */
+export const GRAVITY_PERIOD = 96, KICK_DT = 1 / 60;
+/** Phases that one step kicks at most: a step is 0.2 s at most. */
+export const KICKS = 16;
+
+/**
+ * The gas that weighs pulls on itself (gasSelfGravity.law.test.ts), as in engine gasGravity: test gas,
+ * with a negative mass, stays out. A kicked parcel gets the pull of the time since its last kick. Above SOURCES parcels every stride-th one stands for its neighbours, another set each
+ * period. SOFT is the length below which the parcels are not a gas: our choice.
+ */
+export const GRAVITY = COMMON + PAIR + /* wgsl */ `
+struct Parcel { pos: vec3f, alive: f32, vel: vec3f, mass: f32 }
+@group(0) @binding(0) var<storage, read_write> parcels: array<Parcel>;
+@group(0) @binding(1) var<uniform> params: Params;
+// The phases of this step: the first one counted since the parcels came, and the time since each one's last kick.
+struct Kicks { first: u32, count: u32, per: u32, lags: array<vec4f, ${KICKS / 4}> }
+@group(0) @binding(2) var<uniform> kicks: Kicks;
+const SOURCES = 2048u;
+const PERIOD = ${GRAVITY_PERIOD}u;
+const SOFT = 0.25;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let batch = id.x / kicks.per;
+  if (batch >= kicks.count) { return; }
+  let phase = kicks.first + batch;
+  let i = (id.x % kicks.per) * PERIOD + phase % PERIOD;
+  if (i >= params.parcels || parcels[i].alive == 0.0 || parcels[i].mass <= 0.0) { return; }
+  let at = parcels[i].pos;
+  let stride = (params.parcels + SOURCES - 1u) / SOURCES;
+  var pull = vec3f(0.0);
+  // Only position, life and mass of the sources: their speed changes in this same pass.
+  for (var j = (phase / PERIOD) % stride; j < params.parcels; j += stride) {
+    let mass = parcels[j].mass;
+    if (j == i || parcels[j].alive == 0.0 || mass <= 0.0) { continue; }
+    let d = parcels[j].pos - at;
+    pull += d * (pairPull(params.G, dot(d, d) + params.soft + SOFT * SOFT) * mass);
+  }
+  parcels[i].vel += pull * (f32(stride) * kicks.lags[batch / 4u][batch % 4u]);
 }`;
 
 /** Gas force from the grid, then the gravity of all bodies in short substeps. */
