@@ -207,6 +207,7 @@ export function hudMarkup(r: RelativisticRenderer['settings'], p: PhysicsEngine[
             <div class="row-inline">
               <button class="btn" id="btn-preset-save">Зберегти</button>
               <button class="btn" id="btn-preset-load">Завантажити</button>
+              <button class="btn" id="btn-preset-delete">Видалити</button>
             </div>
             <div class="row-inline">
               <button class="btn" id="btn-preset-export">Експорт JSON</button>

@@ -77,6 +77,8 @@ export class HudController {
   private paused = false;
   private readonly timeRate = new TimeRate();
   private elPresetSelect!: HTMLSelectElement;
+  /** The set deleted last, while the same button can bring it back. */
+  private deleted: UserPresetPayload | null = null;
   /** Counts the user's scene and setting choices: a file read that one of them overtakes is dropped. */
   private choices = 0;
 
@@ -383,7 +385,11 @@ export class HudController {
     // Presets (localStorage + JSON export/import)
     this.q('#btn-preset-save').addEventListener('click', () => this.saveCurrentPreset());
     this.q('#btn-preset-load').addEventListener('click', () => this.loadSelectedPreset());
-    this.elPresetSelect.addEventListener('change', () => this.syncPresetControls());
+    this.q('#btn-preset-delete').addEventListener('click', () => this.deleteOrRestorePreset());
+    this.elPresetSelect.addEventListener('change', () => {
+      this.deleted = null;
+      this.syncPresetControls();
+    });
     this.q('#btn-preset-export').addEventListener('click', () => this.exportJson());
     (this.q('#ctl-preset-import') as HTMLInputElement).addEventListener('change', (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
@@ -646,6 +652,35 @@ export class HudController {
     const load = this.q('#btn-preset-load') as HTMLButtonElement;
     load.disabled = !this.elPresetSelect.value;
     load.title = load.disabled ? 'Виберіть збережений набір' : '';
+    const remove = this.q('#btn-preset-delete') as HTMLButtonElement;
+    remove.disabled = load.disabled && !this.deleted;
+    remove.title = remove.disabled ? load.title : '';
+    remove.textContent = this.deleted ? 'Повернути' : 'Видалити';
+  }
+
+  private deleteOrRestorePreset(): void {
+    const all = this.getStoredPresets();
+    const back = this.deleted;
+    const name = back?.name ?? this.elPresetSelect.value;
+    if (back) {
+      all[name] = back;
+      this.deleted = null;
+    } else if (all[name]) {
+      this.deleted = all[name];
+      delete all[name];
+    } else return;
+    this.storePresets(all, back ? name : '');
+  }
+
+  private storePresets(all: Record<string, UserPresetPayload>, chosen: string): void {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+      this.refreshPresetList();
+      this.elPresetSelect.value = chosen;
+      this.syncPresetControls();
+    } catch {
+      // Ignore storage quota errors gracefully
+    }
   }
 
   private buildPresetPayload(name: string): UserPresetPayload {
@@ -684,14 +719,8 @@ export class HudController {
     const name = `Набір ${new Date().toLocaleTimeString('uk-UA')}`;
     const all = this.getStoredPresets();
     all[name] = this.buildPresetPayload(name);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
-      this.refreshPresetList();
-      this.elPresetSelect.value = name;
-      this.syncPresetControls();
-    } catch {
-      // Ignore storage quota errors gracefully
-    }
+    this.deleted = null;
+    this.storePresets(all, name);
   }
 
   private loadSelectedPreset(): void {
