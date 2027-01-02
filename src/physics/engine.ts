@@ -1568,7 +1568,7 @@ export class PhysicsEngine {
       0.5 * Math.hypot(h.posX - owner.posX, h.posY - owner.posY, h.posZ - owner.posZ)));
     if (holeMass > 0) {
       // Inside one member's Hill sphere the new hole orbits that member.
-      const orbit = this.encounterOrbit(local ? [owner] : holes, x, y, z, Math.hypot(dx, dy, dz), holeMass);
+      const orbit = this.tappedHoleOrbit(local ? [owner] : holes, x, y, z, Math.hypot(dx, dy, dz), holeMass);
       if (orbit) return orbit;
     }
     let mass = owner.mass;
@@ -1582,7 +1582,7 @@ export class PhysicsEngine {
     const drag = Math.hypot(dx, dy, dz);
     // A star or planet moves by the hole's Paczynski-Wiita pull; a hole orbits a hole by Newton's.
     // The body pulls its centre too: the relative orbit needs G (M + m), with the centre's own
-    // horizon. A new hole's mass is handled by the encounter orbit.
+    // horizon. A new hole's mass is handled by tappedHoleOrbit.
     const circular = circularOrbitalSpeed(mass, r, this.config.G, this.config.c,
       holeMass <= 0 && this.config.usePaczynskiWiita && !host && holes.length > 0, !host && holes.length > 0) *
       Math.sqrt(1 + (holeMass > 0 ? 0 : bodyMass) / mass);
@@ -1597,11 +1597,12 @@ export class PhysicsEngine {
   }
 
   /**
-   * A hole placed without a real drag arrives at the far point of a bound,
-   * prograde ellipse. It swings past the others at a safe distance, the pass
-   * that draws out tidal tails. Null when the user's drag decides instead.
+   * A hole placed without a real drag starts on a prograde circle around the
+   * others. A dive towards them would cut their disks below the innermost
+   * stable orbit (Pichardo, Sparke & Aguilar 2005, eq. 6).
+   * Null when the user's drag decides instead.
    */
-  private encounterOrbit(holes: MassiveBody[], x: number, y: number, z: number,
+  private tappedHoleOrbit(holes: MassiveBody[], x: number, y: number, z: number,
     drag: number, holeMass: number): [number, number, number] | null {
     let mass = 0, cx = 0, cy = 0, cz = 0, vx = 0, vy = 0, vz = 0;
     for (const h of holes) {
@@ -1615,9 +1616,7 @@ export class PhysicsEngine {
     const main = holes.reduce((a, h) => (h.mass > a.mass ? h : a));
     const t = progradeTangent(main, rx, ry, rz);
     if (!t) return null;
-    const near = Math.min(r, Math.max(11, 0.25 * r));
-    const speed = Math.sqrt(2 * near / (r + near)) *
-      circularOrbitalSpeed(mass + holeMass, r, this.config.G, this.config.c, false, true);
+    const speed = circularOrbitalSpeed(mass + holeMass, r, this.config.G, this.config.c, false, true);
     return [vx / mass + speed * t[0], vy / mass + speed * t[1], vz / mass + speed * t[2]];
   }
 

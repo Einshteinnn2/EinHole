@@ -7,10 +7,17 @@
  *      times its cross-section), so one revolution keeps more than 93% of the angular momentum.
  * Source: https://doi.org/10.1086/147861
  * Source: https://doi.org/10.1093/mnras/250.3.505
+ *
+ *      A hole added beside the hole gets a bound orbit. Its orbit shrinks by gravitational
+ *      radiation (Peters 1964) and by the energy that the disk and the star take. By his formula
+ *      a circle of radius 30 with masses 25 and 12 lasts 4454 scene seconds at c = 5.
+ *      Tolerance: no merger in the first 204 seconds, never closer than 1.5 times touching,
+ *      never farther than 1.5 times the distance of the click.
+ * Source: https://doi.org/10.1103/PhysRev.136.B1224
  */
 import { describe, expect, it } from 'vitest';
-import { loadScenePreset } from '../scenes/presets.ts';
-import { PhysicsEngine } from './engine.ts';
+import { addDiskAround, loadScenePreset } from '../scenes/presets.ts';
+import { createSeededRng, PhysicsEngine } from './engine.ts';
 import type { MassiveBody } from './types.ts';
 
 const SECONDS = 120; // more than one revolution of the scene star (about 80 s)
@@ -69,4 +76,23 @@ describe('a star in the one-hole scene with its disk', () => {
     expect(closest).toBeGreaterThan(2 * hole.radius);
     expect(kept).toBeGreaterThan(0.93);
   }, 600_000);
+
+  it('a hole that the user adds orbits the hole and does not fall into it', () => {
+    const { engine, hole } = scene();
+    const mass = 12, x = hole.posX - 30, z = hole.posZ;
+    const [velX, velY, velZ] = engine.launchVelocity(x, 0, z, 0, 0, 0, mass, mass);
+    const added = engine.addBody({ ...hole, name: 'added', mass, radius: 0.6, posX: x, posY: 0, posZ: z,
+      velX, velY, velZ })!;
+    addDiskAround(engine, added, createSeededRng(2));
+    let closest = Infinity, farthest = 0;
+    for (let i = 0; i < 204 / engine.config.fixedDt; i++) {
+      engine.step(engine.config.fixedDt);
+      const distance = Math.hypot(added.posX - hole.posX, added.posY - hole.posY, added.posZ - hole.posZ);
+      closest = Math.min(closest, distance);
+      farthest = Math.max(farthest, distance);
+    }
+    expect(engine.mergers).toBe(0);
+    expect(closest).toBeGreaterThan(1.5 * (hole.radius + added.radius));
+    expect(farthest).toBeLessThan(45);
+  }, 900_000);
 });
