@@ -15,7 +15,7 @@ async function start(particles: number, { fixed = 0, per = 0, stall = 0 } = {}) 
     // The stall falls in the first timed window.
     step: vi.fn((..._args: unknown[]) => { now += fixed + (per * count) / 100_000 + (++frames === 3 ? stall : 0); }),
     render: vi.fn(), destroy: vi.fn(),
-    read: vi.fn(async () => new Float32Array()), error: false,
+    read: vi.fn(async () => new Float32Array()), takeFallen: vi.fn(() => []), error: false,
   };
   vi.spyOn(GpuGas, 'create').mockResolvedValue(gas as unknown as GpuGas);
   vi.stubGlobal('document', { createElement: () => ({ style: {}, remove: () => {} }) });
@@ -75,6 +75,20 @@ describe('what the gas layer hands the graphics card', () => {
     for (let i = 0; i < 100; i++, wait(100)) expect(layer.frame(engine, {} as never, [])).toBe(true);
     expect(gas.load.mock.calls.map(([data]) => data.length / GAS_STRIDE)).toEqual([25_000]);
     expect(gas.destroy).not.toHaveBeenCalled();
+  });
+
+  it('gives what fell on the card to the engine, at the gas density of now', async () => {
+    const { gas, layer, engine, measured } = await start(25_000);
+    await measured();
+    const fell = vi.spyOn(engine, 'gasFell');
+    gas.takeFallen.mockReturnValue([{ id: 7, mass: 4, weighed: 2, px: 1, py: 0, pz: 0 }] as never);
+    expect(layer.frame(engine, {} as never, [])).toBe(true);
+    expect(engine.cardGas).toBe(true);
+    expect(fell).toHaveBeenLastCalledWith(7, 4, 2, 1, 0, 0);
+    // The density slider after the card was loaded.
+    engine.scaleGasMass(3);
+    layer.frame(engine, {} as never, []);
+    expect(fell).toHaveBeenLastCalledWith(7, 12, 6, 3, 0, 0);
   });
 
   it('a browser that cannot run the gas keeps the disk of the CPU', async () => {

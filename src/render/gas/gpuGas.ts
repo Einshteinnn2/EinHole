@@ -4,7 +4,11 @@ import { CELLS, CLEAR, DEPOSIT, DRAW, FIELD, IMPULSE, MOVE, PARAMS_BYTES, POTENT
 import { FEWEST, FULL, GAS_STRIDE } from './seed.ts';
 
 
+/** Gas that fell into one hole since the last readback: all mass, the weighed part and its momentum. */
+export interface FallenGas { id: number; mass: number; weighed: number; px: number; py: number; pz: number }
+
 export interface GasHole {
+  id?: number;
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   mass: number; rs: number;
@@ -60,6 +64,14 @@ export class GpuGas {
   private steps = 0;
   private readonly due: GPUBuffer;
   private donorDue = 0;
+  /** The card's counts per hole (MOVE), and the one buffer that brings them back without waiting. */
+  private readonly fallen: GPUBuffer;
+  private readonly fallenBack: GPUBuffer;
+  private reading = false;
+  private loads = 0;
+  private unit = 1;
+  private holeIds = [-1, -1, -1, -1];
+  private arrived: FallenGas[] = [];
   private drawGroup: GPUBindGroup | null = null;
   private readonly kick: GPUBuffer;
   private kickGroup: GPUBindGroup | null = null;
@@ -81,6 +93,8 @@ export class GpuGas {
     this.kick = buffer(48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.view = buffer(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.due = buffer(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    this.fallen = buffer(80, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
+    this.fallenBack = buffer(80, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
     this.mass = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.field = buffer(CELLS * 16, GPUBufferUsage.STORAGE);
     this.potential = buffer(CELLS * 8, GPUBufferUsage.STORAGE);
@@ -148,13 +162,21 @@ export class GpuGas {
         bind(deposit, this.mass, this.parcels, this.params),
         bind(field, this.mass, this.field, this.params),
         bind(potential, this.field, this.potential),
-        bind(move, this.potential, this.parcels, this.params, this.due),
+        bind(move, this.potential, this.parcels, this.params, this.due, this.fallen),
       ];
       this.drawGroup = bind(this.draw, this.parcels, this.view, this.field);
       this.kickGroup = bind(this.push, this.parcels, this.kick);
     }
     this.device.queue.writeBuffer(this.parcels!, 0, data);
     this.fresh = true;
+    // Counts of the gas before are void.
+    let total = 0;
+    for (let i = 7; i < data.length; i += GAS_STRIDE) total += Math.abs(data[i]);
+    this.unit = total / count / 1024 || 1;
+    this.loads++;
+    this.holeIds = [-1, -1, -1, -1];
+    this.arrived = [];
+    this.device.queue.writeBuffer(this.fallen, 0, new Int32Array(20));
   }
 
   /** Advance by dt. Hole states are those at the end of the interval. */
@@ -186,6 +208,15 @@ export class GpuGas {
       f.set([b.vx, b.vy, b.vz, b.radius], 60 + (MAX_MASSIVE_BODIES + i) * 4);
     });
     u[60 + 8 * MAX_MASSIVE_BODIES] = bodies.length;
+    f[61 + 8 * MAX_MASSIVE_BODIES] = this.unit;
+    // A hole keeps its place in the counts: after a merger the counts on the way stay its own.
+    const ids = holes.slice(0, 4).map((h) => h.id ?? 0);
+    ids.forEach((id, i) => {
+      let slot = this.holeIds.indexOf(id);
+      if (slot < 0) slot = this.holeIds.findIndex((other) => !ids.includes(other));
+      this.holeIds[slot] = id;
+      u[64 + 8 * MAX_MASSIVE_BODIES + i] = slot;
+    });
     this.device.queue.writeBuffer(this.params, 0, data);
     // The donor's rate, whole parcels at a time (ringSupply.law.test.ts).
     this.donorDue = model.feed && holes.length ? this.donorDue + DONOR_RATE * this.count * dt : 0;
@@ -203,7 +234,37 @@ export class GpuGas {
       pass.dispatchWorkgroups(Math.ceil(items[i] / 64));
     });
     pass.end();
+    // Brought back when the buffer is free; until then the card goes on counting, so nothing is lost.
+    const read = !this.reading && dt > 0;
+    if (read) {
+      encoder.copyBufferToBuffer(this.fallen, 0, this.fallenBack, 0, 80);
+      encoder.clearBuffer(this.fallen);
+    }
     this.device.queue.submit([encoder.finish()]);
+    if (read) void this.bringBack([...this.holeIds], this.loads);
+  }
+
+  private async bringBack(ids: readonly number[], loads: number): Promise<void> {
+    this.reading = true;
+    try {
+      await this.fallenBack.mapAsync(GPUMapMode.READ);
+      const n = new Int32Array(this.fallenBack.getMappedRange());
+      if (loads === this.loads) {
+        ids.forEach((id, i) => {
+          const [mass, weighed, px, py, pz] = Array.from(n.subarray(i * 5, i * 5 + 5), (x) => x * this.unit);
+          if (mass) this.arrived.push({ id, mass, weighed, px, py, pz });
+        });
+      }
+      this.fallenBack.unmap();
+      this.reading = false;
+    } catch {
+      // The device is gone, and the gas with it.
+    }
+  }
+
+  /** The counts that have come back since the last call. */
+  takeFallen(): FallenGas[] {
+    return this.arrived.splice(0);
   }
 
   /** The user's push, at once: a paused scene takes it too. */

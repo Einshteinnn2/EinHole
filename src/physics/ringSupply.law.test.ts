@@ -278,5 +278,6 @@ describe('Gas supply of the common ring', () => {
     }
     expect(fed.size / p.count).toBeGreaterThan(0.29);
     expect(fed.size / p.count).toBeLessThan(0.69);
-  });
+  // About 4 s of computation, close to the 5 s default of the runner.
+  }, 20_000);
 });

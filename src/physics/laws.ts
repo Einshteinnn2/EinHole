@@ -19,4 +19,19 @@ export function dragShare(alpha: number, aspect: number, speed: number, h: numbe
 }
 
 /** The same function with its WGSL types: tgpu.resolve gives its shader source. */
+/** Paczyński-Wiita pull of a hole per unit of separation vector (arXiv:0904.0913); G here is G M. */
+export function holePull(G: number, rs: number, r: number): number {
+  'use gpu';
+  const gap = Math.max(r - rs, 0.05 * rs);
+  return G / (r * (gap * gap));
+}
+export const holePullWgsl = tgpu.fn([d.f32, d.f32, d.f32], d.f32)(holePull);
+
+/** Gas inside this radius is swallowed; `mul` 2 is the marginally bound orbit (arXiv:0904.0913). */
+export function captureRadius(rs: number, mul: number): number {
+  'use gpu';
+  return rs * mul;
+}
+export const captureRadiusWgsl = tgpu.fn([d.f32, d.f32], d.f32)(captureRadius);
+
 export const dragShareWgsl = tgpu.fn([d.f32, d.f32, d.f32, d.f32, d.f32], d.f32)(dragShare);

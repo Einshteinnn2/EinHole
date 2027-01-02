@@ -42,6 +42,8 @@ async function swallow(feed: number, rs = RS): Promise<number[]> {
       const store = buffer(parcels.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
       // The donor's budget for gas that was already gone: none here, these parcels die in this step.
       const due = buffer(4, GPUBufferUsage.STORAGE);
+      // Where the shader counts the mass that falls in (gas/gasFall.law.test.ts).
+      const fallen = buffer(80, GPUBufferUsage.STORAGE);
       const read = buffer(parcels.byteLength, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
       device.queue.writeBuffer(uniform, 0, params);
       device.queue.writeBuffer(store, 0, parcels);
@@ -50,7 +52,7 @@ async function swallow(feed: number, rs = RS): Promise<number[]> {
       const pass = encoder.beginComputePass();
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
-        entries: [potential, store, uniform, due].map((b, binding) => ({ binding, resource: { buffer: b } })) }));
+        entries: [potential, store, uniform, due, fallen].map((b, binding) => ({ binding, resource: { buffer: b } })) }));
       pass.dispatchWorkgroups(1);
       pass.end();
       encoder.copyBufferToBuffer(store, 0, read, 0, parcels.byteLength);
@@ -66,7 +68,11 @@ async function swallow(feed: number, rs = RS): Promise<number[]> {
 describe('GPU gas disk feed', () => {
   it('is off: swallowed parcels die', async () => {
     const out = await swallow(0);
-    for (let i = 0; i < N; i++) expect(out[8 * i + 3]).toBe(0);
+    for (let i = 0; i < N; i++) {
+      expect(out[8 * i + 3]).toBe(0);
+      // A step that did not run reads back as zeros: the dead parcel is still at the hole.
+      expect(out[8 * i]).toBeCloseTo(100 + RS, 0);
+    }
   }, 120_000);
 
   // 0.19 is a light hole at low G: the annulus is sized as for 0.5, the orbit is not.
