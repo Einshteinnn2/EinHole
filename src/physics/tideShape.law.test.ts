@@ -8,13 +8,16 @@
 import { describe, expect, it } from 'vitest';
 import { PhysicsEngine } from './engine.ts';
 import { loadScenePreset } from '../scenes/presets.ts';
+import { dive } from './law.fixture.ts';
 
 const CONTACT = ((5.606 + 5.080) / 2) / ((3.612 + 3.290) / 2);
 
 describe('shape of a whole star in a tide', () => {
-  it('is never longer than at Roche contact while the default scene runs', () => {
+  it('is never longer than at Roche contact on a diving orbit in the default scene', () => {
     const engine = new PhysicsEngine();
     loadScenePreset(engine, 'gargantua');
+    dive(engine);
+    engine.initializeState();
     const star = engine.bodies.find((b) => b.kind === 'star')!;
     let longest = 1, lost = 0;
     const mass = star.mass;

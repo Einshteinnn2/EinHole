@@ -118,8 +118,9 @@ function populateDiskParticles(
   const ny = normal[1] / nLen;
   const nz = normal[2] / nLen;
 
-  // 25k parcels at the original 1e-4 mass, independent of resolution.
-  const parcelMass = 2.5 * massFraction / count;
+  // At massFraction 1 the disk weighs 1% of the 25-mass hole. A thin disk is stable only
+  // while M_disk / M < H/r (Toomre 1964). At 10% a star that crossed it fell in.
+  const parcelMass = 0.25 * massFraction / count;
   const G = engine.config.G;
   const c = engine.config.c;
   const usePW = engine.config.usePaczynskiWiita;
@@ -240,15 +241,13 @@ export function loadScenePreset(
     const rStar = 1.8;
     const totalM = mBH + mStar;
 
-    // Inclined bound orbit, starting inbound just outside the fluid Roche
-    // limit (~15.7). Its pericentre of 6 lies inside the tidal radius
-    // R (M/m)^(1/3) = 6.4 (a loose giant) and outside the plunge limit 4GM/c² = 4, so the star
-    // is torn apart instead of swallowed. e = 0.8 is above the critical 0.46
-    // of Hayasaki et al. 2013: part of the debris escapes, part falls back.
+    // Inclined bound orbit between 12 and 20, starting inbound. The tidal radius
+    // R (M/m)^(1/3) is 6.4, so beta = 0.53: the star is not destroyed at once; it
+    // stays on its orbit and loses gas over the fluid Roche limit (~15.7).
     const anomaly = -2 * Math.PI / 3;
     const cos = Math.cos(anomaly);
     const sin = Math.sin(anomaly);
-    const { vr, vt, r } = holeOrbit(engine.config.G * totalM, 2.0, 6, 6 * 1.8 / 0.2, 17);
+    const { vr, vt, r } = holeOrbit(engine.config.G * totalM, 2.0, 12, 20, 17);
     // Orthonormal periapsis and transverse directions in the orbital plane.
     const position = (u: number, v: number) => r * (cos * u + sin * v);
     const velocity = (u: number, v: number) => (vr * cos - vt * sin) * u + (vr * sin + vt * cos) * v;
@@ -574,8 +573,9 @@ function holeOrbit(mu: number, rs: number, rp: number, ra: number, start: number
 }
 
 /**
- * Send one more star inbound on an eccentric ellipse whose pericentre lies
- * inside the Roche limit, so gravity alone tears it apart. Orbit plane is random.
+ * Send one more star inbound on an eccentric ellipse whose pericentre lies inside
+ * the fluid Roche limit but outside the tidal radius: it stays in orbit and gravity
+ * alone strips gas from it at each passage. Orbit plane is random.
  */
 export function spawnInfallingStar(
   engine: PhysicsEngine,
@@ -595,9 +595,10 @@ export function spawnInfallingStar(
   // Bodies loose enough to reach their tidal radius outside the hole.
   const mass = planet ? 0.02 + 0.01 * random() : 0.3 + 0.15 * random();
   const radius = planet ? 0.6 + 0.1 * random() : 1.4 + 0.3 * random();
-  // Pericentre just inside the tidal radius, but outside the plunge limit.
+  // Pericentre outside the tidal radius (beta = 0.55, Guillochon & Ramirez-Ruiz 2013)
+  // and outside the plunge limit: the body stays in orbit.
   const rt = radius * Math.cbrt(bh.mass / mass);
-  const rp = Math.max(2.8 * bh.radius, 0.93 * rt);
+  const rp = Math.max(2.8 * bh.radius, rt / 0.55);
   const { vr, vt, r } = holeOrbit(engine.config.G * (bh.mass + mass), bh.radius, rp, 9 * rp, 2.6 * rt);
   const pu = r * Math.cos(anomaly), pv = r * Math.sin(anomaly);
   const vu = vr * Math.cos(anomaly) - vt * Math.sin(anomaly);
