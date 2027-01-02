@@ -209,7 +209,8 @@ select:focus-visible, summary:focus-visible, .file-button:focus-within {
 }
 .time-mark { display: flex; flex: none; margin: 0 8px 0 4px; color: var(--muted); }
 .time-mark svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
-.hud-timebar .control-val { flex: none; margin-left: 8px; white-space: nowrap; }
+/* The lag readout takes no room in the row: the track keeps its length under a finger. */
+.hud-timebar .control-val { position: absolute; top: 2px; right: 16px; font-size: 10px; line-height: 12px; white-space: nowrap; pointer-events: none; }
 /* A scale of the time rate (0.05×–10×): one tick per 1×, on the thumb's own travel. */
 .time-scale { position: relative; flex: 1; min-width: 0; --thumb: 12px; --max: 10; }
 .time-scale::after {
@@ -451,11 +452,6 @@ input[type='range']::-moz-range-thumb { width: 9px; height: 9px; border: 1.5px s
   .sheet-header { padding-block: 0; }
   /* The hint of a body being placed stands beside the hole too. */
   .placement-banner { left: auto; right: var(--edge-right); transform: none; width: min(260px, calc(50% - 44px - var(--edge-right))); }
-}
-
-/* On the narrowest bar the lag readout takes the gauge's place, so the slider stays long. */
-@media (max-width: 600px) {
-  .hud-timebar:has(#val-timescale:not([hidden])) .time-mark { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
