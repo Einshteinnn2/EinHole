@@ -8,10 +8,10 @@ import { createServer, type ViteDevServer } from 'vite';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-const G = 2, SOFTENING = 0.05, PERIOD = 24;
+const G = 2, SOFTENING = 0.05, PERIOD = 96;
 /** Two periods of uneven steps, as on a device that stalls: one step is twenty times the others. */
 const STEPS = Array.from({ length: 2 * PERIOD }, (_, k) => (k === 30 ? 1e-2 : 5e-4));
-/** A parcel is kicked at step i % 24 of each period: by then the gas has felt this long a pull. */
+/** A parcel is kicked at step i % 96 of each period: by then the gas has felt this long a pull. */
 const felt = (i: number) => STEPS.slice(0, PERIOD + (i % PERIOD) + 1).reduce((a, b) => a + b, 0);
 /** The card's own floor of the softening, where parcels stand for a continuous gas. */
 const FLOOR = 0.25;

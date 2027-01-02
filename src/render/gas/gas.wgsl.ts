@@ -43,7 +43,7 @@ struct Params {
   solidCount: u32,
   unit: f32,                  // mass of one count of the fallen gas
   G: f32,                     // gravity between the parcels; 0: none
-  since: f32,                 // the time of the last 24 steps
+  since: f32,                 // the time of the last GRAVITY_PERIOD steps
   slots: vec4u,               // where each hole's fallen gas is counted; a hole keeps its place
 }
 fn nodeIndex(c: vec3i) -> u32 { return u32((c.x * GRID.y + c.y) * GRID.z + c.z); }
@@ -119,6 +119,9 @@ fn at(c: vec3i, fallback: vec3f) -> vec3f {
   potential[id.x] = vec2f(log(n.w + REST), -VISCOSITY * min(div, 0.0));
 }`;
 
+/** Steps between two kicks of a parcel: 1.6 s at 60 frames a second, an orbit of the disk takes 15 s or more. */
+export const GRAVITY_PERIOD = 96;
+
 /**
  * The gas that weighs pulls on itself (gasSelfGravity.law.test.ts), as in engine gasGravity: test gas,
  * with a negative mass, stays out. Each step kicks one parcel in PERIOD by the pull of the time since its last kick, so the
@@ -130,7 +133,7 @@ struct Parcel { pos: vec3f, alive: f32, vel: vec3f, mass: f32 }
 @group(0) @binding(0) var<storage, read_write> parcels: array<Parcel>;
 @group(0) @binding(1) var<uniform> params: Params;
 const SOURCES = 2048u;
-const PERIOD = 24u;
+const PERIOD = ${GRAVITY_PERIOD}u;
 const SOFT = 0.25;
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x * PERIOD + params.step % PERIOD;

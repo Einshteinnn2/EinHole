@@ -1,7 +1,7 @@
 /// <reference types="@webgpu/types" />
 import { DONOR_RATE, MAX_MASSIVE_BODIES, type ImpulseParams } from '../../physics/types.ts';
 import { packFrame, type ColumnFrame } from './column.ts';
-import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, GRAVITY, IMPULSE, MOVE, PARAMS_BYTES, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
+import { CELLS, CLEAR, COLUMN, DEPOSIT, DRAW, FIELD, GRAVITY, GRAVITY_PERIOD, IMPULSE, MOVE, PARAMS_BYTES, POTENTIAL, TONEMAP } from './gas.wgsl.ts';
 import { FEWEST, FULL, GAS_STRIDE } from './seed.ts';
 
 
@@ -151,7 +151,7 @@ export class GpuGas {
   private fresh = false;
   /** Some parcel loaded has a mass that counts: the rest is test gas. */
   private weighs = false;
-  private readonly lags = new Array<number>(24).fill(0);
+  private readonly lags = new Array<number>(GRAVITY_PERIOD).fill(0);
 
   /** Replace all parcels. Layout: see seed.ts. */
   load(data: Float32Array<ArrayBuffer>): void {
@@ -248,8 +248,8 @@ export class GpuGas {
     this.device.queue.writeBuffer(this.due, 0, new Int32Array([returned]));
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginComputePass();
-    // The last pass takes one parcel in 24 (GRAVITY), and none where no gas weighs.
-    const items = [CELLS * 4, this.count, CELLS, CELLS, this.count, this.weighs && model.G ? Math.ceil(this.count / 24) : 0];
+    // The last pass takes one parcel in GRAVITY_PERIOD, and none where no gas weighs.
+    const items = [CELLS * 4, this.count, CELLS, CELLS, this.count, this.weighs && model.G ? Math.ceil(this.count / GRAVITY_PERIOD) : 0];
     const passes = dt > 0 ? this.compute : this.compute.slice(0, 3);
     this.fresh = false;
     passes.forEach((pipeline, i) => {
