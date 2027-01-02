@@ -65,3 +65,19 @@ export const ZERO_AUDIO_MODULATION: AudioModulation = {
   bloomBoost: 0,
   fieldPulse: 0,
 };
+
+export interface GasView {
+  /** Column-major view-projection matrix, as three.js keeps it. */
+  viewProjection: ArrayLike<number>;
+  camera: { x: number; y: number; z: number };
+  /** The user's particle size and opacity, 1 at the defaults. */
+  size: number;
+  brightness: number;
+  /** The disk sliders: temperature as a factor, Doppler from 0 to 1. */
+  temperature: number;
+  doppler: number;
+  /** Spheres that hide gas behind them: shadows, stars, planets. */
+  occluders: readonly { x: number; y: number; z: number; r: number }[];
+  /** The ray-traced disk of a lone hole: normal and outer radius, half height and how strongly it shows. */
+  disk?: { slab: { x: number; y: number; z: number; w: number }; sheet: { x: number; y: number } };
+}

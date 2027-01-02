@@ -461,6 +461,7 @@ export class RelativisticRenderer {
         brightness: this.settings.particleOpacity / DEFAULT_RENDER_SETTINGS.particleOpacity * this.settings.diskDensity,
         temperature: this.settings.diskTemperature,
         doppler: this.settings.dopplerStrength,
+        disk: this.particles.disk,
         occluders: [
           ...drawn.map((h) => ({ x: h.x, y: h.y, z: h.z, r: 2.6 * h.rs })),
           // Stars and planets at the size they are drawn.

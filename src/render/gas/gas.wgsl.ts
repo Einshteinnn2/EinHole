@@ -530,6 +530,8 @@ struct View {
   size: vec4f,                // half width in NDC (x, y), brightness, aspect
   extra: vec4f,               // parcels per node, occluder count, disk temperature, Doppler strength
   occluders: array<vec4f, 8>, // shadows, stars, planets: position, radius
+  slab: vec4f,                // lone hole: disk normal, outer radius of its ray-traced gas
+  sheet: vec4f,               // its half height, how strongly it shows (0..1)
 }
 @group(0) @binding(0) var<storage, read> parcels: array<Parcel>;
 @group(0) @binding(1) var<uniform> view: View;
@@ -589,6 +591,13 @@ ${SEEN_SHIFT}
   out.at = vec4f(2.0, 2.0, 0.5, 1.0);
   let p = parcels[n];
   if (p.alive == 0.0) { return out; }
+  // The ray-traced disk already shows this gas: dimmed by the rule of the CPU dots (particles.glsl.ts).
+  let fromHole = p.pos - view.holes[0].xyz;
+  let height = dot(fromHole, view.slab.xyz);
+  let radial = length(fromHole - view.slab.xyz * height);
+  let beside = (1.0 - smoothstep(view.sheet.x, 2.0 * view.sheet.x, abs(height))) * step(radial, 1.25 * view.slab.w);
+  let asDot = 1.0 - view.sheet.y * beside * (1.0 - 0.3 * smoothstep(0.55 * view.slab.w, view.slab.w, radial));
+  if (view.sheet.y > 0.0 && asDot < 0.02) { return out; }
   let world = lensed(p.pos);
   // Hidden behind a horizon's shadow, a star or a planet.
   let ray = world - view.camera.xyz;
@@ -631,7 +640,7 @@ ${SEEN_SHIFT}
   // Spread the parcel's light over its streak.
   // The colours are display (sRGB) values, and light adds in linear values (IEC 61966-2-1).
   // EXPOSURE is set by eye: thin gas shows and the lensed sky stays visible behind it.
-  out.color = pow((color + 0.055) / 1.055, vec3f(2.4)) * view.size.z * EXPOSURE * (0.5 + heat) * (width / reach) * shift * shift * shift;
+  out.color = pow((color + 0.055) / 1.055, vec3f(2.4)) * view.size.z * EXPOSURE * (0.5 + heat) * (width / reach) * shift * shift * shift * select(1.0, asDot, view.sheet.y > 0.0);
   // A wider splat holds the same light.
   out.color *= base * base / (width * width);
   // Hot gas radiates with the square of its density.

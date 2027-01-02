@@ -456,6 +456,32 @@
     return gas.takeRing();
   };
 
+  // A ring at radius 6 drawn with and without the ray-traced disk of the hole under it.
+  window.sheet = async () => {
+    const { gas, draw } = await screen(128);
+    const eye = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+    eye.position.set(0, 30, 0.1);
+    eye.lookAt(0, 0, 0);
+    eye.updateMatrixWorld();
+    const view = { viewProjection: new THREE.Matrix4().multiplyMatrices(eye.projectionMatrix,
+      eye.matrixWorldInverse).elements, camera: eye.position, size: 0.05, brightness: 1, temperature: 1,
+      doppler: 0, occluders: [] };
+    const slab = { x: 0, y: 1, z: 0, w: 12 };
+    const light = async (height, strength) => {
+      const data = ring(4000, 16, 1.28, 6);
+      for (let k = 0; k < 4000; k++) data[k * GAS_STRIDE + 1] = height;
+      gas.load(data);
+      gas.step([], 0, { newtonian: false, viscosity: 0, pressure: 0 });
+      const pixels = await draw({ ...view, disk: { slab, sheet: { x: 0.5, y: strength } } });
+      let sum = 0;
+      for (let i = 0; i < pixels.length; i++) if (i % 4 !== 3) sum += pixels[i];
+      return sum;
+    };
+    const lit = [await light(0, 0), await light(3, 0)];
+    return { inside: (await light(0, 1)) / lit[0], beside: (await light(3, 1)) / lit[1],
+      off: (await light(0, 0)) / lit[0], error: gas.error || '' };
+  };
+
   window.heating = async () => {
     const gas = await GpuGas.create();
     const free = { newtonian: false, viscosity: 0, pressure: 0 };
