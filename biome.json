@@ -8,7 +8,7 @@
     }
   },
   "overrides": [
-    { "includes": ["**/src/render/pipeline.ts"], "linter": { "rules": { "style": { "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 980 } } } } } },
+    { "includes": ["**/src/render/pipeline.ts"], "linter": { "rules": { "style": { "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 772 } } } } } },
     { "includes": ["**/src/physics/engine.ts"], "linter": { "rules": { "style": { "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 1737 } } } } } },
     { "includes": ["**/*.test.ts", "**/shaders/*.glsl.ts", "**/src/render/gas/gas.wgsl.ts", "**/src/scenes/presets.ts"], "linter": { "rules": { "style": { "noExcessiveLinesPerFile": "off" } } } }
   ]

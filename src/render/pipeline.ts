@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 import type { PhysicsView } from '../physics/view.ts';
 import { ringdown } from '../physics/laws.ts';
-import { PARTICLE_FLAG_TIDAL } from '../physics/particlePool.ts';
-import { MAX_PARTICLES, SCENE_RADIUS } from '../physics/types.ts';
+import { SCENE_RADIUS } from '../physics/types.ts';
 import {
   AudioModulation,
   DEFAULT_RENDER_SETTINGS,
@@ -17,8 +16,6 @@ import {
 import {
   BODY_FRAG,
   BODY_VERT,
-  PARTICLES_FRAG,
-  PARTICLES_VERT,
 } from './shaders/particles.glsl.ts';
 import { BLIT_COPY_FRAG } from './shaders/postprocess.glsl.ts';
 import { createHdrTarget, GlarePass } from './glarePass.ts';
@@ -27,8 +24,8 @@ import milkyWayUrl from './sky/milkyway.webp';
 import marsUrl from './planets/mars.webp';
 import jupiterUrl from './planets/jupiter.webp';
 import { createNoiseTexture } from './noiseTexture.ts';
-import { TornColumn } from './debrisColumn.ts';
-import { columnMass, type ColumnFrame } from './gas/column.ts';
+import { DiskColumnTexture } from './diskColumnTexture.ts';
+import { ParticleLayer } from './particleLayer.ts';
 import { GAS_READY } from './gas/gasLayer.ts';
 import type { DiskGas } from './gas/pass.ts';
 import { SKY_ANISOTROPY } from './shaders/sky.glsl.ts';
@@ -37,9 +34,6 @@ const MAX_RENDER_BHS = 4;
 const MAX_STARS_PLANETS = BODY_MAX;
 /** A click this close to the image of a body picks it. */
 const PICK_CSS_PX = 8;
-const GAS_SIZE = 96;
-// Mass of the full disk of a scene (see populateDiskParticles): it draws at full density.
-const FULL_DISK_MASS = 0.25;
 const RAY_PIXEL_BUDGET = 900_000;
 const SCREEN_PIXEL_BUDGET = 3_000_000;
 const RIPPLE_SECONDS = 3.5;
@@ -74,21 +68,7 @@ export class RelativisticRenderer {
   private readonly blitMaterial: THREE.RawShaderMaterial;
   private readonly overlayScene: THREE.Scene;
 
-  private readonly particleGeometry: THREE.BufferGeometry;
-  private readonly particlePositions: Float32Array;
-  private readonly particleGas: Float32Array;
-  private readonly particleVelocity = new Float32Array(MAX_PARTICLES * 3);
-  private readonly particleVelAttr = new THREE.BufferAttribute(this.particleVelocity, 3);
-  private readonly particleFlags: Float32Array;
-  private readonly particlePosAttr: THREE.BufferAttribute;
-  private readonly particleGasAttr: THREE.BufferAttribute;
-  private readonly particleDonorAttr: THREE.BufferAttribute;
-  /** Surface temperature of bodies seen so far: gas torn from one keeps it after the body is gone. */
-  private readonly donorKelvin = new Map<number, number>();
-  private readonly tornColumn = new TornColumn(MAX_PARTICLES);
-  private readonly particleFlagAttr: THREE.BufferAttribute;
-  private readonly particleMaterial: THREE.RawShaderMaterial;
-  private readonly particlePoints: THREE.Points;
+  private readonly particles: ParticleLayer;
   private readonly bodyMeshes: THREE.Mesh[] = [];
   private readonly bodyMaterials: THREE.RawShaderMaterial[] = [];
 
@@ -103,17 +83,8 @@ export class RelativisticRenderer {
   private readonly noiseTexture = createNoiseTexture();
   private readonly flashes = [0, 1, 2].map(() => ({ uniform: new THREE.Vector4(0, 1, 0, 0), born: 0, life: 0 }));
 
+  private readonly diskColumn = new DiskColumnTexture();
   // Pre-allocated uniform arrays (zero per-frame allocations)
-  private readonly gasMass = new Float32Array(GAS_SIZE * GAS_SIZE);
-  private readonly gasPixels = new Uint8Array(GAS_SIZE * GAS_SIZE).fill(128);
-  private readonly diskGas = new THREE.DataTexture(this.gasPixels, GAS_SIZE, GAS_SIZE, THREE.RedFormat);
-  private gasTime = -Infinity;
-  private gasRadius = 0;
-  /** The card's disk grid in the texture now; null: the CPU parcels alone. */
-  private gasColumn: Float32Array | null = null;
-  private gasThickness = 0;
-  private gasDensity = 0;
-  private diskMassFactor = 0;
   /** What lights the planets: position and temperature of up to four disks and stars. */
   private readonly lights = Array.from({ length: 4 }, () => new THREE.Vector4());
   private readonly lightPower = new THREE.Vector4();
@@ -192,8 +163,6 @@ export class RelativisticRenderer {
       new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)
     );
 
-    this.diskGas.minFilter = this.diskGas.magFilter = THREE.LinearFilter;
-    this.diskGas.needsUpdate = true;
     this.pass1Material = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: FULLSCREEN_VERT,
@@ -209,7 +178,7 @@ export class RelativisticRenderer {
         uTime: { value: 0 },
         uLightSpeed: { value: 0 },
         uBhGM: { value: this.bhGM },
-        uDiskGas: { value: this.diskGas },
+        uDiskGas: { value: this.diskColumn.texture },
         uStarPosRadius: { value: Array.from({ length: BODY_MAX }, () => new THREE.Vector4()) },
         uStarAxisStretch: { value: Array.from({ length: BODY_MAX }, () => new THREE.Vector4()) },
         uStarVelocityTemp: { value: Array.from({ length: BODY_MAX }, () => new THREE.Vector4()) },
@@ -256,62 +225,8 @@ export class RelativisticRenderer {
     // Pass 2: Overlay 3D Scene (Particles + Stars/Planets + Trajectory/Impulse)
     this.overlayScene = new THREE.Scene();
 
-    this.particlePositions = new Float32Array(MAX_PARTICLES * 3);
-    this.particleGas = new Float32Array(MAX_PARTICLES * 3);
-    this.particleFlags = new Float32Array(MAX_PARTICLES);
-
-    this.particleGeometry = new THREE.BufferGeometry();
-    this.particlePosAttr = new THREE.BufferAttribute(this.particlePositions, 3);
-    this.particlePosAttr.setUsage(THREE.DynamicDrawUsage);
-    this.particleGasAttr = new THREE.BufferAttribute(this.particleGas, 3);
-    this.particleGasAttr.setUsage(THREE.DynamicDrawUsage);
-    this.particleFlagAttr = new THREE.BufferAttribute(this.particleFlags, 1);
-    this.particleFlagAttr.setUsage(THREE.DynamicDrawUsage);
-
-    this.particleGeometry.setAttribute('position', this.particlePosAttr);
-    this.particleVelAttr.setUsage(THREE.DynamicDrawUsage);
-    this.particleGeometry.setAttribute('aVelocity', this.particleVelAttr);
-    this.particleGeometry.setAttribute('aGas', this.particleGasAttr);
-    this.particleDonorAttr = new THREE.BufferAttribute(new Float32Array(MAX_PARTICLES), 1);
-    this.particleDonorAttr.setUsage(THREE.DynamicDrawUsage);
-    this.particleGeometry.setAttribute('aDonor', this.particleDonorAttr);
-    this.particleGeometry.setAttribute('aFlags', this.particleFlagAttr);
-
-    this.particleMaterial = new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: PARTICLES_VERT,
-      fragmentShader: PARTICLES_FRAG,
-      transparent: true,
-      // Bodies are the only depth in the frame: parcels behind one are hidden.
-      depthTest: true,
-      depthWrite: false,
-      // Premultiplied: glowing gas outputs alpha 0 and adds, torn gas also absorbs.
-      blending: THREE.CustomBlending,
-      blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneMinusSrcAlphaFactor,
-      uniforms: {
-        uTempScale: { value: 1 },
-        uLodStride: { value: 1 },
-        uCamPos: { value: new THREE.Vector3() },
-        uBhCount: { value: 0 },
-        uBhPosRs: { value: this.bhPosRs },
-        uPointSize: { value: this.settings.particleSize },
-        uPixelRatio: { value: 1 },
-        uAspect: { value: 1 },
-        uHorizonDepth: { value: null },
-        uResolution: { value: new THREE.Vector2(1, 1) },
-        uOpacity: { value: this.settings.particleOpacity },
-        uLightSpeed: { value: 5 },
-        uDopplerStrength: { value: this.settings.dopplerStrength },
-        uMeanMass: { value: 1e-4 },
-        uHideDisk: { value: 0 },
-        uDiskSlab: { value: new THREE.Vector4() },
-        uDiskSheet: { value: new THREE.Vector2(1, 0) },
-      },
-    });
-    this.particlePoints = new THREE.Points(this.particleGeometry, this.particleMaterial);
-    this.particlePoints.frustumCulled = false;
-    this.overlayScene.add(this.particlePoints);
+    this.particles = new ParticleLayer(this.settings, this.bhPosRs);
+    this.overlayScene.add(this.particles.points);
 
     // Pre-allocated pool of spheres for stars and planets (black holes are NEVER meshes!)
     const sphereGeo = new THREE.SphereGeometry(1, 32, 24);
@@ -610,77 +525,15 @@ export class RelativisticRenderer {
   }
 
   invalidateDiskGas(): void {
-    this.gasTime = -Infinity;
-    this.gasColumn = null;
-    this.diskMassFactor = 0;
+    this.diskColumn.invalidate();
   }
 
-  // Map the simulated gas to the same disk coordinates as sampleAccretionDisk.
-  // Accumulate mass rather than counts so particle resolution can change.
   private addLight(b: { posX: number; posY: number; posZ: number }, kelvin: number, power: number): void {
     const i = this.lightCount;
     if (i >= this.lights.length || power <= 0) return;
     this.lights[i].set(b.posX, b.posY, b.posZ, kelvin);
     this.lightPower.setComponent(i, power);
     this.lightCount++;
-  }
-
-  private updateDiskGas(engine: PhysicsView, gas: DiskGas): void {
-    const time = engine.simTime;
-    const radius = this.bhDiskParams[0].y;
-    const inner = this.bhDiskParams[0].x;
-    if (radius <= inner || !engine.particles.aliveCount) {
-      this.invalidateDiskGas();
-      return;
-    }
-    // Throttle only continuous simulation updates, never paused control edits.
-    const due = !(time >= this.gasTime && time - this.gasTime < 1 / 15 &&
-        this.gasThickness === this.settings.diskThickness && this.gasDensity === this.settings.diskDensity &&
-        (time === this.gasTime ? radius === this.gasRadius : Math.abs(radius - this.gasRadius) < 0.01 * radius));
-    const center = this.bhPosRs[0];
-    const { x, y, z } = this.bhDiskNormalSpin[0];
-    const normal = this.tmpForward.set(x, y, z).normalize();
-    const t1 = this.tmpRight;
-    if (Math.abs(normal.y) < 0.9) t1.set(0, 1, 0);
-    else t1.set(1, 0, 0);
-    t1.cross(normal).normalize();
-    const t2 = this.tmpUp.crossVectors(normal, t1);
-    const side = GAS_SIZE;
-    const frame: ColumnFrame = {
-      origin: [center.x, center.y, center.z], across: t1.toArray(), down: t2.toArray(), normal: normal.toArray(),
-      inner, radius, height: center.w * this.settings.diskThickness, side,
-    };
-    // Where the gas of the card runs, its grid is the disk; the CPU adds the torn gas it still holds.
-    const card = gas.column(frame, due);
-    if (!due && card === this.gasColumn) return;
-    this.gasColumn = card;
-    this.gasTime = time;
-    this.gasThickness = this.settings.diskThickness;
-    this.gasDensity = this.settings.diskDensity;
-    this.gasRadius = radius;
-    const mass = this.gasMass;
-    mass.fill(0);
-    columnMass(engine.particles, frame, mass, card ? PARTICLE_FLAG_TIDAL : 0);
-    const offset = (side - 1) / 2;
-    let total = 0;
-    for (let i = 0; i < mass.length; i++) {
-      if (card) mass[i] += card[i];
-      total += mass[i];
-    }
-    // Local contrast is normalized to the mean, but optical depth must fall
-    // with the absolute mass remaining in the emitting annulus.
-    this.diskMassFactor = THREE.MathUtils.smoothstep(total / this.settings.diskDensity, 0, FULL_DISK_MASS);
-    const mean = total / (Math.PI * offset * offset);
-    // A compact binomial kernel suppresses noise from individual parcels.
-    this.gasPixels.fill(0);
-    for (let y = 1; y < side - 1; y++) {
-      for (let i = y * side + 1; i < (y + 1) * side - 1; i++) {
-        const sum = 4 * mass[i] + 2 * (mass[i-1] + mass[i+1] + mass[i-side] + mass[i+side])
-          + mass[i-side-1] + mass[i-side+1] + mass[i+side-1] + mass[i+side+1];
-        this.gasPixels[i] = Math.round(255 * sum / (sum + 16 * mean + 1e-12));
-      }
-    }
-    this.diskGas.needsUpdate = true;
   }
 
   render(engine: PhysicsView, gas: DiskGas, elapsedSec: number, audio: AudioModulation = ZERO_AUDIO_MODULATION): void {
@@ -828,15 +681,15 @@ export class RelativisticRenderer {
     p1u.uTime.value = elapsedSec;
     p1u.uLightSpeed.value = engine.config.c;
     p1u.uBhCount.value = bhCount;
-    if (bhCount === 1) this.updateDiskGas(engine, gas);
+    if (bhCount === 1) this.diskColumn.update(engine, gas, this.settings, this.bhPosRs[0], this.bhDiskNormalSpin[0], this.bhDiskParams[0]);
     else this.invalidateDiskGas();
     // A lone hole lights a planet only as much as it has gas, known only now.
     if (bhCount === 1 && this.diskLight >= 0) {
-      this.lightPower.setComponent(this.diskLight, Math.min(1, this.settings.diskDensity * this.diskMassFactor));
+      this.lightPower.setComponent(this.diskLight, Math.min(1, this.settings.diskDensity * this.diskColumn.massFactor));
     }
     for (let i = bhCount; i < MAX_RENDER_BHS; i++) this.jetPower[i] = 0;
     p1u.uDiskTempScale.value = this.settings.diskTemperature;
-    p1u.uDiskDensity.value = this.settings.diskDensity * (bhCount === 1 ? this.diskMassFactor : 1);
+    p1u.uDiskDensity.value = this.settings.diskDensity * (bhCount === 1 ? this.diskColumn.massFactor : 1);
     p1u.uDopplerStrength.value = this.settings.dopplerStrength;
     p1u.uNebulaBrightness.value = this.settings.nebulaBrightness;
     p1u.uStarBrightness.value = this.settings.starBrightness;
@@ -854,77 +707,17 @@ export class RelativisticRenderer {
     this.renderer.clearDepth();
     this.renderer.render(this.quadScene, this.quadCamera);
 
-    // Pack SoA particle buffers into GPU BufferAttributes (zero allocation)
-    const p = engine.particles;
-    const count = p.count;
-    const posDst = this.particlePositions;
-    const gasDst = this.particleGas;
-    const flagDst = this.particleFlags;
-    const px = p.posX;
-    const py = p.posY;
-    const pz = p.posZ;
-    const pTemp = p.temp;
-    const pFlags = p.flags;
-
-    // Draw every parcel where it is at this frame, not at its last physics sample.
-    const lag = engine.frameLag;
-    const gasLag = engine.gasLag;
-    // A new scene reuses ids, so a body that is no star takes its id's old mark away.
-    for (const b of engine.bodies) {
-      if (b.kind === 'star') this.donorKelvin.set(b.id, b.colorTemp);
-      else this.donorKelvin.delete(b.id);
-    }
-    const donorDst = this.particleDonorAttr.array;
-    let massSum = 0;
-    for (let i = 0; i < count; i++) {
-      const i3 = i * 3;
-      const t = pFlags[i] & PARTICLE_FLAG_TIDAL ? lag : gasLag;
-      posDst[i3] = px[i] + t * p.velX[i];
-      posDst[i3 + 1] = py[i] + t * p.velY[i];
-      posDst[i3 + 2] = pz[i] + t * p.velZ[i];
-      gasDst[i3] = pTemp[i];
-      gasDst[i3 + 1] = this.tornColumn.mass(p, i, engine.donorDensity); // only torn gas changes
-      if (pFlags[i]) massSum += p.mass[i];
-      gasDst[i3 + 2] = p.age[i];
-      flagDst[i] = pFlags[i];
-      donorDst[i] = this.donorKelvin.get(p.donor[i]) ?? 0;
-      this.particleVelocity[i3] = p.velX[i];
-      this.particleVelocity[i3 + 1] = p.velY[i];
-      this.particleVelocity[i3 + 2] = p.velZ[i];
-    }
-    this.particleGeometry.setDrawRange(0, count);
-    // Upload the parcels in use, not the whole pool.
-    for (const attr of [this.particlePosAttr, this.particleVelAttr, this.particleGasAttr, this.particleDonorAttr, this.particleFlagAttr]) {
-      attr.clearUpdateRanges();
-      attr.addUpdateRange(0, count * attr.itemSize);
-      attr.needsUpdate = true;
-    }
-
-    const p2u = this.particleMaterial.uniforms;
-    p2u.uCamPos.value.copy(this.camera.position);
-    p2u.uBhCount.value = bhCount;
-    const slab = this.bhDiskNormalSpin[0];
-    p2u.uDiskSlab.value.set(slab.x, slab.y, slab.z, this.bhDiskParams[0].y);
-    p2u.uDiskSheet.value.set(Math.max(1e-3, this.bhPosRs[0].w * this.settings.diskThickness),
-      bhCount === 1 ? Math.min(1, this.settings.diskDensity * this.diskMassFactor) : 0);
-    p2u.uTempScale.value = this.settings.diskTemperature;
-    // Once several parcels share a pixel, draw one of them with their summed light.
-    const pixelsPerUnit = fullH / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5))
-      * Math.max(1, this.camera.position.length()));
-    const pixelsPerParcel = (Math.PI * (25 * pixelsPerUnit) ** 2) / Math.max(1, p.aliveCount);
-    p2u.uLodStride.value = Math.min(8, Math.max(1, Math.ceil(2 / (this.settings.detail * pixelsPerParcel))));
-    p2u.uPointSize.value = this.settings.particleSize;
-    p2u.uPixelRatio.value = this.pixelRatio;
-    p2u.uAspect.value = this.camera.aspect;
-    p2u.uHorizonDepth.value = this.pass1Mrt.textures[1];
-    p2u.uResolution.value.set(fullW, fullH);
-    p2u.uOpacity.value = this.settings.particleOpacity;
-    p2u.uLightSpeed.value = engine.config.c;
-    p2u.uDopplerStrength.value = this.settings.dopplerStrength;
+    const massSum = this.particles.fill(engine);
+    this.particles.light(engine, {
+      camera: this.camera, settings: this.settings, bhCount,
+      hole: this.bhPosRs[0], axis: this.bhDiskNormalSpin[0], disk: this.bhDiskParams[0],
+      diskMassFactor: this.diskColumn.massFactor, pixelRatio: this.pixelRatio,
+      horizonDepth: this.pass1Mrt.textures[1], fullW, fullH,
+    });
     this.gasViewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     const drawn = this.bhPosRs.slice(0, bhCount).map((h) =>
       ({ x: h.x, y: h.y, z: h.z, vx: 0, vy: 0, vz: 0, mass: 0, rs: h.w }));
-    p2u.uHideDisk.value = gas.draw(
+    const hideDisk = gas.draw(
       {
         viewProjection: this.gasViewProjection.elements,
         camera: this.camera.position,
@@ -938,8 +731,8 @@ export class RelativisticRenderer {
           ...this.bodyMeshes.slice(0, bodyMeshIdx)
             .map((m) => ({ x: m.position.x, y: m.position.y, z: m.position.z, r: m.scale.x })),
         ],
-      }, drawn) ? 1 : 0;
-    p2u.uMeanMass.value = massSum / Math.max(1, p.aliveCount);
+      }, drawn);
+    this.particles.setDisk(hideDisk, massSum / Math.max(1, engine.particles.aliveCount));
 
     this.renderer.render(this.overlayScene, this.camera);
 
@@ -961,13 +754,12 @@ export class RelativisticRenderer {
     this.disposeTargets();
     this.quadMesh.geometry.dispose();
     this.pass1Material.dispose();
-    this.diskGas.dispose();
+    this.diskColumn.dispose();
     this.skyMaps.forEach((map) => map.dispose());
     this.noiseTexture.dispose();
     this.planetMaps.forEach((map) => map.dispose());
     this.blitMaterial.dispose();
-    this.particleGeometry.dispose();
-    this.particleMaterial.dispose();
+    this.particles.dispose();
     this.trajectoryGeometry.dispose();
     (this.trajectoryLine.material as THREE.Material).dispose();
     this.impulseRing.geometry.dispose();
