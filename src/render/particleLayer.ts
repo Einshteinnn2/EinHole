@@ -31,6 +31,7 @@ export class ParticleLayer {
   private readonly particleVelocity = new Float32Array(MAX_PARTICLES * 3);
   private readonly particleVelAttr = new THREE.BufferAttribute(this.particleVelocity, 3);
   private readonly particleFlags: Float32Array;
+  private readonly particleSqueezeAttr = new THREE.BufferAttribute(new Float32Array(MAX_PARTICLES), 1);
   private readonly particlePosAttr: THREE.BufferAttribute;
   private readonly particleGasAttr: THREE.BufferAttribute;
   private readonly particleDonorAttr: THREE.BufferAttribute;
@@ -61,6 +62,8 @@ export class ParticleLayer {
     this.particleDonorAttr.setUsage(THREE.DynamicDrawUsage);
     this.particleGeometry.setAttribute('aDonor', this.particleDonorAttr);
     this.particleGeometry.setAttribute('aFlags', this.particleFlagAttr);
+    this.particleSqueezeAttr.setUsage(THREE.DynamicDrawUsage);
+    this.particleGeometry.setAttribute('aSqueeze', this.particleSqueezeAttr);
 
     this.particleMaterial = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -133,6 +136,7 @@ export class ParticleLayer {
       if (pFlags[i]) massSum += p.mass[i];
       gasDst[i3 + 2] = p.age[i];
       flagDst[i] = pFlags[i];
+      this.particleSqueezeAttr.array[i] = p.squeeze[i];
       // Below zero: no donor star, and the mark of merger ejecta.
       donorDst[i] = this.donorKelvin.get(p.donor[i]) ?? Math.min(0, p.donor[i]);
       this.particleVelocity[i3] = p.velX[i];
@@ -141,7 +145,7 @@ export class ParticleLayer {
     }
     this.particleGeometry.setDrawRange(0, count);
     // Upload the parcels in use, not the whole pool.
-    for (const attr of [this.particlePosAttr, this.particleVelAttr, this.particleGasAttr, this.particleDonorAttr, this.particleFlagAttr]) {
+    for (const attr of [this.particlePosAttr, this.particleVelAttr, this.particleGasAttr, this.particleDonorAttr, this.particleFlagAttr, this.particleSqueezeAttr]) {
       attr.clearUpdateRanges();
       attr.addUpdateRange(0, count * attr.itemSize);
       attr.needsUpdate = true;
