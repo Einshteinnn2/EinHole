@@ -7,8 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import { loadScenePreset } from '../scenes/presets.ts';
 import { jetEfficiency, PhysicsEngine } from './engine.ts';
-import { PARTICLE_FLAG_ALIVE } from './particlePool.ts';
-import { DISK_ASPECT } from './types.ts';
+import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL } from './particlePool.ts';
+import { circularOrbitalSpeed, DISK_ASPECT } from './types.ts';
 
 describe('the inflow of a disk', () => {
   it('is 3 pi nu Sigma for an even disk outside the innermost stable orbit', () => {
@@ -46,6 +46,17 @@ describe('the inflow of a disk', () => {
     const rate = 1.5 * 0.25 * DISK_ASPECT ** 2 * 0.5 / 6;
     expect(engine.jetPower(bh.id) / power(rate)).toBeCloseTo(1, 6);
     engine.gasRing(bh.id, 0);
+    expect(engine.jetPower(bh.id)).toBe(0);
+    // Torn gas is not on the card: the engine's own sum of it joins the card's ring.
+    engine.particles.setParticle(0, 8, 0, 0, 0, 0, 0, 5000, 0.1, PARTICLE_FLAG_ALIVE | PARTICLE_FLAG_TIDAL);
+    for (let i = 0; i < 30; i++) engine.step(1e-9);
+    const torn = 0.1 * circularOrbitalSpeed(25, 8, engine.config.G, engine.config.c, true, true);
+    expect(engine.jetPower(bh.id) / power(1.5 * 0.25 * DISK_ASPECT ** 2 * torn / 6)).toBeCloseTo(1, 3);
+    // New gas on the card voids its old ring.
+    engine.gasRing(bh.id, 0.5);
+    engine.gasReloaded();
+    engine.particles.clear();
+    for (let i = 0; i < 30; i++) engine.step(1e-9);
     expect(engine.jetPower(bh.id)).toBe(0);
   });
 

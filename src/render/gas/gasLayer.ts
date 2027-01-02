@@ -144,6 +144,7 @@ export class GasLayer {
         const data = seedGas(engine, Math.min(this.cap, 4 * engine.targetParticleCount), Math.random);
         if (data.some((x) => x !== 0)) {
           gas.load(data);
+          engine.gasReloaded();
           this.seededScale = engine.gasScale;
           pushes.length = 0;
           holes.forEach((h) => this.seeded.add(h));

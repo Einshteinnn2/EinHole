@@ -906,6 +906,13 @@ export class PhysicsEngine {
   /** The card's sum of mass times orbital speed in the ring from 3 rs to 6 rs of a lone hole. */
   gasRing(holeId: number, flux: number): void {
     this.cardRing.set(holeId, flux);
+    this.diskRate.delete(holeId);
+  }
+
+  /** The card got new parcels: what it measured on the old ones is void. */
+  gasReloaded(): void {
+    this.cardRing.clear();
+    this.diskRate.clear();
   }
 
   private feedJet(bh: MassiveBody, mass: number): void {
@@ -929,9 +936,6 @@ export class PhysicsEngine {
    * over the width of that ring. With two or more holes the gas solver owns the disks.
    */
   private diskInflow(bh: MassiveBody): number {
-    // Where the card draws the gas, its measurement counts: the parcels here are not that gas.
-    const flux = this.cardGas ? this.cardRing.get(bh.id) : undefined;
-    if (flux !== undefined) return this.ringInflow(bh, flux);
     // A pass over all parcels costs about 1 ms at 25,000: measured again after 30 steps.
     const last = this.diskRate.get(bh.id);
     if (last && this.stepCount - last.step < 30) return last.rate;
@@ -945,9 +949,13 @@ export class PhysicsEngine {
     const viscosityAlpha = bh.viscosity ?? this.config.viscosityAlpha;
     if (viscosityAlpha <= 0) return 0;
     const p = this.particles, inner = 3 * bh.radius, outer = 2 * inner;
-    let flux = 0;
+    // Where the card draws the gas, its measurement counts: of the parcels here only the torn
+    // gas, which the card does not hold, is still that gas.
+    const card = this.cardGas ? this.cardRing.get(bh.id) : undefined;
+    const counted = card === undefined ? PARTICLE_FLAG_ALIVE : PARTICLE_FLAG_TIDAL;
+    let flux = card ?? 0;
     for (let i = 0; i < p.count; i++) {
-      if (!(p.flags[i] & PARTICLE_FLAG_ALIVE)) continue;
+      if (!(p.flags[i] & counted)) continue;
       const r = Math.hypot(p.posX[i] - bh.posX, p.posY[i] - bh.posY, p.posZ[i] - bh.posZ);
       if (r < inner || r >= outer) continue;
       flux += p.mass[i] * circularOrbitalSpeed(bh.mass, r, G, c, usePaczynskiWiita, true);
