@@ -1,5 +1,5 @@
 /** The velocity a body gets when the user throws or taps it in. */
-import { norm, circularOrbitalSpeed } from './types.ts';
+import { circularOrbitalSpeed } from './types.ts';
 import type { MassiveBody, PhysicsConfig } from './types.ts';
 import { rocheLobe } from './tides.ts';
 
@@ -11,7 +11,7 @@ function progradeTangent(hole: MassiveBody, rx: number, ry: number, rz: number):
   const tx = hole.diskNormalY * rz - hole.diskNormalZ * ry;
   const ty = hole.diskNormalZ * rx - hole.diskNormalX * rz;
   const tz = hole.diskNormalX * ry - hole.diskNormalY * rx;
-  const length = norm(tx, ty, tz);
+  const length = Math.hypot(tx, ty, tz);
   if (length < 1e-6) return null;
   const k = (hole.spin >= 0 ? 1 : -1) / length;
   return [tx * k, ty * k, tz * k];
@@ -26,21 +26,21 @@ export function launchVelocity(bodies: readonly MassiveBody[], config: PhysicsCo
   x: number, y: number, z: number, dx: number, dy: number, dz: number,
   holeMass = 0, bodyMass = 0): [number, number, number] {
   const holes = bodies.filter((b) => b.active && b.kind === 'black_hole');
-  const gap = (h: MassiveBody) => norm(h.posX - x, h.posY - y, h.posZ - z);
+  const gap = (h: MassiveBody) => Math.hypot(h.posX - x, h.posY - y, h.posZ - z);
   const stars = holeMass > 0 ? [] : bodies.filter((b) => b.active && b.kind === 'star' && b.mass > 0);
   const centres = holes.length ? holes : stars;
   if (!centres.length) return [dx * 0.22, dy * 0.22, dz * 0.22];
   const pull = (a: MassiveBody, h: MassiveBody) => (h.mass / gap(h) ** 2 > a.mass / gap(a) ** 2 ? h : a);
   // A star or planet placed inside a star's Roche lobe starts from that star's motion.
   const hosts = stars.filter((s) => [...holes, ...stars].every((o) => o === s ||
-    gap(s) < rocheLobe(s.mass / o.mass) * norm(o.posX - s.posX, o.posY - s.posY, o.posZ - s.posZ)));
+    gap(s) < rocheLobe(s.mass / o.mass) * Math.hypot(o.posX - s.posX, o.posY - s.posY, o.posZ - s.posZ)));
   const host = hosts.length ? hosts.reduce(pull) : undefined;
   const owner = host ?? centres.reduce(pull);
   const local = host !== undefined || centres.length === 1 || (holes.length > 0 && holes.every((h) => h === owner || gap(owner) <
-    0.5 * norm(h.posX - owner.posX, h.posY - owner.posY, h.posZ - owner.posZ)));
+    0.5 * Math.hypot(h.posX - owner.posX, h.posY - owner.posY, h.posZ - owner.posZ)));
   if (holeMass > 0) {
     // Inside one member's Hill sphere the new hole orbits that member.
-    const orbit = tappedHoleOrbit(config, local ? [owner] : holes, x, y, z, norm(dx, dy, dz), holeMass);
+    const orbit = tappedHoleOrbit(config, local ? [owner] : holes, x, y, z, Math.hypot(dx, dy, dz), holeMass);
     if (orbit) return orbit;
   }
   let mass = owner.mass;
@@ -50,8 +50,8 @@ export function launchVelocity(bodies: readonly MassiveBody[], config: PhysicsCo
     c = [0, 1, 2, 3, 4, 5].map((k) => centres.reduce((sum, h) =>
       sum + h.mass / mass * [h.posX, h.posY, h.posZ, h.velX, h.velY, h.velZ][k], 0));
   }
-  const r = Math.max(norm(c[0] - x, c[1] - y, c[2] - z), host?.radius ?? 1e-3);
-  const drag = norm(dx, dy, dz);
+  const r = Math.max(Math.hypot(c[0] - x, c[1] - y, c[2] - z), host?.radius ?? 1e-3);
+  const drag = Math.hypot(dx, dy, dz);
   // A star or planet moves by the hole's Paczynski-Wiita pull; a hole orbits a hole by Newton's.
   // The body pulls its centre too: the relative orbit needs G (M + m), with the centre's own
   // horizon. A new hole's mass is handled by tappedHoleOrbit.
@@ -83,7 +83,7 @@ function tappedHoleOrbit(config: PhysicsConfig, holes: readonly MassiveBody[], x
     vx += h.mass * h.velX; vy += h.mass * h.velY; vz += h.mass * h.velZ;
   }
   const rx = x - cx / mass, ry = y - cy / mass, rz = z - cz / mass;
-  const r = norm(rx, ry, rz);
+  const r = Math.hypot(rx, ry, rz);
   if (r < 1e-3 || drag > TAP_DRAG * r) return null;
   const main = holes.reduce((a, h) => (h.mass > a.mass ? h : a));
   const t = progradeTangent(main, rx, ry, rz);

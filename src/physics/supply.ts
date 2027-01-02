@@ -1,7 +1,7 @@
 /** New gas of the endless supply: into the common ring of a pair, or into one hole's disk. */
 import { diskEdge } from './laws.ts';
 import { PARTICLE_FLAG_ALIVE, SUPPLIED_GAS, type ParticlePool } from './particlePool.ts';
-import { norm, circularOrbitalSpeed, RING_SUPPLY_RADIUS, type MassiveBody, type PhysicsConfig } from './types.ts';
+import { circularOrbitalSpeed, RING_SUPPLY_RADIUS, type MassiveBody, type PhysicsConfig } from './types.ts';
 
 /**
  * Supply of the common ring: a circle about the pair's centre of mass at the Keplerian speed of
@@ -12,7 +12,7 @@ export function ringStream(p: ParticlePool, index: number, one: MassiveBody, two
   const total = one.mass + two.mass;
   const mean = (a: number, b: number) => (a * one.mass + b * two.mass) / total;
   const dx = two.posX - one.posX, dz = two.posZ - one.posZ;
-  const r = RING_SUPPLY_RADIUS * Math.min(ringSupply, norm(dx, dz));
+  const r = RING_SUPPLY_RADIUS * Math.min(ringSupply, Math.hypot(dx, dz));
   const turn = Math.sign(dx * (two.velZ - one.velZ) - dz * (two.velX - one.velX)) || 1;
   const angle = rng() * Math.PI * 2, height = (rng() - 0.5) * 0.04 * r;
   const ca = Math.cos(angle), sa = Math.sin(angle), speed = turn * Math.sqrt((G * total) / r);
@@ -47,7 +47,7 @@ export function diskStream(p: ParticlePool, index: number, bh: MassiveBody,
   let rMax = rs * Math.max(bh.diskOuterMul * 1.15, 12.0);
   for (const o of bodies) {
     if (o === bh || !o.active || o.kind !== 'black_hole') continue;
-    rMax = diskEdge(rMax, rs, norm(o.posX - bh.posX, o.posY - bh.posY, o.posZ - bh.posZ), bh.mass, o.mass);
+    rMax = diskEdge(rMax, rs, Math.hypot(o.posX - bh.posX, o.posY - bh.posY, o.posZ - bh.posZ), bh.mass, o.mass);
     // Our choice: a cut disk is fed in its outer quarter.
     rMin = Math.min(rMin, 0.75 * rMax);
   }
@@ -69,7 +69,7 @@ export function diskStream(p: ParticlePool, index: number, bh: MassiveBody,
   let t1x = uy * nz - uz * ny;
   let t1y = uz * nx - ux * nz;
   let t1z = ux * ny - uy * nx;
-  const t1Len = norm(t1x, t1y, t1z) || 1;
+  const t1Len = Math.hypot(t1x, t1y, t1z) || 1;
   t1x /= t1Len;
   t1y /= t1Len;
   t1z /= t1Len;

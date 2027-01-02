@@ -1,5 +1,4 @@
 /** Two stars that merge, and the gas they shed. */
-import { norm } from './types.ts';
 import type { MassiveBody, PhysicsConfig } from './types.ts';
 import { MERGER_EJECTA, PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_TIDAL, type ParticlePool } from './particlePool.ts';
 import { mainSequenceTemperature } from './mainSequence.ts';
@@ -22,12 +21,12 @@ const COLLISION_PARCELS = 300;
  */
 export function collideStars(a: MassiveBody, b: MassiveBody, p: ParticlePool, config: PhysicsConfig, tidal: number[]): boolean {
   const x = b.posX - a.posX, y = b.posY - a.posY, z = b.posZ - a.posZ;
-  const r = norm(x, y, z), touch = a.radius + b.radius;
+  const r = Math.hypot(x, y, z), touch = a.radius + b.radius;
   if (r > touch) return false;
   const vx = b.velX - a.velX, vy = b.velY - a.velY, vz = b.velZ - a.velZ;
   const mu = config.G * (a.mass + b.mass);
   // The softened potential of the pair force, so the energy stays the same through the pass.
-  const energy = (vx * vx + vy * vy + vz * vz) / 2 - mu / norm(r, config.softening);
+  const energy = (vx * vx + vy * vy + vz * vz) / 2 - mu / Math.hypot(r, config.softening);
   const h2 = (y * vz - z * vy) ** 2 + (z * vx - x * vz) ** 2 + (x * vy - y * vx) ** 2;
   const periastron = h2 / (mu * (1 + Math.sqrt(Math.max(0, 1 + (2 * energy * h2) / mu ** 2))));
   if (energy > 0) {
@@ -46,7 +45,7 @@ export function collideStars(a: MassiveBody, b: MassiveBody, p: ParticlePool, co
   const orbit = [reduced * (y * vz - z * vy), reduced * (z * vx - x * vz), reduced * (x * vy - y * vx)];
   const radius = Math.cbrt(a.radius ** 3 + b.radius ** 3);
   const n = r > 0 ? [x / r, y / r, z / r] : [1, 0, 0];
-  const flat = norm(n[0], n[2]);
+  const flat = Math.hypot(n[0], n[2]);
   const u = flat > 0 ? [n[2] / flat, 0, -n[0] / flat] : [1, 0, 0];
   const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
   // What the shed gas takes, about the centre of mass and in its frame.

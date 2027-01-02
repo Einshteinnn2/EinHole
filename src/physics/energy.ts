@@ -1,4 +1,3 @@
-import { norm } from './types.ts';
 import type { ParticlePool } from './particlePool.ts';
 import { holePotential } from './laws.ts';
 import type { MassiveBody, PhysicsConfig } from './types.ts';
@@ -27,7 +26,7 @@ export function systemEnergy(bodies: readonly MassiveBody[], config: PhysicsConf
       const r = Math.sqrt(dx * dx + dy * dy + dz * dz + eps2);
       const hi = bi.kind === 'black_hole', hj = bj.kind === 'black_hole';
       potentialEnergy += bi.mass * bj.mass * (hi !== hj && config.usePaczynskiWiita
-        ? holePotential(G, hi ? bi.radius : bj.radius, norm(dx, dy, dz))
+        ? holePotential(G, hi ? bi.radius : bj.radius, Math.hypot(dx, dy, dz))
         : -G / r);
     }
   }

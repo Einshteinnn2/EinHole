@@ -2,7 +2,6 @@
  * The hidden copy of the card gas. Where the graphics card draws and counts the gas, the engine does
  * not step it. The copy comes back around the holes when the card leaves.
  */
-import { norm } from './types.ts';
 import { barycentre, hillOwner, type Frame } from './gasPool.ts';
 import { PARTICLE_FLAG_ALIVE, PARTICLE_FLAG_ASLEEP, SUPPLIED_GAS, type ParticlePool } from './particlePool.ts';
 import type { MassiveBody } from './types.ts';
@@ -78,7 +77,7 @@ export class SleptGas {
       // A disk thrown in since is not yet on the card: the card took nothing from it.
       if (this.taken > 0 && p.donor[i] !== SUPPLIED_GAS && !spare?.has(i)) {
         const near = Math.min(...takers.map((b) =>
-          norm(p.posX[i] - b.posX, p.posY[i] - b.posY, p.posZ[i] - b.posZ)));
+          Math.hypot(p.posX[i] - b.posX, p.posY[i] - b.posY, p.posZ[i] - b.posZ)));
         weighing.push({ i, near });
       }
     }

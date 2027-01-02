@@ -1,4 +1,3 @@
-import { norm } from './types.ts';
 import type { MassiveBody, PhysicsConfig, TidalField } from './types.ts';
 
 /** Length/width of an n = 3/2 star at Roche contact (Antonetti & Goodman 2022, Table 1, q = 1e-4). */
@@ -26,7 +25,7 @@ export function tidalField(bodies: readonly MassiveBody[], config: PhysicsConfig
     const dx = bh.posX - star.posX;
     const dy = bh.posY - star.posY;
     const dz = bh.posZ - star.posZ;
-    const distance = norm(dx, dy, dz);
+    const distance = Math.hypot(dx, dy, dz);
     if (distance <= bh.radius || distance === 0) continue;
     const gradient = 2 * G * bh.mass / distance ** 3;
     // A hole strips at the fluid Roche limit, a star at the donor's Roche lobe (Eggleton 1983).

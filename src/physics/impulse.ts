@@ -1,5 +1,4 @@
 /** The push of the impulse tool on the gas parcels. Returns how many it moved. */
-import { norm } from './types.ts';
 import type { ImpulseParams } from './types.ts';
 import { PARTICLE_FLAG_ALIVE, type ParticlePool } from './particlePool.ts';
 
@@ -9,12 +8,12 @@ export function pushGas(p: ParticlePool, params: ImpulseParams): number {
   const invR = 1 / Math.max(params.radius, 1e-4);
   let affected = 0;
 
-  const dirLen = norm(params.dirX ?? 0, params.dirY ?? 0, params.dirZ ?? 0) || 1;
+  const dirLen = Math.hypot(params.dirX ?? 0, params.dirY ?? 0, params.dirZ ?? 0) || 1;
   const dxNorm = (params.dirX ?? 0) / dirLen;
   const dyNorm = (params.dirY ?? 0) / dirLen;
   const dzNorm = (params.dirZ ?? 0) / dirLen;
 
-  const axLen = norm(params.axisX ?? 0, params.axisY ?? 1, params.axisZ ?? 0) || 1;
+  const axLen = Math.hypot(params.axisX ?? 0, params.axisY ?? 1, params.axisZ ?? 0) || 1;
   const axX = (params.axisX ?? 0) / axLen;
   const axY = (params.axisY ?? 1) / axLen;
   const axZ = (params.axisZ ?? 0) / axLen;
@@ -45,7 +44,7 @@ export function pushGas(p: ParticlePool, params: ImpulseParams): number {
       const tx = axY * dz - axZ * dy;
       const ty = axZ * dx - axX * dz;
       const tz = axX * dy - axY * dx;
-      const tLen = norm(tx, ty, tz) || 1;
+      const tLen = Math.hypot(tx, ty, tz) || 1;
       p.velX[i] += (tx / tLen) * mag;
       p.velY[i] += (ty / tLen) * mag;
       p.velZ[i] += (tz / tLen) * mag;
