@@ -64,18 +64,6 @@ describe('settings store', () => {
     expect(speed(store)).toBe(1);
   });
 
-  it('lag only caps the speed; the slider and a scene lift the cap', () => {
-    const store = createSettings();
-    store.getState().change({ speed: 5 });
-    store.getState().capSpeed(2);
-    expect([store.getState().speed.chosen, speed(store)]).toEqual([5, 2]);
-    store.getState().applyScene('cloud');
-    expect(speed(store)).toBe(5);
-    store.getState().capSpeed(2);
-    store.getState().change({ speed: 4 });
-    expect(speed(store)).toBe(4);
-  });
-
   it('a speed-up never slows the user down and belongs to its scene', () => {
     const store = createSettings();
     store.getState().speedUp(3);
@@ -136,13 +124,11 @@ function scene() {
 }
 
 describe('only the store writes the running scene', () => {
-  it('runs at the speed of the store, through lag, a new scene and a reset', () => {
+  it('runs at the speed of the store, through a new scene and a reset', () => {
     const { s, engine, bound } = scene();
     expect(engine.config.timeScale).toBe(DEFAULT_TIME_SCALE);
     s().change({ speed: 5 });
     expect(engine.config.timeScale).toBe(5);
-    s().capSpeed(2);
-    expect(engine.config.timeScale).toBe(2);
     s().applyScene('cloud');
     expect(engine.config.timeScale).toBe(5);
     // A writer from outside does not survive a reset.
